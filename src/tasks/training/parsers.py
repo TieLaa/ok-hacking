@@ -669,20 +669,35 @@ class TrainingParsersMixin:
             if 0.15 <= cx <= 0.58 and 0.38 <= cy <= 0.82:
                 prices.append((price, t))
 
-        names = []
+        # 卡名、售罄标签、剩余数量都按**列**收集：商品卡纵向依次是
+        # 名字（0.277/0.543）→ 剩余：N → 价格位（0.479/0.746）。
+        # 售罄时价格位是「已售罄」，没有价格数字 —— 旧版只看价格，
+        # 售罄卡直接消失；补件逻辑又按名字把 0 元现金补回来（2026-11-28
+        # 实跑：已售罄的「老板的馈赠」被补成 0 元，每拍优先点它，实际点
+        # 购买条买走的是右侧停着的上一件）。
+        names, sold, stock = [], [], []
         for t in texts:
             s = t.name.strip()
             cx = (t.x + t.width / 2) / self.width
             cy = (t.y + t.height / 2) / self.height
-            if not (0.15 <= cx <= 0.58 and 0.18 <= cy <= 0.62):
+            if not (0.15 <= cx <= 0.58 and 0.18 <= cy <= 0.82):
                 continue
-            if "剩余" in s or "时间" in s or "商店" in s:
+            if "售罄" in s or "售磬" in s:
+                sold.append(t)
+                continue
+            if "剩余" in s:
+                stock.append(t)
+                continue
+            if cy > 0.62:
+                continue
+            if "时间" in s or "商店" in s:
                 continue
             if not (2 <= len(s) <= 12):
                 continue
             if not any("\u4e00" <= ch <= "\u9fff" for ch in s):
                 continue
             names.append(t)
+        states = {id(n): self.shop_card_state(n, sold, stock) for n in names}
 
         items = []
         for price, pt in prices:
@@ -709,6 +724,7 @@ class TrainingParsersMixin:
                 # 卡名行没读到（淡入/被裁）→ 退回同列最靠上的框
                 name = min(near, key=lambda n: n.y)
             quality, qh, qs = self.card_quality(name, pt)
+            sold_out, stock_n = states[id(name)]
             items.append({
                 "name": name.name.strip(),
                 "price": price,
@@ -718,6 +734,8 @@ class TrainingParsersMixin:
                 # 点名称和价格之间的卡片图，避免点到价格/数量
                 "x": int(name.x + name.width / 2),
                 "y": int((name.y + name.height / 2 + pt.y) / 2),
+                "sold_out": sold_out,
+                "stock": stock_n,
             })
         # 0 元现金类（老板的馈赠 / 大乐透）：价格是极小的「0」，OCR 偶尔读不到，
         # 整件就会丢掉 —— 2026-11-20 18:59 实跑：先买了 130 金卡，下一拍才看到
@@ -727,6 +745,8 @@ class TrainingParsersMixin:
             s = n.name.strip()
             if s in priced or s not in SHOP_ITEMS:
                 continue
+            if states[id(n)][0]:
+                continue                    # 已售罄：名字读到了也不能按表价补件
             cat, price, _val = SHOP_ITEMS[s]
             if cat != "cash":
                 continue
@@ -739,6 +759,8 @@ class TrainingParsersMixin:
                 "x": int(n.x + n.width / 2),
                 "y": int(n.y + n.height / 2),
             })
+        # 售罄卡不进 items：下游（读详情 / pick / 购买）只处理在售商品。
+        items = [i for i in items if not i.get("sold_out")]
         if len(items) > self.SHOP_MAX_ITEMS:
             # 超容量说明布局变了（强化又加格子？）——不做截断，截断可能把最贵的丢掉，
             # 但必须喊一声，否则就是静默少买/买错。
@@ -750,6 +772,33 @@ class TrainingParsersMixin:
         # 行距约 0.27 屏高，按 0.15 分桶不会把两行混在一起。
         items.sort(key=lambda i: (round(i["y"] / self.height / 0.15), i["x"]))
         return items
+
+    def shop_card_state(self, name_box, sold_boxes, stock_boxes):
+        """商品卡状态：返回 (sold_out, stock)。
+
+        「已售罄」和「剩余：N」都在卡名下方（价格位附近），只认同列、
+        名字下方 0.30 屏高内的最近一个 —— 行距 0.266，不会串到下一行。
+        `stock` 读不到数字时返回 None（未知），不要当 0 处理。
+        """
+        best = None
+        nx = (name_box.x + name_box.width / 2) / self.width
+        for box, sold in ([(b, True) for b in sold_boxes]
+                          + [(b, False) for b in stock_boxes]):
+            cx = (box.x + box.width / 2) / self.width
+            if abs(cx - nx) > 0.10:
+                continue
+            dy = ((box.y + box.height / 2)
+                  - (name_box.y + name_box.height / 2)) / self.height
+            if 0 < dy <= 0.30 and (best is None or dy < best[0]):
+                best = (dy, sold, box)
+        if best is None:
+            return None, None
+        _dy, sold, box = best
+        if sold:
+            return True, 0
+        m = re.search(r"\d+", box.name)
+        n = int(m.group()) if m else None
+        return (n == 0 if n is not None else None), n
 
     def card_quality(self, name_box, price_box):
         """读商品卡片的品质色（金 / 紫 / 蓝 / 其他）。

@@ -275,7 +275,16 @@ class WeekendHandlers:
             self.finish_shop(texts)
             return True
 
-        self.click(pick["x"], pick["y"], after_sleep=0.6)
+        # 点购买条前先确认右侧详情是这件：售罄卡点不动时右侧还停着上一件，
+        # 直接点会买错（2026-11-28 实跑：日志写「买老板的馈赠」，实际每拍
+        # 买走的是右侧的大乐透，5 次共花 300）。
+        title, _texts = self.shop_select(pick)
+        if title is None:
+            self.log_warning(
+                f"商店：点「{pick['name']}」后右侧详情对不上（可能已售罄）"
+                "→ 不买，关店", notify=True)
+            self.finish_shop(texts)
+            return True
         # 右侧黄色购买条（实机相对位置 0.79, 0.84）
         self.click(int(self.width * 0.79), int(self.height * 0.84), after_sleep=0.8)
         self.log_info(f"商店：买「{pick['name']}」{pick['price']}（{pick['quality']}｜零用钱 {money}）")
@@ -334,23 +343,28 @@ class WeekendHandlers:
             self.log_info(f"商店：详情「{name}」→ {detail[:40]}"
                           f"（{item['detail_category'] or '认不出'}）")
 
-    def probe_shop_detail(self, item):
-        """点一下卡片（只选中），读右侧详情面板的效果文本；读不到 None。
+    def shop_select(self, item):
+        """点商品卡（只选中、不花钱）并校验右侧详情标题。
+
+        返回 (title, texts)；`title=None` = 右侧不是这张卡（售罄点不动、
+        列表滑动后坐标偏了）。**购买前必须过这一步**：右侧可能还停着上一件，
+        直接点购买条会买错（2026-11-28 实跑：日志写「买老板的馈赠」，
+        实际每拍买走的是右侧的大乐透）。
 
         **必须校验标题**：售罄卡点不动时右侧还停在上一个商品，不校验就会把
         上一件的效果安到这一件头上（商店列表里「剩余」不参与解析）。
         """
         self.click(item["x"], item["y"], after_sleep=0.25)
-        texts = self._ocr_region(box=self.box_of_screen(*self.SHOP_DETAIL_REGION))
-        if not texts:
-            return None
+        texts = self._ocr_region(
+            box=self.box_of_screen(*self.SHOP_DETAIL_REGION)) or []
         name = item["name"]
         # 详情面板的**第一行**是商品名（实测 cy=0.276，cx≈0.80），
         # 效果文案在 cy≈0.58，中间是商品图。所以标题只从第一行里取。
         title = None
         title_row = [t for t in texts
                      if self.SHOP_DETAIL_TITLE_ROW[0] <=
-                     (t.y + t.height / 2) / self.height <= self.SHOP_DETAIL_TITLE_ROW[1]]
+                     (t.y + t.height / 2) / self.height <=
+                     self.SHOP_DETAIL_TITLE_ROW[1]]
         for t in title_row:
             s = (t.name or "").strip()
             if s and (s == name or name in s or s in name):
@@ -367,6 +381,12 @@ class WeekendHandlers:
                     break
         if title is None:
             self.log_debug(f"商店：点「{name}」后详情标题对不上 → 不采信")
+        return title, texts
+
+    def probe_shop_detail(self, item):
+        """点一下卡片（只选中），读右侧详情面板的效果文本；读不到 None。"""
+        title, texts = self.shop_select(item)
+        if title is None:
             return None
         parts = []
         for t in texts:

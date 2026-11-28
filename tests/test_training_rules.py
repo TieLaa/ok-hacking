@@ -7056,6 +7056,43 @@ class ShopGrid(unittest.TestCase):
         self.assertGreater(item["y"], int(1080 * 0.544))
         self.assertLess(item["y"], int(1080 * 0.746))
 
+    def test_sold_out_card_with_price_is_dropped(self):
+        """售罄卡即使有价格框（OCR 误读）也不进 items。"""
+        task = FakeTask([
+            box(int(1920 * 0.223) - 75, int(1080 * 0.277) - 21, "老板的馈赠+", 150, 42),
+            box(int(1920 * 0.223) - 35, int(1080 * 0.479) - 18, "已售罄", 70, 36),
+        ])
+        self.assertEqual(task.read_shop_items(task._texts), [])
+
+    def test_sold_out_cash_without_price_is_not_backfilled(self):
+        """0 元现金补件不能把已售罄的老板的馈赠补回来（2026-11-28 实跑）。"""
+        task = FakeTask([
+            box(int(1920 * 0.223) - 75, int(1080 * 0.277) - 21, "老板的馈赠", 150, 42),
+            box(int(1920 * 0.223) - 60, int(1080 * 0.400) - 15, "剩余：0", 120, 30),
+            box(int(1920 * 0.223) - 35, int(1080 * 0.479) - 18, "已售罄", 70, 36),
+        ])
+        self.assertEqual(task.read_shop_items(task._texts), [])
+
+    def test_stock_zero_without_badge_is_not_backfilled(self):
+        """只读到「剩余：0」、没有「已售罄」时同样不补件。"""
+        task = FakeTask([
+            box(int(1920 * 0.223) - 75, int(1080 * 0.277) - 21, "老板的馈赠", 150, 42),
+            box(int(1920 * 0.223) - 60, int(1080 * 0.400) - 15, "剩余：0", 120, 30),
+        ])
+        self.assertEqual(task.read_shop_items(task._texts), [])
+
+    def test_in_stock_card_keeps_stock(self):
+        """在售卡的 stock/sold_out 字段要读对，供下游统一判断。"""
+        task = FakeTask([
+            box(int(1920 * 0.223) - 75, int(1080 * 0.277) - 21, "器材手册", 150, 42),
+            box(int(1920 * 0.223) - 60, int(1080 * 0.400) - 15, "剩余：1", 120, 30),
+            box(int(1920 * 0.223) - 35, int(1080 * 0.479) - 18, "80", 70, 36),
+        ])
+        items = task.read_shop_items(task._texts)
+        self.assertEqual(len(items), 1)
+        self.assertFalse(items[0]["sold_out"])
+        self.assertEqual(items[0]["stock"], 1)
+
 
 class PurchaseRules(unittest.TestCase):
     """商店 / 游戏厅的购买控制（用户 2026-10-29 口径）。
@@ -7117,6 +7154,22 @@ class PurchaseRules(unittest.TestCase):
         task, texts = self._shop([("器材手册+", 150), ("精力饮料", 0)])
         self.assertTrue(task.handle_shop(texts))
         self.assertIn("买「精力饮料」", "".join(task.logs))
+
+    def test_shop_select_rejects_stale_detail_title(self):
+        """购买前标题校验：右侧还是上一件时返回 None。"""
+        task = FakeTask([
+            box(int(1920 * 0.80) - 100, int(1080 * 0.26) - 20, "大乐透", 200, 40),
+        ])
+        title, _ = task.shop_select({"name": "老板的馈赠+", "x": 400, "y": 300})
+        self.assertIsNone(title)
+
+    def test_shop_purchase_stops_when_title_does_not_match(self):
+        """点卡后右侧对不上 → 不点购买条、关店（防止买走上一件）。"""
+        task, texts = self._shop([("精力饮料", 30)], money=200)
+        task.shop_select = lambda item: (None, [])
+        self.assertTrue(task.handle_shop(texts))
+        self.assertIn("右侧详情对不上", "".join(task.logs))
+        self.assertNotIn("买「精力饮料」", "".join(task.logs))
 
     def test_shop_week6_nugget_style_only_must_take(self):
         """2026-11-11 用户口径：扭蛋流/小游戏流前 6 周只拿必拿，钱留周末。"""
@@ -8494,6 +8547,75 @@ class TalentStockEvent(unittest.TestCase):
         task._hub_ticks = task.HUB_SETTLE_TICKS     # 模拟「出行」按钮已淡入
         self.assertTrue(task.handle_training_day(texts))
         self.assertEqual(task.actions[-1][1], "训练")
+
+
+class NoteStudyPacing(unittest.TestCase):
+    """「学习」页的点击节奏（2026-11-28 实跑卡 70 分钟的回归）。
+
+    界面/动画切换后约 1 秒内的点击会被游戏丢弃（`debug/1128-121901_noresp3s`：
+    第 1、3 下都点在元素出现 0.2 秒内，页面没动；第 2 下等 1.4 秒才生效）。
+    被丢弃的点击不能计入「本页最多 3 下」，否则配额烧光后 handler 只等不点。
+    """
+
+    @staticmethod
+    def _texts(with_button=True):
+        texts = [box(402, 389, "投射", 55, 36),
+                 box(405, 457, "评分：", 67, 32),
+                 box(529, 458, "730", 52, 29),
+                 box(531, 550, "契合度：优", 175, 38)]
+        if with_button:
+            texts.append(box(1234, 672, "学习", 154, 89))
+        return texts
+
+    def test_swallowed_click_not_counted(self):
+        """下一拍按钮还在且没进动画 = 被吞 → 退回配额，这一拍不点。"""
+        texts = self._texts()
+        task = FakeTask(texts)
+        self.assertTrue(task.handle_note_study(texts))
+        self.assertEqual(task._note_study_clicks, 1)
+        self.assertTrue(task._note_study_pending)
+        self.assertEqual(len(task.actions), 1)
+
+        # 下一拍：同一页（点击被吞）
+        self.assertTrue(task.handle_note_study(texts))
+        self.assertEqual(task._note_study_clicks, 0)
+        self.assertFalse(task._note_study_pending)
+        self.assertEqual(len(task.actions), 1)      # 这一拍不许点
+
+        # 再下一拍才重点
+        self.assertTrue(task.handle_note_study(texts))
+        self.assertEqual(task._note_study_clicks, 1)
+        self.assertEqual(len(task.actions), 2)
+
+    def test_animation_click_counts_and_resumes_after_return(self):
+        """点击后进入动画 = 有效；动画结束回到原页仍会继续点（不会提前放弃）。"""
+        texts = self._texts()
+        task = FakeTask(texts)
+        self.assertTrue(task.handle_note_study(texts))
+        # 下一拍动画中：按钮消失
+        self.assertTrue(task.handle_note_study(self._texts(with_button=False)))
+        self.assertEqual(task._note_study_clicks, 1)
+        self.assertFalse(task._note_study_pending)
+        # 动画结束回到原页：继续点（第 2 下）
+        self.assertTrue(task.handle_note_study(texts))
+        self.assertEqual(task._note_study_clicks, 2)
+
+    def test_three_effective_clicks_stop(self):
+        """3 次**有效**点击之后才等过场。"""
+        texts = self._texts()
+        task = FakeTask(texts)
+        for _ in range(3):
+            task.handle_note_study(texts)                          # 点击
+            task.handle_note_study(self._texts(with_button=False))  # 动画
+        self.assertEqual(task._note_study_clicks, 3)
+        n = len(task.actions)
+        task.handle_note_study(texts)                              # 回到原页，配额已满
+        self.assertEqual(len(task.actions), n)
+        self.assertIn("已点 3 下", "".join(task.logs))
+
+    def test_pending_declared_in_leave_resets(self):
+        from src.tasks.training.handlers import LEAVE_RESETS
+        self.assertIn("_note_study_pending", LEAVE_RESETS["handle_note_study"])
 
 
 class CaptainNameMatch(unittest.TestCase):
