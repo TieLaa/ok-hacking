@@ -184,7 +184,8 @@ LEAVE_RESETS = {
     "handle_training_day": {"_hub_ticks": 0, "_outing_wait": 0, "_outing_clicks": 0,
                             "_lounge_snapshot_done": False, "_extra_train_tries": 0},
     # 笔记学习页的等待/点击计数：离开这页就清零（下次遇到重新等、重新点）
-    "handle_note_study": {"_note_study_wait": 0, "_note_study_clicks": 0},
+    "handle_note_study": {"_note_study_wait": 0, "_note_study_clicks": 0,
+                          "_note_study_pending": False},
     # 题材三选一的「已点确定」时间戳：离开这页就清掉，下次重新判颜色
     "handle_theme_select": {"_theme_confirmed_at": 0.0},
     # 「WARD文档」交稿的点击锁：离开这页就清掉
