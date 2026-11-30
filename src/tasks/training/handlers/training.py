@@ -1031,6 +1031,8 @@ class TrainingHandlers:
     # 卡底的体力消耗（⚡20 / ⚡0 / ⚡10）：OCR 读成「B 20」「B10」或纯数字。
     BREATH_COST_RE = re.compile(r"(\d+)\s*$")
     BREATH_COST_ROW = (0.60, 0.72)             # 1549x871 实测 y=567~621
+    BREATH_SETTLE_TICKS = 1                    # 头一拍只观察，不点卡
+    BREATH_SETTLE_SLEEP = 0.3
 
     def handle_breath_difficulty(self, texts):
         """憋气难度页：先选**时长最长**的那档卡，再点「确定」。
@@ -1053,6 +1055,14 @@ class TrainingHandlers:
         """
         if self.match_text(texts, self.BREATH_MARKS) is None:
             return False
+        # 页面刚淡入时卡片还在滑入，这一拍点卡必空（2026-11-30 18:57 实跑：
+        # 读到页面后 0.15 秒点卡，卡片没选中 → 确定连点两次无效 → 降档）。
+        # 头一拍只等，下一拍再选卡（同 handle_boost_training / handle_stock_pick）。
+        self._breath_ticks = getattr(self, "_breath_ticks", 0) + 1
+        if self._breath_ticks <= self.BREATH_SETTLE_TICKS:
+            self.log_info("憋气难度页：头一拍先不点（卡片还在淡入）→ 等一拍")
+            self.sleep(self.BREATH_SETTLE_SLEEP)
+            return True
         if not getattr(self, "_breath_picked", False):
             cards = [(int(m.group(1)), t) for t in texts
                      for m in [self.BREATH_CARD_RE.search(t.name.strip())] if m]

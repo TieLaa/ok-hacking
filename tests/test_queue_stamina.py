@@ -522,6 +522,9 @@ class BreathDifficultyPage(unittest.TestCase):
     def test_picks_longest_card_then_confirm(self):
         page = self.page()
         task = task_with(page)
+        # 头一拍只等：页面刚淡入，卡片还在滑入就点会点空（2026-11-30 18:57 实跑）
+        self.assertTrue(task.handle_breath_difficulty(page))
+        self.assertEqual([a for a in task.actions if a[0] == "click"], [])
         self.assertTrue(task.handle_breath_difficulty(page))
         clicks = [a for a in task.actions if a[0] == "click"]
         self.assertEqual(len(clicks), 1)
@@ -548,6 +551,7 @@ class BreathDifficultyPage(unittest.TestCase):
         """
         page = self.page()
         task = task_with(page)
+        task._breath_ticks = 1            # 头一拍已经等过，这里直接测重试
         real_click = task.click
 
         def skip_first(x=-1, y=-1, **kw):
@@ -599,6 +603,7 @@ class BreathDifficultyPage(unittest.TestCase):
         """
         page = self.page_with_stamina()
         task = task_with(page)
+        task._breath_ticks = 1
         self.assertTrue(task.handle_breath_difficulty(page))
         clicks = [a for a in task.actions if a[0] == "click"]
         self.assertEqual(len(clicks), 1)
@@ -609,6 +614,7 @@ class BreathDifficultyPage(unittest.TestCase):
         """体力连 ⚡10 都不够时，落到 ⚡0 的 2 分钟档。"""
         page = self.page_with_stamina("5/130")
         task = task_with(page)
+        task._breath_ticks = 1
         self.assertTrue(task.handle_breath_difficulty(page))
         clicks = [a for a in task.actions if a[0] == "click"]
         self.assertEqual(len(clicks), 1)
@@ -622,6 +628,7 @@ class BreathDifficultyPage(unittest.TestCase):
         """
         page = self.page_with_stamina()
         task = task_with(page)
+        task._breath_ticks = 1
         self.assertTrue(task.handle_breath_difficulty(page))
         task._breath_confirms = 2            # 之后连点两次「确定」都没翻页
         task._breath_picked = True
