@@ -566,6 +566,10 @@ class TrainingHandlers:
         self.log_info("候选科目（小人 " + ("、".join(with_team) if with_team else "无")
                       + "｜圈亮 " + ("、".join(ring_hit) if ring_hit else "无")
                       + "｜当前 " + (current or "无") + "）：" + "、".join(candidates))
+        # 2026-12-02：圈亮却不认小人 = 最可能被跳过的漏检，留一帧给事后核对。
+        missed = [n for n in ring_hit if n not in with_team]
+        if missed:
+            self.dump_candidate_frame(texts, "圈亮无小人:" + "、".join(missed))
 
         # 当前已经选中的科目（右边有「决定」的那一行）不要点：点它有直接开练的风险。
         # 它的预览信息直接读当前帧（彩虹边框在开页第一帧就有，器材卡随后出现）。

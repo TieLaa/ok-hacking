@@ -36,10 +36,14 @@ def iter_shots():
     for pattern in (os.path.join(ROOT, "logs", "*", "debug", "*.jpg"),
                     os.path.join(ROOT, "logs", "mcp", "**", "*.jpg")):
         for p in glob.glob(pattern, recursive=True):
+            try:
+                mtime = os.path.getmtime(p)
+            except OSError:          # 扫描期间被 retention 清理
+                continue
             key = os.path.basename(p)
-            if key not in seen or os.path.getmtime(p) > os.path.getmtime(seen[key]):
-                seen[key] = p
-    return sorted(seen.items())
+            if key not in seen or mtime > seen[key][0]:
+                seen[key] = (mtime, p)
+    return sorted((k, v[1]) for k, v in seen.items())
 
 
 def load_cache():
@@ -67,17 +71,17 @@ def frames_with_cache(cache=None):
         cache = load_cache()
     dirty = False
     for tag, path in iter_shots():
-        key = frame_key(path)
-        if key not in cache:
+        try:
+            key = frame_key(path)
             frame = imread_unicode(path)
-            if frame is None:
-                continue
+        except OSError:              # 扫描后存证被 retention 清理
+            continue
+        if frame is None:
+            continue
+        if key not in cache:
             cache[key] = [[b.x, b.y, b.width, b.height, b.name]
                           for b in _ocr.boxes(frame)]
             dirty = True
-        frame = imread_unicode(path)
-        if frame is None:
-            continue
         yield tag, path, frame, cache[key]
     if dirty:
         save_cache(cache)

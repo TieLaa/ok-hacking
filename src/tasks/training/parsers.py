@@ -4,6 +4,7 @@
 禁止在这里 import TrainingTask（循环依赖），需要类时用 handler.__name__ 判断。
 """
 
+import os
 import re
 
 import cv2
@@ -26,6 +27,9 @@ from src.tasks.training.constants import SHOP_ITEMS, STYLE_ALIASES
 # 所以两者都取 0.20 作下限，金框再加「明显高于其它行中位数」这一条。
 GOLD_RING_MIN = 0.20
 GOLD_RING_FACTOR = 2.0
+# 金框行的小人模板匹配下限（2026-12-02，48 张人工标注）：
+# 真小人 0.76~0.88，纯金框右端 0.13~0.26，0.5 是两者中线。
+MATE_ICON_MATCH_MIN = 0.5
 # 金框像素的**颜色**判据（2026-11-02，用户报「最后一个意识有金框没识别到」）。
 #
 # 事故复盘（最后一局 23:59:57，日志原文）：
@@ -1513,7 +1517,9 @@ class TrainingParsersMixin:
             return []
         h, w = frame.shape[:2]
         x0, x1 = int(w * x_from), int(w * x_to)
-        roi = frame[:, x0:x1]
+        # 必须是连续内存：matchTemplate 对非连续 view 会算错
+        # （2026-12-02 实测同一窗口 -0.35 vs 0.80）。
+        roi = np.ascontiguousarray(frame[:, x0:x1])
         b = roi[:, :, 0].astype(int)
         g = roi[:, :, 1].astype(int)
         r = roi[:, :, 2].astype(int)
@@ -1522,15 +1528,55 @@ class TrainingParsersMixin:
             return []
         n, _lab, stats, cent = cv2.connectedComponentsWithStats(mask, 8)
         size = 42 * w / 1920.0                   # 按分辨率缩放
+        tpl = self._mate_template(size)
         icons = []
         for i in range(1, n):
             _x, _y, ww, hh, area = stats[i]
-            if not (size * 0.6 <= ww <= size * 1.6 and size * 0.6 <= hh <= size * 1.6):
+            if (size * 0.6 <= ww <= size * 1.6 and size * 0.6 <= hh <= size * 1.6
+                    and area >= size * size * 0.3):
+                icons.append((cent[i][0] + x0, cent[i][1]))
                 continue
-            if area < size * size * 0.3:
-                continue
-            icons.append((cent[i][0] + x0, cent[i][1]))
+            # 2026-12-02 用户实拍：金框行的外框是橙色的，和小人连成整条
+            # （实测 bbox 192x42），按尺寸会被整块丢掉。小人的位置固定在
+            # 标签右上角，所以在宽块右端做**模板匹配**确认那里真是小人 ——
+            # 只看颜色/面积会把纯金框（右端 0.13~0.26）误判成小人。
+            # 只在科目页（x_from>=0.7）启用：餐厅整屏扫描时橙色长条很多。
+            if (x0 >= w * 0.7 and ww > size * 2.8
+                    and size * 0.9 <= hh <= size * 2.6 and area > 600
+                    and tpl is not None):
+                sx = max(0, int(round(_x + ww - size * 2.5)))
+                sy = max(0, int(round(_y - size * 0.3)))
+                win = roi[sy:sy + int(size * 2), sx:sx + int(size * 2.5)].copy()
+                if win.shape[0] >= size and win.shape[1] >= size:
+                    res = cv2.matchTemplate(win, tpl, cv2.TM_CCOEFF_NORMED)
+                    # minMaxLoc 返回 (minVal, maxVal, minLoc, maxLoc)，取 maxVal
+                    _, score, _, loc = cv2.minMaxLoc(res)
+                    if score >= MATE_ICON_MATCH_MIN:
+                        icons.append((sx + loc[0] + size / 2 + x0,
+                                      sy + loc[1] + size / 2))
         return icons
+
+    _MATE_TPL = None
+
+    @classmethod
+    def _mate_template(cls, size):
+        """队友小人模板（`assets/mate_icon.png`，32x32）按分辨率缩放。
+
+        金框行的橙色外框会把小人包进去，颜色/尺寸分不开；模板能区分
+        「小人」和「纯框」（2026-12-02 实测 0.76~0.88 vs 0.13~0.26）。
+        """
+        if cls._MATE_TPL is None:
+            path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                "assets", "mate_icon.png")
+            try:
+                buf = np.fromfile(path, dtype=np.uint8)
+                cls._MATE_TPL = cv2.imdecode(buf, cv2.IMREAD_COLOR)
+            except OSError:
+                cls._MATE_TPL = None
+        if cls._MATE_TPL is None:
+            return None
+        return cv2.resize(cls._MATE_TPL, (int(size), int(size)),
+                          interpolation=cv2.INTER_AREA)
 
     def mates_on_card(self, box, icons):
         """这张卡片**左上角**挂了几个队友小头像（用户 2026-10-29 口径）。
@@ -1850,7 +1896,10 @@ class TrainingParsersMixin:
         cx = box.x + box.width / 2
         cy = box.y + box.height / 2
         old_ui_y = cy - 55 * self.height / 1080.0
-        tol_old = 20 * self.height / 1080.0
+        # 2026-12-02：20 → 30。被选中的标签（大按钮位）小人整体下移，
+        # 实测比文字中心高 56px（普通行 41px），20 只剩 1px 余量；
+        # 24 张人工标注里有 7 行因此漏检（弹跳行 y 差 17px 被挡）。
+        tol_old = 30 * self.height / 1080.0
         tol_new = 35 * self.height / 1080.0
         return any(
             ix > cx and (abs(iy - old_ui_y) < tol_old or abs(iy - cy) < tol_new)
@@ -1973,6 +2022,24 @@ class TrainingParsersMixin:
         if self.evidence.dump_frame("subject", texts, frame, idx=idx,
                                     header=f"# subject={subject}"):
             self._subject_dumps = idx + 1
+
+    def dump_candidate_frame(self, texts, tag):
+        """候选扫描发现「圈亮但无小人」时存一帧（2026-12-02）。
+
+        为什么要它：科目页存证（`dump_subject_frame`）只在**探测**时发生，
+        被跳过的科目一张图都没有 —— 第 7 周运控的金框漏检就是因此无从查证。
+        这里独立计数、不占 `_subject_dumps` 的 36 张配额；每拍最多 1 张，
+        每局上限 60 张，只在真的出现「圈亮无小人」时触发。
+        """
+        if getattr(self, "_candidate_dumps", 0) >= 60:
+            return
+        frame = self.frame
+        if frame is None or not frame.any():
+            return
+        idx = getattr(self, "_candidate_dumps", 0)
+        if self.evidence.dump_frame("candidate", texts, frame, idx=idx,
+                                    header=f"# candidate {tag}"):
+            self._candidate_dumps = idx + 1
 
     def analyze_preview(self, texts, subject=None):
         """读一帧科目预览，返回打分要用的全部字段。
