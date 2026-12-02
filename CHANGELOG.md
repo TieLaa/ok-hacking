@@ -7,6 +7,10 @@ here, it falls back to that version's commit messages.
 Format: `## <version>` starts a version, `- ` starts one change. The About page
 lists the entries of **every** version between the installed one and the target.
 
+## v0.2.11
+
+- Subject selection no longer skips gold-bordered subjects when their teammate icon is missed
+
 ## v0.2.10
 
 - Training multiplier records: a new best above 500% is recorded; the monitor page adds an "auto screenshot" switch (off = numbers only)
