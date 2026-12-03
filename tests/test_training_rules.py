@@ -1214,6 +1214,26 @@ class GachaSurgeCards(unittest.TestCase):
             [card], stamina=100, stamina_max=130, money=180, week=6, day="六")
         self.assertIsNone(best_week6)
 
+    def test_week7_saturday_after_spending_buys_blue(self):
+        """第7周周六买到过一张后，「再买一次」页放开品质（2026-12-04）。"""
+        card = {"name": "投射增加", "quality": "蓝", "price": 60, "mate": False,
+                "enhanced": False, "clear": False, "effect": "投射+30",
+                "recover": 0, "x": 0, "y": 0}
+        task = FakeTask([])
+        before, _detail, _ = task.gacha_candidates(
+            [card], stamina=100, stamina_max=130, money=200,
+            week=7, day="六", gacha_spent=False)
+        self.assertIsNone(before)
+        after, _detail, _ = task.gacha_candidates(
+            [card], stamina=100, stamina_max=130, money=200,
+            week=7, day="六", gacha_spent=True)
+        self.assertEqual(after["name"], "投射增加")
+        # 平时（第6周周六）即使已经买过也不放开
+        normal, _detail, _ = task.gacha_candidates(
+            [card], stamina=100, stamina_max=130, money=200,
+            week=6, day="六", gacha_spent=True)
+        self.assertIsNone(normal)
+
     def test_non_attribute_surge_is_normal_card(self):
         """「熟练度暴涨」只是名字里带「暴涨」：第 6 周照常买。"""
         task = FakeTask([])
@@ -1238,6 +1258,22 @@ class GachaSurgeCards(unittest.TestCase):
             else:
                 self.assertNotIn("选「防守暴涨」", log)
                 self.assertIn("属性暴涨卡", log)
+
+    def test_handle_street_last_saturday_after_spending_buys_blue(self):
+        """接线：第7周周六已买过卡（再买一次页）→ 蓝卡也买。"""
+        texts = gacha_texts([
+            ("投射增加", "主力投射+30"),
+            ("运控增加", "主力运控+30"),
+            ("防守增加", "主力防守+30"),
+        ], stamina="100/130", money="200", price="60")
+        texts.append(box(60, 20, "第7周", 120, 40))
+        texts.append(box(200, 20, "星期六", 130, 40))
+        task = FakeTask(texts, qualities=["蓝", "蓝", "蓝"])
+        task.day_state().gacha_spent = True
+        self.assertTrue(task.handle_street(texts))
+        log = "".join(task.logs)
+        self.assertIn("选「", log)
+        self.assertNotIn("没有可买", log)
 
 
 class EventRules(unittest.TestCase):

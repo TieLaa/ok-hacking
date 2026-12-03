@@ -21,12 +21,15 @@
        （`places/map.py: gacha_probe`），探卡池时只买这两张；
        买到一张后这一趟转正常购买逻辑继续买（用户 2026-11-17 口径）；
     1. 品质优先级 **彩色 > 金色 > 紫色**（彩色是训练等级提升后解锁的最高品质）；
-       蓝色、其他一律不买（宁可退出）；
+       蓝色、其他一律不买（宁可退出）。**例外**：第 7 周周六是最后一次出行，
+       当天已经在步行街买到过一张卡后，「再买一次」页放开品质（蓝/其他也买，
+       2026-12-04 用户口径）；
     2. 同等情况下**先「增强款」，再有队友加成的，然后才是恢复精力的**
        （都相同才比价格）。2026-11-03 前恢复量是直接加进分数的，会压过
        「增强款 / 队友」这两个用户明确要求的档位，见下面的事故记录；
-    3. 「消耗/清空精力」的卡：只有精力低于阈值（默认 30）才买，
-       **品质也一样要在白名单里**（蓝/其他照样不买，见 2026-11-04 事故）；
+    3. 「消耗/清空精力」的卡：只有精力低于阈值（默认 30）才买；
+       品质平时也要在白名单里（蓝/其他不买），只有上面第 7 周周六
+       「买到过一张后」的例外放开（2026-11-04 事故 / 2026-12-04 口径）；
     4. 恢复精力的卡**三类资格门槛**（2026-11-08 用户口径，`recover_rejected`）：
        ① 立刻恢复xx → 当前+xx 超上限拒买（溢出）；② 全部恢复 → 缺口 >100 才买；
        ③ 接下来几日恢复xx → 当前精力不到上限一半才买。读不到精力不拦。
@@ -187,7 +190,8 @@ class StreetPlace:
 
     def gacha_candidates(self, cards, stamina, stamina_max, money,
                          required=None, attrs=None, caps=None, gap_limit=100,
-                         week=None, day=None, allow_others=True):
+                         week=None, day=None, allow_others=True,
+                         gacha_spent=False):
         """三张卡里哪些值得买、买哪张。
 
         返回 (best, detail, all_cards)：
@@ -200,6 +204,10 @@ class StreetPlace:
         其他卡只有彩色版能用闲钱买（留够 120）。买到一张目标卡后
         `handle_street` 把这一趟切成正常模式（2026-11-17 用户口径）。
         没买到就退出，回地图走原计划。
+
+        `gacha_spent=True` = 今天已经在步行街买到过卡（`DayState.gacha_spent`）。
+        第 7 周周六是最后一次出行：买到一张后「再买一次」页不再限制品质，
+        蓝/其他也买（2026-12-04 用户口径）；第一张仍只买 彩/金/紫。
 
         参数里 `stamina` / `money` / `week` 可能是 None（读不到）——
         读不到零用钱或价格时**不买**（买不起点「确定」游戏不扣钱、页面也不关，
@@ -282,7 +290,9 @@ class StreetPlace:
         # 钱留给「笔记继承 / 球员位置」。
         # 2026-11-17 用户口径：第 7 周**周六起**不再留 —— 最后一次出行就在周六，
         # 再留也买不到下一张，反而挡住当天的金/彩卡。
-        no_reserve = (week == SHOP_SEASON_WEEKS and day in ("六", "日"))
+        # 这个「最后周末」标记也用于放开品质白名单（见循环里）。
+        final_weekend = (week == SHOP_SEASON_WEEKS and day in ("六", "日"))
+        no_reserve = final_weekend
         probe_reserve = 0 if no_reserve else int(params.shop.keep_money_before_last_day)
         # 两张目标卡**都到手之后**就不用再留了（用户 2026-11-15 口径）。
         got = self.top_gacha_got()
@@ -314,7 +324,9 @@ class StreetPlace:
             # → 买下蓝卡把精力清到 0，当天剩下的训练全废
             # （日志：`体能增加(蓝/50币/0)、精力转换-体能(蓝+队友·清空/50币/0)、
             #   全属性增加(蓝/50币/0) → 选「精力转换-体能」`）。
-            if c["quality"] not in base_of:
+            # 2026-12-04 用户口径：第 7 周周六是最后一次出行，买到过一张卡
+            # （「再买一次」页）后品质白名单也放开，蓝/其他都买。
+            if c["quality"] not in base_of and not (final_weekend and gacha_spent):
                 continue
             # 六维「XX暴涨」：第 7 周（赛季最后一周）之前不买（2026-11-15 用户口径）。
             # 周数读不到（week=None）按不买：买错的代价是封掉一门训练。

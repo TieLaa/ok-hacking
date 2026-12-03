@@ -646,7 +646,8 @@ class WeekendHandlers:
             gap_limit=int(params.attributes.gap_limit),
             week=bar.get("week"),
             day=bar.get("day"),
-            allow_others=not probe)
+            allow_others=not probe,
+            gacha_spent=self._ensure_day().gacha_spent)
         if best is None:
             if self._try_gacha_refresh(texts, money, detail):
                 return True
