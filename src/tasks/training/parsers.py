@@ -106,6 +106,8 @@ CODE_VERSION = "2026-11-02b"
 # 误读就这一格不动（保留上次的值），下一帧读干净了自然补上。
 ATTR_PAIR_RE = re.compile(r"(\d{1,4})\s*/\s*(\d{1,4})")
 ATTR_NUM_RE = re.compile(r"(\d{2,4})")
+# 上限被 OCR 单独拆成一框（`476` + `/2208`，2026-12-03 实跑）。
+ATTR_CAP_ONLY_RE = re.compile(r"^/\s*(\d{3,4})$")
 
 # 面板「训练后增量」的红色 +N：主 = 点的那个科目，副 < 主的一半（2026-11-15 实测）。
 # 排除三种误抓（2026-11-16 复查）：
@@ -2608,18 +2610,31 @@ class TrainingParsersMixin:
                        if abs((t.y + t.height / 2) - cy) <= self.height * 0.035
                        and head.x + head.width * 0.5 < t.x <= right_limit]
                 cap = caps.get(name)
-                for t in sorted(row, key=lambda b: b.x):
-                    m = ATTR_PAIR_RE.search(t.name.replace(" ", ""))
+                row_sorted = sorted(row, key=lambda b: b.x)
+                # 2026-12-03 实跑：OCR 会把「476/2208」拆成「476」+「/2208」，
+                # 旧逻辑读到 476 就 break，上限永远读不到（日志「当前值 476/?」）。
+                # 先扫一遍全部框拿上限，再取这一格的当前值。
+                for t in row_sorted:
+                    text = t.name.replace(" ", "")
+                    m = ATTR_PAIR_RE.search(text)
                     if m and ATTR_CAP_MIN <= int(m.group(2)) <= ATTR_CAP_MAX:
-                        cap = caps[name] = int(m.group(2))     # 上限一局内不变，记下来
+                        cap = caps[name] = int(m.group(2))
+                    else:
+                        m = ATTR_CAP_ONLY_RE.match(text)
+                        if m and ATTR_CAP_MIN <= int(m.group(1)) <= ATTR_CAP_MAX:
+                            cap = caps[name] = int(m.group(1))
+                found = False
+                for t in row_sorted:
+                    if ATTR_CAP_ONLY_RE.match(t.name.replace(" ", "")):
+                        continue              # 纯上限框不能当当前值
                     value = attr_value_from(t.name, cap)
                     if value is not None:
                         values[name] = value
+                        found = True
                         break
-                else:
-                    if row:
-                        self.log_debug(f"六维「{name}」这一帧读不出可信值 →"
-                                       f"（{[t.name for t in row][:4]}，上限 {cap}）")
+                if not found and row:
+                    self.log_debug(f"六维「{name}」这一帧读不出可信值 →"
+                                   f"（{[t.name for t in row][:4]}，上限 {cap}）")
             if name in values:
                 continue
             # 文本读不出这格 → 按人工标注的「名字格 + 数值格」重读一次。

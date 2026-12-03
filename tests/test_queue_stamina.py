@@ -698,6 +698,20 @@ class AttrPanelReading(unittest.TestCase):
                          {"投射": 1488, "体能": 1016, "弹跳": 1277,
                           "防守": 1282, "运控": 1323, "意识": 1114})
 
+    def test_split_cap_box_is_used(self):
+        """2026-12-03 实跑：上限被 OCR 拆成单独一框（`476` + `/2208`）。
+
+        旧逻辑读到 476 就 break，上限永远空 → 日志「当前值 476/?（缺口 ?）」。
+        """
+        page = [
+            box(179, 688, "投射", 74, 44),
+            box(266, 688, "476", 66, 40),
+            box(330, 688, "/2208", 74, 34),
+        ]
+        task = task_with(page, size=(1549, 871))
+        self.assertEqual(task.read_attribute_values(page).get("投射"), 476)
+        self.assertEqual(task._attr_caps.get("投射"), 2208)
+
     def test_left_cell_does_not_swallow_right_column_numbers(self):
         """左列那一格不能把右列的数字算成自己的（2026-11-04 实测把上限 1689 当成当前值）。"""
         page = [
