@@ -2738,6 +2738,19 @@ class BoostRecord(unittest.TestCase):
         self.assertFalse(task.handle_boost_status(texts))
         self.assertFalse(os.path.exists(records.RECORD_PATH))
 
+    def test_training_core_page_is_not_this_page(self):
+        """2026-12-03 08:47 实跑：训练核心页的 tab 也叫「额外队友」。
+
+        旧判据把它当加成状态页 → 每拍点屏幕中央，连点 33 拍点不动，
+        看门狗接管才冲过去。
+        """
+        texts = [box(119, 35, "训练核心", 129, 41),
+                 box(806, 73, "额外队友", 116, 37),
+                 box(1187, 702, "下一步", 110, 48)]
+        task = FakeTask(texts)
+        self.assertFalse(task.handle_boost_status(texts))
+        self.assertFalse(os.path.exists(records.RECORD_PATH))
+
 
 class ArcadeRules(unittest.TestCase):
     """游戏厅：「自动」= 打过的小游戏，只能买带它那几张（用户 2026-10-27）。"""
@@ -6889,6 +6902,23 @@ class StuckTakeover(unittest.TestCase):
         task._sig_changed_at = time.time()
         self.assertTrue(task.stuck_takeover(texts))
         return task
+
+    def test_captain_page_takeover_stops_instead_of_confirming(self):
+        """2026-12-03 08:48 实跑：训练核心页卡住后接管点了「下一步」，
+        游戏把恢复的旧队长希雅·奥黛拉确认成本局队长，配置的和歌初咲没用上。
+        用户口径「指定队长找不到就停，不许自动改选」→ 这页接管直接停。
+        """
+        texts = [box(119, 35, "训练核心", 129, 41),
+                 box(1187, 702, "下一步", 110, 48),
+                 box(40, 12, "第2周", 120, 40),
+                 box(190, 12, "星期二", 130, 40)]
+        task = self.make(texts)
+        self.day_key(task, texts)
+        self.clicks(task, 4)
+        task._sig_changed_at = time.time()
+        self.assertTrue(task.stuck_takeover(texts))
+        self.assertEqual(task.actions, [])
+        self.assertIn("训练核心", task._abort_reason or "")
 
     def test_takeover_never_clicks_confirm(self):
         """「选卡 → 确定」两段式页面：接管只点中央，绝不点「确定」。

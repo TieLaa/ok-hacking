@@ -636,7 +636,7 @@ def _has_centered_choices(task, texts):
 
 
 def _is_boost_status(task, texts):
-    """加成状态页：底部列着「表情加成 / 倍率加成 / 属性加成 / 额外队友」等增益标签。
+    """加成状态页：底部列着「表情加成 / 倍率加成 / 属性加成」等增益标签。
 
     2026-11-14 回放：4116 帧里有 56 帧属于这一页，之前全掉进 unknown，
     被 `handle_event_choice` 兜底认领。它和事件选项页长得像（都在底部属性
@@ -647,10 +647,12 @@ def _is_boost_status(task, texts):
     （2026-11-14 实跑 20:17:11 实测：那一帧是选队长页，被认成加成状态页）。
     也不能用泛词「加成」—— 正文里到处是「器材加成-70熟练度」
     「暴击训练的加成」这类效果描述。
+    「额外队友」也不能单独当判据：训练核心开局的 tab 栏一直挂着这个词，
+    2026-12-03 08:47 实跑因此把选队长页认成这一页，连点屏幕中央 33 拍卡死。
     """
     for t in texts:
         s = t.name.strip()
-        if s in ("表情加成", "倍率加成", "额外队友", "Bonus", "Bonus:"):
+        if s in ("表情加成", "倍率加成", "Bonus", "Bonus:"):
             return True
         if s.startswith("属性加") and len(s) <= 5:
             return True
