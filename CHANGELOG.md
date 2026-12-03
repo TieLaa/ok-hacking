@@ -7,6 +7,21 @@ here, it falls back to that version's commit messages.
 Format: `## <version>` starts a version, `- ` starts one change. The About page
 lists the entries of **every** version between the installed one and the target.
 
+## v0.2.12
+
+- Support for the new SSR character
+- Story-page tap no longer lands on the training button, so extra outings are not skipped
+- Fixed stray shop/gacha purchases: gacha style no longer buys regular items in the first week; allowance cards are also bought in probe mode (still keeping 120 in reserve)
+- Restaurant no longer counts three teammates as two, so Play GM is picked when it should be
+- Gacha: try the reroll button first when nothing is worth buying
+- Faster subject selection (one less recognition pass per subject)
+- Divination wait extended from 1.5 s to 2 s
+- Six-stat caps are no longer lost when OCR splits the value box
+- Quick match: chained event challenges and the event trial button
+- Monitor button no longer stays pressed after clicking
+- Fixed the captain-select page being mistaken for the multiplier page, which reverted the captain
+- Weekly summary page is no longer misjudged as shop/gacha
+
 ## v0.2.11
 
 - Subject selection no longer skips gold-bordered subjects when their teammate icon is missed
