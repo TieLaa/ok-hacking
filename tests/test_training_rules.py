@@ -3959,6 +3959,18 @@ class PlaceModulesRules(unittest.TestCase):
         self.assertEqual(task.mate_face_count(picnic), 0)
         self.assertEqual(task.park_order(texts, "扭蛋流", day="日")[0], "划船")
 
+    def test_option_mate_counts_three_faces_with_narrow_name_box(self):
+        """名字框只有名字宽时，3 个队友头像也要数全（2026-12-03 餐厅实跑数成 2）。"""
+        frame = np.zeros((823, 1463, 3), np.uint8)
+        for cx in (466, 546, 632, 872):
+            cv2.circle(frame, (cx, 244), 18, (190, 205, 232), -1)  # BGR 肤色
+        gm = box(534, 425, "桌游GM", 80, 47)
+        sv = box(829, 430, "当服务员", 128, 41)
+        task = DryRunTask(frame, [])
+        counts, how = task.option_mate_counts([gm, sv])
+        self.assertEqual(counts, [3, 1])
+        self.assertEqual(how, "数脸")
+
 
     def test_arcade_picks_free_card_first(self):
         """游戏厅：免费（0 元）的卡优先拿（钱读不到也能买）。"""
@@ -5563,6 +5575,25 @@ class GachaTopCardRules(unittest.TestCase):
                  self._card("运控增加+", quality="紫", price=80)]
         best, _detail, _ = task.gacha_candidates(
             cards, stamina=100, stamina_max=130, money=999, week=6,
+            allow_others=False)
+        self.assertIsNone(best)
+
+    def test_probe_mode_buys_money_card_with_spare(self):
+        """2026-12-03 用户口径：探卡池里零用钱卡也买，但不能动 120 储备。"""
+        task = FakeTask([])
+        cards = [self._card("额外零用钱+", quality="紫", price=80,
+                            effect="接下来每个周六开始前，获得80零用钱")]
+        best, _detail, _ = task.gacha_candidates(
+            cards, stamina=100, stamina_max=130, money=200, week=6,
+            allow_others=False)
+        self.assertEqual(best["name"], "额外零用钱+")
+
+    def test_probe_mode_money_card_keeps_120(self):
+        """199 买 80 只剩 119 < 120 → 不买。"""
+        task = FakeTask([])
+        cards = [self._card("额外零用钱+", quality="紫", price=80)]
+        best, _detail, _ = task.gacha_candidates(
+            cards, stamina=100, stamina_max=130, money=199, week=6,
             allow_others=False)
         self.assertIsNone(best)
 
@@ -8759,7 +8790,7 @@ class TalentStockEvent(unittest.TestCase):
                  box(1450, 900, "训练", 120, 60), box(1600, 900, "休息", 120, 60)]
         task = FakeTask(texts)
         task.ensure_speed = lambda *a, **k: False
-        task._hub_ticks = task.HUB_SETTLE_TICKS     # 模拟「出行」按钮已淡入
+        task._hub_ticks = task.GO_OUT_WAIT_TICKS     # 模拟等待拍数已满（没有出行按钮）
         self.assertTrue(task.handle_training_day(texts))
         self.assertEqual(task.actions[-1][1], "训练")
 

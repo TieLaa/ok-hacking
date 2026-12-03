@@ -333,8 +333,8 @@ class TrainingHandlers:
             self._outing_wait = 0
             if hub_seen < self.HUB_SETTLE_TICKS:
                 # 与下面「训练/休息」的决策拍同理：这一拍只等，不点。
+                # 不再叠加 sleep：主循环本来就有操作间隔，再等 0.5 秒只是拖慢。
                 self.log_info(f"训练日：头一拍先不点「出行」（整页还在淡入）→ {reason}")
-                self.sleep(0.5)
                 return True
             clicks = getattr(self, "_outing_clicks", 0)
             if clicks >= self.OUTING_CLICK_LIMIT:
@@ -347,7 +347,9 @@ class TrainingHandlers:
             else:
                 self._outing_clicks = clicks + 1
                 button = self.find_go_out_button(texts)
-                self.click_box(button, after_sleep=0.6)
+                # 点完先等地图切换（原来的 0.6 秒在过场动画里偏短，
+                # 下一拍又回到这一页会重复判断）。
+                self.click_box(button, after_sleep=1.0)
                 self.log_info(f"训练日有「出行」按钮 → 先外出（一天一次）：{reason}"
                               f"（第 {clicks + 1}/{self.OUTING_CLICK_LIMIT} 次点）")
                 return True
@@ -364,11 +366,15 @@ class TrainingHandlers:
                           f"（等 {self.GO_OUT_WAIT_TICKS} 拍还没有按钮 → 才点台词）")
             return True
         self._outing_wait = 0
-        # 头一拍不决策：右侧「出行」还在淡入，OCR 读不到它。
+        # 头几拍不决策：右侧「出行」还在淡入，OCR 读不到它。
         # 只有「今天还没出过行」时才等 —— 已经出过的日子不必为空等。
-        if hub_seen < self.HUB_SETTLE_TICKS and not self.outing_used():
-            self.log_info(f"训练日：头一拍先不决策（{reason}）→ 等「出行」按钮淡入")
-            self.sleep(0.15)
+        # 2026-12-03 用户口径：没识别到出行时不要直接点训练，等到
+        # `GO_OUT_WAIT_TICKS` 拍还没出现才按训练/休息走（原来只等 1 拍，
+        # 第 4 周星期五第二拍没读到「出行」就直接进了训练）。
+        if (has_rest and hub_seen < self.GO_OUT_WAIT_TICKS
+                and not self.outing_used()):
+            self.log_info(f"训练日：等「出行」按钮出现"
+                          f"（第 {hub_seen + 1}/{self.GO_OUT_WAIT_TICKS} 拍）→ {reason}")
             return True
         # 进休息室 = 训练日主界面出现。**只在这一刻**给监控页拍一次快照：
         # 六维 + 精力 + 零用钱（2026-11-03 用户口径）。

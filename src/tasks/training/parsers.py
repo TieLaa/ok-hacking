@@ -1631,13 +1631,18 @@ class TrainingParsersMixin:
     MATE_FACE_AREA = (0.00020, 0.00160)   # 占整帧面积的比例（1549x871 实测 793~1008）
     MATE_FACE_AR = (0.55, 1.50)           # 脸块的宽高比（实测 0.73 / 0.97 / 1.16）
 
-    def mate_face_count(self, box, up=6.0, span=1.1):
+    def mate_face_count(self, box, up=6.0, span=1.1, x_lo=None, x_hi=None):
         """标题框**上方**那排 chibi 头像有几个（按肤色连通块数）。读不到帧返回 None。
 
         只在标题上方 `up` 个字高、横向 `span` 个字宽的范围里数
         （餐厅实测：头像在标题上方 3.3~4.2 个字高、左右各 0.4 个字宽，
         6.0 个字高足够宽松，也不会碰到相邻那张卡）。
         面积/宽高比过滤掉环境里的碎块；两个头之间隔着头发，不会粘成一块。
+
+        `x_lo` / `x_hi`：绝对横向边界（像素），`option_mate_counts` 按相邻
+        选项的中点传进来。名字框只有名字宽（OCR 紧框）时，头像排开比
+        `1.1 * 框宽` 更宽，最外侧那个会被裁掉（2026-12-03 餐厅 3 个队友
+        只数到 2 个）。
         """
         frame = self.frame
         if frame is None or box is None:
@@ -1645,8 +1650,9 @@ class TrainingParsersMixin:
         h, w = frame.shape[:2]
         hs = max(1, box.height)
         cx = box.x + box.width / 2
-        x1 = int(max(0, cx - span * box.width))
-        x2 = int(min(w, cx + span * box.width))
+        half = span * box.width
+        x1 = int(max(0, cx - half if x_lo is None else x_lo))
+        x2 = int(min(w, cx + half if x_hi is None else x_hi))
         y1 = int(max(0, box.y - up * hs))
         y2 = int(max(0, box.y - 0.5 * hs))
         if x2 <= x1 or y2 <= y1:
@@ -1681,11 +1687,31 @@ class TrainingParsersMixin:
         所以判据也只有一处：**先数脸，只要有一个框数到脸，就只认脸**；
         整页一张脸都没数到（= 旧版深蓝圆标记的界面）才退回 `mates_on_card` 兜底。
 
+        横向范围按**相邻选项的中点**切：头像排开可能比名字框宽（OCR 框只有
+        名字宽时 3 个队友会少认一个），中点能覆盖全又不会数到隔壁卡。
+        最外侧没有邻居时，用另一半的间距对称展开（2026-12-03 餐厅实跑）。
+
         为什么要这道闸门（2026-11-03 餐厅实跑）：兜底分不清「队友标记」和
         「卡片自己的图标」，会给没有队友的那张白送 1 个 → 2 人 vs 0 人读成 2 人 vs 1 人，
         「多两个才改选」的规则永远差 1 个、一次都不生效。
         """
-        faces = [self.mate_face_count(b) for b in boxes]
+        faces = [None] * len(boxes)
+        cxs = {i: b.x + b.width / 2 for i, b in enumerate(boxes)}
+        order = sorted(cxs, key=cxs.get)
+        for pos, i in enumerate(order):
+            if pos > 0:
+                left_gap = cxs[i] - cxs[order[pos - 1]]
+            else:
+                left_gap = ((cxs[order[1]] - cxs[i]) if len(order) > 1
+                            else 2 * boxes[i].width)
+            if pos < len(order) - 1:
+                right_gap = cxs[order[pos + 1]] - cxs[i]
+            else:
+                right_gap = ((cxs[i] - cxs[order[pos - 1]]) if len(order) > 1
+                             else 2 * boxes[i].width)
+            faces[i] = self.mate_face_count(
+                boxes[i], x_lo=cxs[i] - left_gap / 2,
+                x_hi=cxs[i] + right_gap / 2)
         if any(faces):
             return [f or 0 for f in faces], "数脸"
         icons = self.find_teammate_icons(0.0, 1.0)

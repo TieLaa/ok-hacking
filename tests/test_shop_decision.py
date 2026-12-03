@@ -55,6 +55,15 @@ class ShopPageShopTask(ShopTask):
         return (None, None)
 
 
+class FirstDayShopTask(ShopPageShopTask):
+    """第一天进店：`_day` 还没建过，只有流程层每拍维护的 `_day_key`。"""
+
+    def __init__(self, style="扭蛋流", day_key=(1, "一")):
+        super().__init__(style=style, day=(1, "一"))
+        self._day = None
+        self._day_key = day_key
+
+
 class ShopDecisionBaseline(unittest.TestCase):
     def pick(self, items, money=300, week=6, day="一", stamina=None,
              stamina_max=None, style="训练流", policy=POLICY, **kw):
@@ -107,6 +116,14 @@ class ShopDecisionBaseline(unittest.TestCase):
         pick, _reason = task.pick_shop_item(
             [item("器材指导教程", 120)], 250, POLICY)
         self.assertEqual(pick["name"], "器材指导教程")
+
+    def test_gacha_first_day_uses_flow_day_key(self):
+        # 第一天进店时 `_day` 还没建过：回退 flow 每拍维护的 `_day_key`，
+        # 否则前 6 周留钱规则会整条跳过（2026-12-03 实跑买了 50 元饮料）。
+        task = FirstDayShopTask()
+        pick, _reason = task.pick_shop_item(
+            [item("偶然饮料+", 50, "紫")], 170, POLICY)
+        self.assertIsNone(pick)
 
     # ---------- 最后一天之前留 120 给扭蛋（2026-11-15 用户口径） ----------
     def test_keeps_120_for_gacha_before_last_day(self):

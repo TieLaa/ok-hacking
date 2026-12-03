@@ -298,9 +298,13 @@ class StreetPlace:
                 price = c["price"]
                 spare = (money is not None and price is not None
                          and money - price >= probe_reserve)
-                if not (c["quality"] == "彩" and (spare or not need_reserve)):
-                    c["reject"] = (f"探卡池只买笔记继承/球员位置"
-                                   f"（彩卡要留 {probe_reserve}）")
+                # 2026-12-03 用户口径：零用钱卡也开绿灯（每周白拿的长期
+                # 收益），但同样不能动 120 储备。
+                buyable = (c["quality"] == "彩"
+                           or attributes.is_money_card(c["name"]))
+                if not (buyable and (spare or not need_reserve)):
+                    c["reject"] = (f"探卡池只买笔记继承/球员位置/零用钱卡"
+                                   f"（要留 {probe_reserve}）")
                     continue
             # 品质白名单对**所有**卡生效，清空卡也不例外（用户 2026-11-04：
             # 「怎么买了一个蓝色的，不是不买吗」）。

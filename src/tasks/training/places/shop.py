@@ -414,10 +414,16 @@ class ShopPlace:
         (None, None)。「前 6 周留钱 / 第 7 周规则 / 最后一场比赛」都靠日期判，
         读不到就整条跳过（2026-11-27 实跑第 1 周扭蛋流买了 120 元器材）。
         `DayState.date` 读不到新日期时沿用旧实例，和 `day_state()` 的常驻语义一致。
+
+        第一天进店时 `_day` 可能还没建过（`day_state()` 只在周末/地图/卡住
+        接管里调，开局准备页不碰），再回退流程层每拍维护的 `_day_key`
+        （2026-12-03 实跑第 1 周扭蛋流买了 50 元饮料）。
         """
         week, day = self.current_day()
         if week is None or day is None:
             week, day = getattr(getattr(self, "_day", None), "date", None) or (None, None)
+        if week is None or day is None:
+            week, day = getattr(self, "_day_key", None) or (None, None)
         return week, day
 
     def training_days_left(self):
