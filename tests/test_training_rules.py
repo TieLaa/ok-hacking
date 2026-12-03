@@ -213,7 +213,7 @@ class GachaRules(unittest.TestCase):
         sleeps = []
         task.sleep = lambda seconds: sleeps.append(seconds)
         self.assertTrue(task.handle_street(texts))
-        self.assertIn(1.5, sleeps)
+        self.assertIn(2.0, sleeps)
         self.assertEqual(task.actions[-1][1], "转运刷新")
 
     def test_gacha_without_divination_does_not_wait(self):
@@ -226,7 +226,7 @@ class GachaRules(unittest.TestCase):
         sleeps = []
         task.sleep = lambda seconds: sleeps.append(seconds)
         self.assertTrue(task.handle_street(texts))
-        self.assertNotIn(1.5, sleeps)
+        self.assertNotIn(2.0, sleeps)
 
     def test_gacha_refresh_skipped_when_money_below_120(self):
         """零用钱 < 120 不刷（刷了也买不起，浪费一次）→ 直接退出。"""

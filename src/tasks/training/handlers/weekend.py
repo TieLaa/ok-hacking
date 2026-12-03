@@ -595,7 +595,7 @@ class WeekendHandlers:
         if self.match_text(texts, street.DIVINATION_TEXT) is not None:
             if not getattr(self, "_divination_waited", False):
                 self._divination_waited = True
-                self.sleep(1.5)
+                self.sleep(2.0)
                 self.next_frame()
                 texts = self._ocr_region() or texts
         else:
