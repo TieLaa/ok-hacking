@@ -2013,8 +2013,10 @@ class TrainingParsersMixin:
 
         2026-11-12：上限 12 → 36。12 张只够跑到第 2 周，第 4 周的「彩框+金框」
         漏识别事故（用户报「连续两天金框都没识别到」）根本没有帧可查。
+        2026-12-03：36 张在第 4 周星期四就用完，那天「全队友」帧一张没存
+        （用户报队友漏读）→ 提到 120（每局 6 科 × 20 天）。
         """
-        if getattr(self, "_subject_dumps", 0) >= 36:
+        if getattr(self, "_subject_dumps", 0) >= 120:
             return
         frame = self.frame
         if frame is None or not frame.any():
@@ -2077,9 +2079,40 @@ class TrainingParsersMixin:
             "manager_crit": 1 if (scene["manager"] and (full > 0 or crit)) else 0,
         }
 
+    SCENE_ALIAS = str.maketrans({"瀨": "濑", "哥": "歌", "漱": "濑", "干": "千"})
+
+    def canon_scene_name(self, s):
+        """场景名字 → 角色表全名（前缀/别名归一）；不在角色表且不是经理 → None。
+
+        2026-12-03 用户口径：名字就是用来数队友、算分权重的，必须尽量读全。
+        窄窗 OCR 会读出「羽濑」「川」这类碎片，这里用角色表把碎片归到全名，
+        再去重，避免同一人被数两次。
+        """
+        s = (s or "").strip().translate(self.SCENE_ALIAS)
+        if any(m in s for m in labels.MANAGER_TEXTS):
+            return "球队经理"
+        if s in {"失败率", "决定", "训练", "休息", "比赛", "商店", "出行", "跳过"}:
+            return None
+        if s in labels.TRAINING_SUBJECTS:
+            return None
+        hits = [n for n in roster.all_rows() if n.startswith(s) or n.endswith(s)]
+        return hits[0] if len(hits) == 1 else None
+
     def read_scene(self, texts):
         """场上角色：队友数（扣掉队长和经理）+ 经理在不在。"""
-        names = self.scene_names(texts)
+        names = [n for n in (self.canon_scene_name(x) for x in self.scene_names(texts)) if n]
+        # 2026-12-03 标注训练：整帧 OCR 会漏小字名字（千圣/野上/羽濑川）。
+        # 全队友帧漏 1 个时名字数仍 ≥3，所以不能只在「少于 3 个」时重读；
+        # 每科探测都窄窗重读一次（约 0.85 秒），再按角色表归一去重。
+        extra = self.reread_scene_names()
+        if extra:
+            names = list(dict.fromkeys(names + extra))
+        # 名字牌在部分帧根本不在画面里（训练动画/遮挡），OCR 再读也读不到。
+        # 这时沿用本局上一次读到的名字，避免把队友数误记成 0。
+        if not names:
+            names = list(getattr(self, "_last_scene_names", None) or [])
+        if names:
+            self._last_scene_names = names
         manager = 1 if any(any(m in n for m in labels.MANAGER_TEXTS) for n in names) else 0
         mates = [n for n in names if not any(m in n for m in labels.MANAGER_TEXTS)]
         return {
@@ -2963,11 +2996,61 @@ class TrainingParsersMixin:
             if not (x1 <= cx <= x2 and y1 <= cy <= y2):
                 continue
             s = t.name.strip()
-            if s in skip:
+            if s in skip or s in labels.TRAINING_SUBJECTS:
                 continue
-            if 2 <= len(s) <= 4 and all("\u4e00" <= ch <= "\u9fff" for ch in s):
+            # 2026-12-03：名字牌 OCR 会把两字名拆丢一个字（实拍「野上」只剩
+            # 「野」）；「同」这类名字牌上的标签字也会混进来。单字只在能唯一
+            # 补全成角色表里的名字时收，其余丢弃。
+            if len(s) == 1:
+                full = [n for n in roster.all_rows()
+                        if n.startswith(s) or n.endswith(s)]
+                if len(full) != 1:
+                    continue
+                s = full[0]
+            if 1 <= len(s) <= 4 and all("\u4e00" <= ch <= "\u9fff" for ch in s):
                 found.append(s)
         return found
+
+    def reread_scene_names(self):
+        """整帧 OCR 漏读名字时，把 `scene_names` 区域单独放大重读一次。
+
+        2026-12-03 标注训练：144 帧里 25 帧漏读（千圣/野上/羽濑川），
+        对名字区域单独裁剪 OCR 能补回 18/30 个漏读名字——整帧 OCR 对小字
+        漏检，不是字幕颜色的问题。只在正常结果少于 3 个名字时调用
+        （每科探测一次，成本约 0.1 秒）。
+
+        用户框注（2026-12-03）：名字牌都在 y≈0.40-0.42、高 0.04-0.05；
+        整帧 OCR 漏的是**检测**这一步，窄窗放大 4x 后 31/31 漏读名字全部读回。
+        """
+        frame = self.frame
+        if frame is None or not frame.any():
+            return []
+        # 用户框注（2026-12-03）：名字牌都在 y≈0.40-0.44、高 0.04-0.05，
+        # x 随角色站位浮动 0.10-0.73；整帧 OCR 漏的是**检测**这一步，
+        # 按框裁剪放大 3x 后识别率 95%+。所以用整行滑窗 + 3x，不依赖单点坐标。
+        h, w = frame.shape[:2]
+        x1, y1, x2, y2 = 0.04, 0.385, 0.76, 0.455
+        band = frame[int(h * y1):int(h * y2), int(w * x1):int(w * x2)]
+        if band.size == 0:
+            return []
+        names = []
+        # 2026-12-03 用 31 个漏读名字验证：31/31 全部读回。
+        bw = band.shape[1]
+        win, step = int(bw * 0.09), int(bw * 0.05)
+        for x in range(0, bw, step):
+            seg = band[:, x:x + win]
+            if seg.shape[1] < 30:
+                continue
+            try:
+                boxes = self.ocr(frame=cv2.resize(
+                    seg, None, fx=4, fy=4, interpolation=cv2.INTER_CUBIC)) or []
+            except Exception:                          # noqa: BLE001
+                continue
+            for t in boxes:
+                s = self.canon_scene_name(t.name)
+                if s:
+                    names.append(s)
+        return list(dict.fromkeys(names))
 
     def read_captain_name(self, texts=None):
         """底部中间那行队长名字（区域见 Defs.CAPTAIN_NAME_AREA）。

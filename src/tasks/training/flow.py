@@ -498,6 +498,7 @@ class TrainingFlowMixin:
         self._shop_seen = False
         self._shop_unmark_seen = set()      # 未登记商品一局只存一次样本
         self._gacha_refresh_pending = False  # 扭蛋转运刷新：上一局刷过后是否还没重判
+        self._last_scene_names = None        # 上一科读到的场上名字（名字牌不可见时沿用）
         self._arcade_wait_since = 0.0
         self._no_change = 0
         self._sig_after_click = None

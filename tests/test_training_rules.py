@@ -183,6 +183,51 @@ class GachaRules(unittest.TestCase):
         self.assertEqual(task.actions[-1][0], "click_box")
         self.assertEqual(task.actions[-1][1], "转运刷新")
 
+    def test_gacha_refresh_uses_latest_frame(self):
+        """2026-12-03 16:05 实跑：按钮比卡片后渲染，入口帧里没有「转运刷新」。
+
+        探卡池退出时拿入口帧找按钮 → 找不到 → 不刷新直接退出。刷新判定必须
+        用 settle_gacha_cards 已经推进到的最新帧。
+        """
+        cards = [("体能增加", "主力体能+20"),
+                 ("投射增加", "主力投射+20"),
+                 ("防守增加", "主力防守+20")]
+        entry = gacha_texts(cards, money="300", refresh=False)
+        latest = gacha_texts(cards, money="300", refresh=True)
+        task = FakeTask(latest, qualities=["蓝", "蓝", "蓝"])
+        self.assertTrue(task.handle_street(entry))
+        self.assertEqual(task.actions[-1][0], "click_box")
+        self.assertEqual(task.actions[-1][1], "转运刷新")
+
+    def test_gacha_divination_waits_before_settle(self):
+        """和歌初咲「观星占卜」：买卡/刷新后的占星动画期间先等 1.5 秒再判。
+
+        2026-12-03 实跑：确定后马上判稳定、点刷新，点击被动画吃掉。
+        """
+        cards = [("体能增加", "主力体能+20"),
+                 ("投射增加", "主力投射+20"),
+                 ("防守增加", "主力防守+20")]
+        texts = gacha_texts(cards, money="300", refresh=True)
+        texts.append(box(760, 120, "观星占卜", 200, 50))
+        task = FakeTask(texts, qualities=["蓝", "蓝", "蓝"])
+        sleeps = []
+        task.sleep = lambda seconds: sleeps.append(seconds)
+        self.assertTrue(task.handle_street(texts))
+        self.assertIn(1.5, sleeps)
+        self.assertEqual(task.actions[-1][1], "转运刷新")
+
+    def test_gacha_without_divination_does_not_wait(self):
+        """没有「观星占卜」的角色不额外等待，保持原来的扭蛋速度。"""
+        cards = [("体能增加", "主力体能+20"),
+                 ("投射增加", "主力投射+20"),
+                 ("防守增加", "主力防守+20")]
+        texts = gacha_texts(cards, money="300", refresh=True)
+        task = FakeTask(texts, qualities=["蓝", "蓝", "蓝"])
+        sleeps = []
+        task.sleep = lambda seconds: sleeps.append(seconds)
+        self.assertTrue(task.handle_street(texts))
+        self.assertNotIn(1.5, sleeps)
+
     def test_gacha_refresh_skipped_when_money_below_120(self):
         """零用钱 < 120 不刷（刷了也买不起，浪费一次）→ 直接退出。"""
         texts = gacha_texts([

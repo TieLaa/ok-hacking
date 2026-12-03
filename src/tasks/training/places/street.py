@@ -98,6 +98,10 @@ TOP_GACHA_NAMES = ("笔记继承", "球员位置")
 GACHA_REFRESH_TEXT = "转运刷新"
 GACHA_REFRESH_MIN_MONEY = 120
 
+# 和歌初咲天赋「观星占卜」：买卡 / 刷新后会在扭蛋页播一段占星动画，
+# 期间卡片文字还在变、转运刷新按钮点不动（2026-12-03 用户实测）。
+DIVINATION_TEXT = "观星占卜"
+
 
 def top_gacha_key(name):
     """「笔记继承 / 球员位置」→ 它的关键字；不是这两张返回 None。"""
