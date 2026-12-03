@@ -672,16 +672,17 @@ class WeekendHandlers:
             self._divination_waited = False
             # 今天花过钱了：扭蛋流周末不必再去餐厅打工（flow.weekend_priority 用）
             self.mark_spent()
+            # 买到**任何一张卡** = 这一天已经耗掉了（点放弃同样过一天），
+            # 后续按正常逻辑买符合条件的卡；一张没买才按探卡池退出
+            # （2026-12-04 用户口径）。
+            st = self._ensure_day()
+            if getattr(st.current_step, "probe", False):
+                st.current_step = st.current_step._replace(probe=False)
             # 目标卡「笔记继承 / 球员位置」到手就记一笔：两张齐了以后探卡池
             # 就不用再为它们留 120（用户 2026-11-15 口径）。
             key = street.top_gacha_key(best["name"])
             if key:
                 self.top_gacha_got().add(key)
-                # 探卡池买到目标卡 → 这一趟的目的已完成，后面「再买一次」
-                # 页走正常逻辑继续买（2026-11-17 用户口径）。
-                st = self._ensure_day()
-                if getattr(st.current_step, "probe", False):
-                    st.current_step = st.current_step._replace(probe=False)
                 self.log_info(f"扭蛋：目标卡「{key}」已到手"
                               f"（{len(self.top_gacha_got())}/{len(street.TOP_GACHA_NAMES)}）")
         else:

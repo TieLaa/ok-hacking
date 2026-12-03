@@ -3205,7 +3205,9 @@ class LoungeSnapshot(unittest.TestCase):
         """决策拍拍一次快照，六维 / 精力 / 零用钱一起进 info；同一页不重复拍。"""
         texts = self.TOPBAR + self.PANEL + self.HUB
         task = self._task()
-        task.handle_training_day(texts)          # 头一拍只观察（HUB_SETTLE_TICKS）
+        # 头两拍只等「出行」按钮出现（GO_OUT_WAIT_TICKS），不拍快照也不点
+        task.handle_training_day(texts)
+        task.handle_training_day(texts)
         self.assertNotIn("attrs", task.info)
         task.handle_training_day(texts)          # 决策拍：先快照，再点训练
         self.assertEqual(task.info["attrs"], {"投射": 501, "弹跳": 999})
@@ -5530,6 +5532,21 @@ class GachaTopCardRules(unittest.TestCase):
             allow_others=False)
         self.assertEqual(best["name"], "笔记继承")
 
+    def test_probe_buy_any_card_switches_to_normal(self):
+        """探卡池买到任何一张卡（如零用钱卡）后，当天转正常模式继续买。
+
+        2026-12-03 实跑第2周星期六：探卡池买了「额外零用钱+」后仍只认目标卡，
+        金卡「训练增强++」被拒直接退出；可这一天已经耗掉了（点放弃同样过一天）。
+        """
+        cards = [("额外零用钱+", "获得零用钱+100"),
+                 ("器材暴击", "训练暴击率+"),
+                 ("防守增加", "主力防守+20")]
+        texts = gacha_texts(cards, money="332")
+        task = FakeTask(texts, qualities=["紫", "蓝", "蓝"])
+        task.day_state().current_step = WeekendStep("步行街", False, True)
+        self.assertTrue(task.handle_street(texts))
+        self.assertFalse(task.day_state().current_step.probe)
+
     def test_probe_mode_rejects_non_top_cards(self):
         """余额刚好不够留 120：彩卡也不买。"""
         task = FakeTask([])
@@ -6129,7 +6146,7 @@ class StylePlanRules(unittest.TestCase):
         task = FakeTask(texts)
         task._style = "扭蛋流"
         task.ensure_speed = lambda *a, **k: False   # 零帧永远判不出 2x，跳过那一拍
-        task._hub_ticks = task.HUB_SETTLE_TICKS     # 模拟「出行」按钮已淡入
+        task._hub_ticks = task.GO_OUT_WAIT_TICKS    # 模拟「出行」按钮已淡入
         self.assertTrue(task.handle_training_day(texts))
         self.assertEqual(task.actions[-1][1], "休息")
 
@@ -6145,7 +6162,7 @@ class StylePlanRules(unittest.TestCase):
             task = FakeTask(texts)
             task._style = style
             task.ensure_speed = lambda *a, **k: False
-            task._hub_ticks = task.HUB_SETTLE_TICKS
+            task._hub_ticks = task.GO_OUT_WAIT_TICKS
             self.assertTrue(task.handle_training_day(texts))
             return task.actions[-1][1]
 
@@ -6169,7 +6186,7 @@ class StylePlanRules(unittest.TestCase):
             task = FakeTask(texts)
             task._style = style
             task.ensure_speed = lambda *a, **k: False
-            task._hub_ticks = task.HUB_SETTLE_TICKS
+            task._hub_ticks = task.GO_OUT_WAIT_TICKS
             self.assertTrue(task.handle_training_day(texts), style)
             self.assertEqual(task.actions[-1][1], "训练", style)
 

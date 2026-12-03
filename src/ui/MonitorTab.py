@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import time
@@ -42,7 +43,7 @@ SKILL_KEYS = {"color": "技能-彩色", "gold": "技能-金色", "white": "技�
 ATTR_KEYS = 6
 
 DEFAULT_LAYOUT = {
-    "version": 2,
+    "version": 3,
     "sections": [
         {"type": "connection", "height": 54,
          "title": "{device_title}", "meta": "{device_meta}",
@@ -237,36 +238,53 @@ class MonitorTab(CustomTab):
         data, changed = self._migrate_layout(data)
         if changed:
             self._write_layout(path, data)
-            logger.info("监控页布局已迁移到 v2（准备页模式卡 + hero 下移）")
+            logger.info(f"监控页布局已迁移到 v{data.get('version')}")
         return data
 
     @staticmethod
     def _migrate_layout(data):
-        """v1 → v2：风险卡换成准备页模式（最左），hero 移到 cards 下面。
+        """把旧布局升到 `DEFAULT_LAYOUT` 的当前版本；返回 (布局, 是否改过)。
 
-        只改 cards / hero 两段，保留用户对其它 section 和卡片项的修改。
+        v1 → v2：风险卡换成准备页模式（最左），hero 移到 cards 下面。
+        v2 → v3：cards 换成当前默认（「商店」卡已被赛事卡取代），队长栏去掉
+                 已经不渲染的 `show_quick_match`。
+        其它 section 和手工加的卡片项保留；用户对默认卡片自身的改动会被覆盖。
         """
-        if not isinstance(data, dict) or int(data.get("version", 1)) >= 2:
+        if not isinstance(data, dict):
+            return data, False
+        try:
+            version = int(data.get("version", 1))
+        except (TypeError, ValueError):
+            version = 1
+        if version >= DEFAULT_LAYOUT["version"]:
             return data, False
         sections = data.get("sections") or []
         cards = next((s for s in sections if s.get("type") == "cards"), None)
-        hero = next((s for s in sections if s.get("type") == "hero"), None)
-        if cards is None:
-            return data, False
-        new_items = [{"id": "prep", "title": "准备页模式",
-                      "options": ["自动选择", "半自动", "预配置"]}]
-        for item in cards.get("items") or []:
-            if item.get("id") in ("prep", "risk"):
-                continue
-            new_items.append(item)
-        cards["items"] = new_items
-        cards["height"] = max(int(cards.get("height", 126)), 160)
-        if hero is not None:
-            sections = [s for s in sections if s is not hero]
-            idx = next(i for i, s in enumerate(sections) if s is cards)
-            sections.insert(idx + 1, hero)
-        data["sections"] = sections
-        data["version"] = 2
+        if version < 2 and cards is not None:
+            hero = next((s for s in sections if s.get("type") == "hero"), None)
+            new_items = [{"id": "prep", "title": "准备页模式",
+                          "options": ["自动选择", "半自动", "预配置"]}]
+            for item in cards.get("items") or []:
+                if item.get("id") in ("prep", "risk"):
+                    continue
+                new_items.append(item)
+            cards["items"] = new_items
+            cards["height"] = max(int(cards.get("height", 126)), 160)
+            if hero is not None:
+                sections = [s for s in sections if s is not hero]
+                idx = next(i for i, s in enumerate(sections) if s is cards)
+                sections.insert(idx + 1, hero)
+            data["sections"] = sections
+        if version < 3 and cards is not None:
+            default = next(s for s in DEFAULT_LAYOUT["sections"]
+                           if s.get("type") == "cards")
+            replaced = {item["id"] for item in default["items"]} | {"shop", "risk"}
+            extra = [i for i in cards.get("items") or [] if i.get("id") not in replaced]
+            cards["items"] = copy.deepcopy(default["items"]) + extra
+        captain = next((s for s in sections if s.get("type") == "captain"), None)
+        if version < 3 and captain is not None:
+            captain.pop("show_quick_match", None)
+        data["version"] = DEFAULT_LAYOUT["version"]
         return data, True
 
     @staticmethod
