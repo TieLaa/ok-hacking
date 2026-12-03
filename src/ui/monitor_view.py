@@ -1271,7 +1271,8 @@ class MonitorView(QWidget):
             handler = getattr(obj, "_click_handler", None)
             if handler is not None and event.button() == Qt.LeftButton:
                 handler()
-                return True
+                # 不能吞掉 release：按钮收不到 mouseReleaseEvent 就不会清掉
+                # pressed/down 状态，视觉上一直卡在按下效果（2026-12-03）。
         return super().eventFilter(obj, event)
 
 
