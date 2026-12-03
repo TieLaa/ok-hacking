@@ -601,14 +601,15 @@ class TrainingHandlers:
         for name in candidates:
             if name == current:
                 continue
-            box = self.find_subject_box(name)
-            if box is None:
-                # 2026-10-29 度假页：候选里有「防守」，但重新 OCR 时那一行被读成
-                # 「防 + MAX」、「守」丢了 → find_subject_box 找不到就静默跳过，
-                # 日志里看不出少测了一个科目。改成告警，并把没探测到的从候选池剔除。
+            # 2026-10-29 度假页：候选里有「防守」，但重新 OCR 时那一行被读成
+            # 「防 + MAX」、「守」丢了 → 找不到就跳过（并告警），把没探测到的
+            # 从候选池剔除。2026-12-03：定位收口到 probe_subject（它用最新帧），
+            # 这里不再先 OCR 一遍。
+            preview = self.probe_subject(name)
+            if preview is None:
                 self.log_warning(f"找不到「{name}」的按钮框，跳过（未参与打分）")
                 continue
-            results[name] = self.probe_subject(box)
+            results[name] = preview
             last_probed = name
             r = results[name]
             base_info = ""

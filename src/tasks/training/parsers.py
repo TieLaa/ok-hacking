@@ -1905,22 +1905,24 @@ class TrainingParsersMixin:
             ix > cx and (abs(iy - old_ui_y) < tol_old or abs(iy - cy) < tol_new)
             for ix, iy in icons)
 
-    def probe_subject(self, box):
+    def probe_subject(self, subject):
         """点开一个科目，返回预览信息：队友数 / 装备数 / 满经验数 / 彩虹边框。
+
+        `subject` = 科目名。点之前**用新帧定位**这一行：每点一科，列表会整体
+        上移，上一拍的坐标会点偏/点空 —— 点空时面板仍是上一个科目，这正是
+        「弹跳和运控读出同一组 31+12」的来源（用户 2026-11-16 实测：面板是
+        瞬间切换的，慢不了，所以只能是这一下没点中）。读不出这一行就返回
+        None，由调用方跳过，不拿旧坐标盲点。
 
         另外带 `after` = 科目页顶栏读到的**训练后精力**（见 `preview_stamina`），
         `fail` = **这个科目自己**的失败率（见 `read_fail_rate`）——每科各一个数，
         不能拿进页第一帧那个科目的数字代表全部（2026-11-16 实跑）。
         """
-        name = (box.name or "").strip()
-        # 点之前**用新帧重新定位**：`box` 是这一拍开头 OCR 出来的，前面几个科目
-        # 点过之后列表会整体上移，旧坐标会点偏/点空 —— 点空时面板仍是上一个科目，
-        # 这正是「弹跳和运控读出同一组 31+12」的来源（用户 2026-11-16 实测：
-        # 面板是瞬间切换的，慢不了，所以只能是这一下没点中）。
+        name = subject.strip()
         self.next_frame()
-        fresh = self.subjects_from_texts(self._ocr_region()).get(name)
-        if fresh is not None:
-            box = fresh
+        box = self.subjects_from_texts(self._ocr_region()).get(name)
+        if box is None:
+            return None
         self.click_box(box, after_sleep=0.15)
         # 点完取一帧（F2，t≈0.15）：**面板增量、失败率都读这一帧**。
         # 2026-11-17 用户口径：0.1 秒时横幅偶尔还没画出来（实测差 0.05 秒），

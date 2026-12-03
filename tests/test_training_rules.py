@@ -6018,10 +6018,27 @@ class StylePlanRules(unittest.TestCase):
         task.stamina_gate_day = lambda t: True
         base = {"names": [], "mates": 1, "manager": 0, "equip": 0, "full": 0,
                 "gold": 0, "crit": False, "color": 0, "manager_crit": 0}
-        task.probe_subject = lambda b: dict(base, mates=1, after=30, fail=0)
+        task.probe_subject = lambda name: dict(base, mates=1, after=30, fail=0)
         self.assertTrue(task.handle_subject_select(task._texts))
         self.assertTrue(task._force_rest)
         self.assertIn("训练后精力", task._force_reason)
+
+    def test_unlocatable_subject_is_skipped_with_warning(self):
+        """2026-12-03：probe_subject 在新帧里读不出这一行 → 跳过 + 告警。
+
+        两遍 OCR 合并后，定位只在 probe_subject 里做。它返回 None 必须当成
+        「这一科没测」：不能塞进 results（`results[n].get` 会炸），也不能拿
+        进页时的旧坐标盲点。
+        """
+        task = self._subject_page_task({"投射": 0, "意识": 0})
+        warnings = []
+        task.probe_subject = lambda name: None
+        task.log_warning = lambda msg, **kw: warnings.append(str(msg))
+        self.assertTrue(task.handle_subject_select(task._texts))
+        self.assertTrue(any("找不到「意识」的按钮框" in m for m in warnings),
+                        warnings)
+        # 唯一候选没测到 → 退回当前已选的投射，仍然点「决定」。
+        self.assertEqual(task.actions[-1], ("button", "decide"))
 
     def test_thursday_low_stamina_rests(self):
         """周四 49 精力：扭蛋流直接休息（门槛 50）。
