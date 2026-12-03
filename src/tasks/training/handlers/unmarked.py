@@ -43,6 +43,11 @@ class UnmarkedHandlers:
             return False
         if page_signatures.page_has(self, texts, "weekend_map"):
             return False
+        # 周结算「本周总结 / 球队评分」表格：球员名竖排、每行都像一张品质卡。
+        # 2026-12-03 13:49 实跑把「羽濑川 / 小前 / Co」当三张卡点了羽濑川
+        # （unmark/1203-134959_cards_s277）：点表格文字没反应，但属于误点。
+        if page_signatures.page_has(self, texts, "weekly_summary"):
+            return False
         # 「下一步」不收进签名表（2026-11-14 实测）：锦标赛对阵图只有
         # 「下一步」而没有「关卡加成/奖励预览」，收进去会把 stage_list
         # 挤掉、让 handle_result 抢走（docs/shots/2026-10-26-bracket.png）。

@@ -145,6 +145,8 @@ class WeekendHandlers:
         兜底坐标由**步行街模块**给（`StreetPlace.EXIT_COORDS`）——
         通用层不认识这一页长什么样（2026-11-01）。
         """
+        # 主动退出扭蛋页：刷新待重判标记作废，下次进来是新的机会。
+        self._gacha_refresh_pending = False
         if self.click_button("exit_hatch", after_sleep=after_sleep, must=False):
             return
         self.exit_with_coords(self.EXIT_COORDS, after_sleep=after_sleep,
@@ -548,6 +550,27 @@ class WeekendHandlers:
         self._gacha_at = time.monotonic()
         return self._merge_mate_cache(last_cards)
 
+    def _try_gacha_refresh(self, texts, money, detail=""):
+        """没有可买 → 先点一次转运刷新（用户 2026-12-03 口径）。
+
+        只在 `best is None` 时调用。零用钱 < 120 不刷（刷了也买不起）。
+        同一页刷过一次后仍没可买 → 下一拍清标记并返回 False，调用方走原退出；
+        按钮被遮罩/次数用完时不会在同一页连续点刷新。
+        """
+        if getattr(self, "_gacha_refresh_pending", False):
+            self._gacha_refresh_pending = False
+            return False
+        target = self.gacha_refresh_target(texts, money)
+        if target is None:
+            return False
+        self._gacha_refresh_pending = True
+        # 清卡片指纹：下一拍必须重新等刷新动画稳定，不能命中旧卡缓存。
+        self._gacha_sig = None
+        self.click_box(target, after_sleep=1.0)
+        self.log_info(f"扭蛋：没有可买的（{detail}）→ 转运刷新一次"
+                      f"（零用钱 {money}）")
+        return True
+
     def handle_street(self, texts):
         """步行街扭蛋：**判断在 `training/places/street.py`**（地点模块）。
 
@@ -608,6 +631,8 @@ class WeekendHandlers:
             day=bar.get("day"),
             allow_others=not probe)
         if best is None:
+            if self._try_gacha_refresh(texts, money, detail):
+                return True
             if probe:
                 self.log_info(f"扭蛋探卡池：{detail} → 没有笔记继承/球员位置，退出"
                               f"（零用钱 {money}，精力 {stamina}）")
@@ -624,6 +649,8 @@ class WeekendHandlers:
 
         if self.click_button("confirm", after_sleep=0.8, must=False):
             self.log_info("扭蛋：确定")
+            # 买到卡 = 刷新生效（或本来就有可买），「再买一次」页没可买时可以再刷。
+            self._gacha_refresh_pending = False
             # 今天花过钱了：扭蛋流周末不必再去餐厅打工（flow.weekend_priority 用）
             self.mark_spent()
             # 目标卡「笔记继承 / 球员位置」到手就记一笔：两张齐了以后探卡池

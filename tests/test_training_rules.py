@@ -126,13 +126,16 @@ class FakeTask(DryRunTask):
         return self._mates[idx] if idx < len(self._mates) else False
 
 
-def gacha_texts(cards, stamina=None, money=None, price="60"):
+def gacha_texts(cards, stamina=None, money=None, price="60", refresh=False):
     """cards = [(名字, 效果), ...]，生成扭蛋页的 OCR 框。
 
     某张卡的 price 给 `("原价", "实付价")` 二元组，就生成「打折」卡：
     价格药丸里两个数字都被 OCR 读到（截图里 100 被划掉、右边 90 才是实付价）。
+    `refresh=True` 加上右上角「转运刷新」按钮（新角色天赋）。
     """
     texts = [box(760, 80, "请选择1个扭蛋i", 400, 70)]
+    if refresh:
+        texts.append(box(1500, 120, "转运刷新", 220, 60))
     if stamina:
         texts.append(box(380, 16, stamina, 210, 53))
     if money:
@@ -167,6 +170,45 @@ class GachaRules(unittest.TestCase):
         self.assertGreaterEqual(task.ocr_calls, 3)          # 确实等了动画
         self.assertEqual(task.actions[-1][0], "click")      # 仍无卡才退出
         self.assertGreater(task.actions[-1][1], task.width * 0.9)   # 右上角 ↩
+
+    def test_gacha_refresh_when_nothing_to_buy(self):
+        """2026-12-03 用户口径：没可买先点一次「转运刷新」（零用钱 ≥ 120）。"""
+        texts = gacha_texts([
+            ("体能增加", "主力体能+20"),
+            ("投射增加", "主力投射+20"),
+            ("防守增加", "主力防守+20"),
+        ], money="300", refresh=True)
+        task = FakeTask(texts, qualities=["蓝", "蓝", "蓝"])
+        self.assertTrue(task.handle_street(texts))
+        self.assertEqual(task.actions[-1][0], "click_box")
+        self.assertEqual(task.actions[-1][1], "转运刷新")
+
+    def test_gacha_refresh_skipped_when_money_below_120(self):
+        """零用钱 < 120 不刷（刷了也买不起，浪费一次）→ 直接退出。"""
+        texts = gacha_texts([
+            ("体能增加", "主力体能+20"),
+            ("投射增加", "主力投射+20"),
+            ("防守增加", "主力防守+20"),
+        ], money="100", refresh=True)
+        task = FakeTask(texts, qualities=["蓝", "蓝", "蓝"])
+        self.assertTrue(task.handle_street(texts))
+        self.assertEqual(task.actions[-1][0], "click")
+        self.assertGreater(task.actions[-1][1], task.width * 0.9)   # 右上角 ↩
+
+    def test_gacha_refresh_only_once_per_empty_page(self):
+        """刷过一次还是没可买 → 不再点第二次，走原退出（防死循环）。"""
+        texts = gacha_texts([
+            ("体能增加", "主力体能+20"),
+            ("投射增加", "主力投射+20"),
+            ("防守增加", "主力防守+20"),
+        ], money="300", refresh=True)
+        task = FakeTask(texts, qualities=["蓝", "蓝", "蓝"])
+        self.assertTrue(task.handle_street(texts))
+        self.assertEqual(task.actions[-1][1], "转运刷新")
+        task.actions.clear()
+        self.assertTrue(task.handle_street(texts))
+        self.assertEqual(task.actions[-1][0], "click")
+        self.assertGreater(task.actions[-1][1], task.width * 0.9)
 
     def test_settle_ignores_animation_frame(self):
         """2026-10-27 10:07 实机：卡片飞入/翻转的中途也能读出 3 张卡。
