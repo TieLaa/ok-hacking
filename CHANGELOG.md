@@ -7,6 +7,10 @@ here, it falls back to that version's commit messages.
 Format: `## <version>` starts a version, `- ` starts one change. The About page
 lists the entries of **every** version between the installed one and the target.
 
+## v0.2.13
+
+- Upgrading now replaces the old shop card on the monitor page with the events card (auto screenshot / national cup / trial match)
+
 ## v0.2.12
 
 - Support for the new SSR character
