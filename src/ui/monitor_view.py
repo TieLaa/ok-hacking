@@ -73,8 +73,8 @@ class MonitorActions:
     def set_skill(self, key, value):
         pass
 
-    def set_quick_match(self, enabled):
-        """队长栏右侧「快速比赛」开关：只管快速比赛模块自己（跟自动训练无关）。"""
+    def start_trial(self):
+        """赛事卡【试炼赛】：从当前关卡开始连刷，回到活动地图页自动停。"""
         pass
 
     def set_auto_save(self, enabled):
@@ -225,7 +225,6 @@ class MonitorView(QWidget):
         # 按钮当前处在哪一态：running / idle —— 只在翻转时 setIcon，
         # 不拿 `icon()` 和枚举比（PySide 每次返回新 QIcon，比出来永远不相等）。
         self._conn_state: str | None = None
-        self._switch_quick: SwitchButton | None = None
         self._switch_auto_save: SwitchButton | None = None
         self._btn_train: QPushButton | None = None
         # 第二栏【■ 停止】（图标按钮，无文字）：只在任务 enabled 时显示
@@ -390,9 +389,9 @@ class MonitorView(QWidget):
 
     @Slot(str, int)
 
-    @Slot(bool)
-    def _slot_quick(self, checked):
-        self.actions.set_quick_match(bool(checked))
+    @Slot()
+    def _slot_trial(self):
+        self.actions.start_trial()
 
     @Slot(bool)
     def _slot_auto_save(self, checked):
@@ -400,7 +399,8 @@ class MonitorView(QWidget):
 
     def _handler_for(self, action):
         """卡片里的动作按钮 → MonitorView 槽（未知动作给空操作，别崩）。"""
-        return {"national_cup": self._slot_national_cup}.get(action, lambda: None)
+        return {"national_cup": self._slot_national_cup,
+                "trial": self._slot_trial}.get(action, lambda: None)
 
     @Slot()
     def _slot_national_cup(self):
@@ -719,23 +719,6 @@ class MonitorView(QWidget):
 
         lay.addStretch(1)
 
-        if spec.get("show_quick_match", True):
-            lay.addWidget(self._label(spec.get("quick_label", "快速比赛"), "rowLeft"))
-            self._switch_quick = SwitchButton()
-            self._switch_quick.setOnText("开")
-            self._switch_quick.setOffText("关")
-            # 快速比赛是**独立模块**（常驻 TriggerTask），跟第二栏的自动训练无关：
-            # 养成里的比赛由自动训练自己处理，这个开关管的是全国大赛 / 圣山战 /
-            # 竞技场这些「养成之外」的局。开着的时候执行器停着会顺手唤醒一下，
-            # 但「接入游戏」仍是第一栏【启动】的事。
-            self._switch_quick.setToolTip(
-                "常驻监听养成之外的比赛（全国大赛 / 圣山战 / 竞技场等）："
-                "赛前跳过 / 进比赛点 ▶▶ / 收结算。\n"
-                "开启时执行器还停着会顺手唤醒（接入游戏仍按第一栏【启动】）；"
-                "关闭只停快速比赛，不动自动训练，也不关执行器。")
-            self._switch_quick.checkedChanged.connect(self._slot_quick)
-            lay.addWidget(self._switch_quick)
-
         combo.currentIndexChanged.connect(self._on_captain_index)
         self._captain_check.toggled.connect(self._on_captain_check)
         if self._style_combo is not None:
@@ -963,10 +946,7 @@ class MonitorView(QWidget):
                     switch.setOffText("关")
                     if ctrl.get("tooltip"):
                         switch.setToolTip(ctrl["tooltip"])
-                    if ctrl.get("action") == "quick_match":
-                        self._switch_quick = switch
-                        switch.checkedChanged.connect(self._slot_quick)
-                    elif ctrl.get("action") == "auto_save":
+                    if ctrl.get("action") == "auto_save":
                         self._switch_auto_save = switch
                         switch.checkedChanged.connect(self._slot_auto_save)
                     row_lay.addWidget(switch)
@@ -1182,8 +1162,7 @@ class MonitorView(QWidget):
                 self._btn_train.setIcon(icon)
                 self._train_state = state
             self._sync_stop_button(data)
-        for key, switch in (("quick_enabled", self._switch_quick),
-                            ("auto_save", self._switch_auto_save)):
+        for key, switch in (("auto_save", self._switch_auto_save),):
             if switch is None or key not in data:
                 continue
             value = bool(data.get(key))

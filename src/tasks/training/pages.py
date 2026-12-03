@@ -72,6 +72,9 @@ PRIORITY = {
     # 因为玩法目录页背后还能 OCR 到大厅底栏（2026-11-22 实拍）。
     "national_menu": 60,
     "national_stage_list": 60.5,
+    # 活动试炼赛地图：右下角并排「第1章 / 第2章 / 第3章」。
+    # 同样排在 lobby 前 —— 这类活动页背后也可能带大厅底栏。
+    "activity_map": 60.4,
     # 度假页要在 story_arrow 之前 —— 它也有右下角 ▼，但要点的是主按钮
     "vacation": 62,
     "captain_filter": 63,
@@ -190,6 +193,18 @@ def _is_national_stage_list(task, texts):
     if task.exact_text(texts, ("全国大赛",)) is None:
         return False
     return task.match_text(texts, ("前往挑战", "对手实力")) is not None
+
+
+def _is_activity_map(task, texts):
+    """活动试炼赛地图：右下角并排「第1章 / 第2章 / 第3章」。
+
+    2026-12-03 实拍：地图页有 `第1关`~`第6关`、星星、倒计时，
+    右下角三个章节标签是整框文字（置信度 1.00）；左上角是「第一章」
+    （汉字），不会和「第1章」混淆。三个同时命中才算，避免比赛页
+    里偶尔出现的「第1章」字样把任务停掉。
+    """
+    return all(task.exact_text(texts, (f"第{i}章",)) is not None
+               for i in (1, 2, 3))
 
 
 def _is_confirm_team(task, texts):
@@ -865,6 +880,7 @@ _ANCHORS = {
     "stage_list": _is_stage_list,
     "national_menu": _is_national_menu,
     "national_stage_list": _is_national_stage_list,
+    "activity_map": _is_activity_map,
     "confirm_team": _is_confirm_team,
     "equipment": _is_equipment,
     "team": _is_team,

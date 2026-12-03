@@ -1,6 +1,6 @@
 """比赛全流程：赛前准备、开场 ▶▶、比赛内快进、赛程结算、技能三选一、事件选项、倍速。
 
-这些 handler 同时被 `TrainingTask`（养成）和 `QuickMatchTask`（常驻快速比赛）复用，
+这些 handler 同时被 `TrainingTask`（养成）和 `TrialTask`（常驻快速比赛）复用，
 所以不要在这里假设「当前一定在养成流程里」。
 """
 
@@ -1281,3 +1281,23 @@ class MatchHandlers:
         # 中心落在中间空白上（用户 2026-10-26 反馈）。
         self.click_box(pick["name_box"], after_sleep=0.45)
         return True
+
+
+# 比赛类任务共用的 handler 顺序（TrialTask / NationalCupTask）。
+# 顺序即优先级：先认比赛类界面；活动赛的「重新挑战 / 开始比赛」必须排在
+# handle_match_result 之前，否则会被结算页的「失败」判据抢走。
+# handle_prepare 必须排在 handle_match_start 前：同屏「跳过比赛 / 开始比赛」
+# 时先跳过，跳不了再开赛（2026-12-03 用户口径）。
+MATCH_HANDLERS = (
+    MatchHandlers.handle_first_clear_reward,
+    MatchHandlers.handle_match_intro,
+    MatchHandlers.handle_in_match,
+    MatchHandlers.handle_match_star_result,
+    MatchHandlers.handle_match_retry,
+    MatchHandlers.handle_prepare,
+    MatchHandlers.handle_match_start,
+    MatchHandlers.handle_match_result,
+    MatchHandlers.handle_skill_select,
+    MatchHandlers.handle_event_choice,
+    MatchHandlers.handle_tap_to_continue,
+)

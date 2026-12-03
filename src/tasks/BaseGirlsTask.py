@@ -126,7 +126,7 @@ class BaseGirlsTask(AttemptSupport, BaseTask):
         坑：左上角 (70,55) 那个按钮在训练日会打开「训练计划」日历，不是返回。
 
         2026-10-30 从 TrainingFlowMixin 挪到基类：MCP 的 reset_to_start 需要它，
-        而 QuickMatchTask 不继承 TrainingFlowMixin。
+        而 TrialTask 不继承 TrainingFlowMixin。
         """
         self.click(int(self.width * 0.945), int(self.height * 0.040), after_sleep=after_sleep)
 
@@ -414,9 +414,9 @@ class BaseGirlsTask(AttemptSupport, BaseTask):
         于是「找防守」能返回「失败率0%」、「找决定」能命中正文里的「…决定通过…」。
         按钮类判据一律用这个。
 
-        2026-10-27 起放在基类：QuickMatchTask 组合的是 MatchHandlers，
+        2026-10-27 起放在基类：TrialTask 组合的是 MatchHandlers，
         不含训练流程 mixin，之前 GUI 里启用「快速比赛」直接报
-        `'QuickMatchTask' object has no attribute 'exact_text'`。
+        `'TrialTask' object has no attribute 'exact_text'`。
         """
         for name in names:
             for t in texts:
@@ -427,7 +427,7 @@ class BaseGirlsTask(AttemptSupport, BaseTask):
     def dump_unknown(self, texts, tag):
         """把不认识的界面存证：截图 + OCR 文本（落点由 evidence 决定）。
 
-        同样放在基类：TrainingTask 和 QuickMatchTask 都要用。
+        同样放在基类：TrainingTask 和 TrialTask 都要用。
         """
         base = self.evidence.dump_unknown(texts, tag, self.frame,
                                           step=getattr(self, "_steps", 0))
@@ -478,7 +478,7 @@ class BaseGirlsTask(AttemptSupport, BaseTask):
         """浮层/角标文字（「划船比赛！」「一定能赚!」这种），只是提示，不是按钮。
 
         2026-10-29 从 TrainingFlowMixin 挪到基类：match.py 的选卡判据也要用它，
-        而 QuickMatchTask 不继承 TrainingFlowMixin（实机报 AttributeError）。
+        而 TrialTask 不继承 TrainingFlowMixin（实机报 AttributeError）。
         """
         s = (name or "").strip()
         if not s:

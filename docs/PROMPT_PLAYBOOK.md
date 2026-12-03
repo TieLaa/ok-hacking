@@ -423,6 +423,7 @@ runtime，reload_tasks 只刷新已注册任务模块。
   （清暂停标志，保证下次【开始】不会卡在挂起态；**不用 `unpause()`**，它会 `executor.start()`）。
   2026-11-17 落地：只按第一栏【启动】、没点第二栏【开始】，鼠标仍被快速比赛拽走并点击
   （`QuickMatchTask` 的 `_enabled: true` 落盘，执行器一醒它就每秒跑）。
+  **2026-12-03 起快速比赛已改成一次性 `TrialTask`（不落盘），这条只作为历史记录。**
 - 提示词里应该加的那句：**「看到 `xxx.disable(); xxx.unpause()` 这种成对调用，
   先查框架里 `unpause` 的实体：它是不是会动全局状态（这里是 `executor.start()`）？
   如果这个按钮只该管一件事，就别带上那个有全局副作用的一半。」**
@@ -505,7 +506,7 @@ runtime，reload_tasks 只刷新已注册任务模块。
   跑完想用官方出口收尾，`client.py --exit` 回报「已请求 runtime 退出」但进程还在，
   runtime.log 里是 `Tool 'exit_process' rejected arguments: ['reason']`。
 - 根因：① ok 用**单实例互斥量**，同项目只能有一个实例 —— 用户 GUI（`main.py`，
-  里面还开着「快速比赛」自动接比赛）在跑时，headless 一定起不来；
+  里面还开着「试炼赛/快速比赛」自动接比赛）在跑时，headless 一定起不来；
   ② 新版 `exit_process` 要求 `reason` 字段，`tools/mcp/client.py` 传的是 `{}`。
 - 处理：先杀 GUI（管理员 `Stop-Process`）→ 起 headless → 跑完
   **管理员 `taskkill /F /PID <runtime>`**（`exit_process` 传空参数无效）→
@@ -946,6 +947,9 @@ runtime，reload_tasks 只刷新已注册任务模块。
   再用实机新抓的一帧复跑一次（两帧都能选出同一张），才算验完。
 
 ### 「开关拨了不动」先看这个模块的**任务类型**：`TriggerTask` 只在执行器没暂停时才会被调度
+
+> 2026-12-03 已改：快速比赛收窄成一次性 `TrialTask`，下面这节保留为历史。
+> 现在的试炼赛是 `BaseTask`，走【试炼赛】按钮启动，不再有 `_enabled` 落盘。
 
 - 现象：2026-11-02 用户报「hacking 界面，快速比赛的开关，应该是跟第一栏的启动按钮
   相关，应该跟第二栏的开始按钮解耦」。

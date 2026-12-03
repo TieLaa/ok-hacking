@@ -50,7 +50,7 @@ DEFAULT_LAYOUT = {
         {"type": "captain", "height": 54,
          "label": "指定队长",
          "hint": "取消勾选 = 不接开局，只跑已有局",
-         "show_quick_match": False, "show_auto_training": True,
+         "show_auto_training": True,
          "start_text": "开始", "pause_text": "暂停"},
         {"type": "cards", "height": 160, "items": [
             {"id": "prep", "title": "准备页模式",
@@ -65,14 +65,14 @@ DEFAULT_LAYOUT = {
                  "tooltip": "训练倍率破纪录（>500% 且超过上一次纪录）时，"
                             "自动把当时的画面存到 newrecord/，并追加一条纪录。"
                             "关闭后只记数字、不存截图。默认开。"},
-                {"type": "switch", "label": "快速比赛", "action": "quick_match",
-                 "tooltip": "常驻监听养成之外的比赛（全国大赛 / 圣山战 / 竞技场等）："
-                            "赛前跳过 / 进比赛点 ▶▶ / 收结算。开启时执行器还停着会顺手唤醒；"
-                            "关闭只停快速比赛。"},
                 {"type": "button", "label": "全国大赛", "action": "national_cup",
                  "text": "开始",
                  "tooltip": "自动进全国大赛连续挑战：能跳过就跳过，跳不了进比赛快进，"
                             "挑战券用完自动停。"},
+                {"type": "button", "label": "试炼赛", "action": "trial",
+                 "text": "开始",
+                 "tooltip": "活动试炼赛连刷：先手动进一关再点开始，满星回到活动地图页自动停；"
+                            "已经在地图页时点开始会立即停止（不替你选关）。"},
             ]},
         ]},
         {"type": "hero", "height": 204,
@@ -118,8 +118,8 @@ class _Actions(MonitorActions):
     def set_skill(self, key, value):
         self.tab.set_skill(key, value)
 
-    def set_quick_match(self, enabled):
-        self.tab.set_quick_match(enabled)
+    def start_trial(self):
+        self.tab.start_trial()
 
     def set_auto_save(self, enabled):
         self.tab.set_auto_save(enabled)
@@ -445,7 +445,6 @@ class MonitorTab(CustomTab):
             "skill_gained": (gained.get("color", 0) + gained.get("gold", 0)
                              + gained.get("white", 0)),
             "skill_last": info.get("skill_last") or "",
-            "quick_enabled": self._enabled_of(self._task_by_name("QuickMatchTask")),
             # 赛事卡第一行「自动存图」：训练倍率破纪录是否存图（配置键，落盘）
             "auto_save": bool(config.get("自动存图")),
             # 第二栏的「刷到目标分 / 目标分」是**配置项**（2026-11-09 用户口径：
@@ -854,54 +853,27 @@ class MonitorTab(CustomTab):
         logger.info(f"监控页：自动存图 → {'开' if enabled else '关'}（设置已保存）")
         self._update_data()
 
-    def set_quick_match(self, enabled):
-        """队长栏右侧的「快速比赛」开关 —— **只管快速比赛这个模块**。
+    def start_trial(self):
+        """赛事卡【试炼赛】—— 启动活动试炼赛连刷（与任务卡【开始】同源）。
 
-        规则（用户 2026-11-02 口径，两个模块对称）：
-
-        1. **执行器**（`og.executor`）是唯一的运行基础，**只有第一栏
-           【启动/停止】能动它**：启动 = 接入 + `executor.start()`，
-           停止 = `executor.pause()` + 释放截图会话（**不复位本开关**）。
-        2. **开**：只 enable `QuickMatchTask`；执行器还停着时**不**替用户启动，
-           只提示一句「按第一栏【启动】后生效」（2026-11-10 用户口径：
-           拨开关把执行器带起来是遗留问题 —— 启动的唯一入口是第一栏）。
-        3. **关**：只 `task.disable()` —— **绝不去 pause 执行器**，
-           关执行器不归它管（第二栏【暂停】也一样）。
-        4. **开关状态落盘**：`QuickMatchTask` 是框架的 `TriggerTask`，
-           `enable()/disable()` 会把 `_enabled` 写进 `configs/QuickMatchTask.json`，
-           所以重启后开关原样回来（2026-11-09 用户口径：启动就要装载）。
-           第一栏【停止】**不再把它复位成「关」**：执行器停着它本来就不跑，
-           下次【启动】按落盘的状态自动恢复。
-
-        分工上两个模块无关：自动训练自己处理养成里的比赛；快速比赛管
-        **养成之外**的比赛（全国大赛 / 圣山战 / 竞技场），养成跑着时它自动让位
-        （`next_task()` 里 onetime 优先）。
-
-        旧版只 `task.enable()`：`TriggerTask` 只在执行器没被暂停时才会被调度，
-        于是开关拨到「开」什么都不动，非得有人先按第二栏【开始】——
-        用户看到的就是「快速比赛跟第二栏的开始绑在一起」，其实是没人唤醒执行器。
+        一次性任务：先手动进一关，再点开始；刷到满星、游戏退回活动地图页
+        就自动停。已经在地图页时点开始会立即停止（任务第一拍判定），
+        不替你选关。
         """
-        task = self._task_by_name("QuickMatchTask")
+        task = self._task_by_name("TrialTask")
         if task is None:
-            logger.warning("监控页：没找到「快速比赛」任务")
+            logger.warning("监控页：没找到「试炼赛」任务")
+            self._notify("没找到试炼赛任务：可能还在加载，稍后再点一次", error=True)
+            return
+        if getattr(task, "running", False):
+            self._notify("试炼赛正在跑：刷到满星回地图页会自动停")
             return
         try:
-            if enabled:
-                task.enable()
-            else:
-                task.disable()
+            logger.info("监控页：试炼赛 → 开始（start_controller.start(task)）")
+            og.app.start_controller.start(task)
         except Exception as e:  # noqa: BLE001
-            logger.error(f"快速比赛 → {'开' if enabled else '关'}失败: {e}")
-            self._update_data()
-            return
-        if enabled:
-            # 开：执行器还停着**不**替用户启动（启动的唯一入口是第一栏），只提示一句
-            if self.executor is not None and getattr(self.executor, "paused", True):
-                self._notify("已开启快速比赛；执行器未启动，按第一栏【启动】后生效")
-            logger.info("监控页：快速比赛 → 开（不碰执行器）")
-        else:
-            # 关：只关自己。执行器归第一栏【停止】管，这里不碰
-            logger.info("监控页：快速比赛 → 关（不动执行器）")
+            logger.error(f"启动试炼赛失败: {e}")
+            self._notify(f"启动试炼赛失败: {e}", error=True)
         self._update_data()
 
     def start_national_cup(self):
@@ -974,13 +946,13 @@ class MonitorTab(CustomTab):
 
         为什么不照抄框架 `TaskCard.stop_clicked` 的 `disable() + unpause()`：
         框架的 `Task.unpause()` 实体是 `_paused = False` + **`executor.start()`**
-        （`ok/task/task.py:1224`），会把整个执行器从暂停里放出来 —— 于是
-        QuickMatchTask 这类 `_enabled: true` 的触发任务立刻开始每秒跑、随时点鼠标
+        （`ok/task/task.py:1224`），会把整个执行器从暂停里放出来 —— 队列里
+        其它已启用的 onetime 任务会立刻开始跑、随时点鼠标
         （2026-11-17 用户复现：只按第一栏【启动】，鼠标被快速比赛拽走）。
         详见 `docs/PROMPT_PLAYBOOK.md`「`task.unpause()` 是毒药」。
 
         所以这里只 `disable()` + 清暂停标志（下一次【开始】不会卡在挂起态）：
-        - 执行器、截图会话、快速比赛**都不碰**（执行器归第一栏）；
+        - 执行器、截图会话、试炼赛**都不碰**（执行器归第一栏）；
         - 配置和「本次注入的队列参数」**不清**（任务卡的 Stop 也不清）。
           想让注入的队列作废，改一次队长即可（`set_captain` 会清 `_launch_queue`）。
         """
@@ -1008,10 +980,6 @@ class MonitorTab(CustomTab):
         except Exception:  # noqa: BLE001
             pass
         return None
-
-    @staticmethod
-    def _enabled_of(task) -> bool:
-        return bool(getattr(task, "enabled", False)) if task is not None else False
 
     @staticmethod
     def _running_of(task) -> bool:

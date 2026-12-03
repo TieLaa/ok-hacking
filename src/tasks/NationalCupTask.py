@@ -20,9 +20,8 @@
 import time
 
 from src.tasks.BaseGirlsTask import BaseGirlsTask
-from src.tasks.QuickMatchTask import QuickMatchTask
 from src.tasks.training.handlers.entry import EntryHandlers
-from src.tasks.training.handlers.match import MatchHandlers
+from src.tasks.training.handlers.match import MATCH_HANDLERS, MatchHandlers
 from src.tasks.training.pages import classify_page
 from src.tasks.training.parsers import TrainingParsersMixin
 from src.tasks.training.scoring import TrainingScoringMixin
@@ -35,9 +34,9 @@ MAX_STEPS = 400         # 单局上限（真打的关要快进上百拍）
 class NationalCupTask(MatchHandlers, EntryHandlers, TrainingParsersMixin,
                       TrainingScoringMixin, SystemUIHandlers, BaseGirlsTask):
 
-    # 直接复用快速比赛的顺序表：比赛内 / 结算在前，赛前准备在后。
+    # 直接复用比赛类任务的共用顺序表（见 handlers/match.py）。
     # 两边不要各写一份，否则 check_duplicates 会报重复代码块。
-    HANDLERS = QuickMatchTask.HANDLERS
+    HANDLERS = MATCH_HANDLERS
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)

@@ -14,7 +14,7 @@
 
 ```
 ┌ 第一栏（connection）  ● PC端 已连接：xxx 1548x871      [开始/暂停] [截图] [重新检测]
-├ 第二栏（captain）      ☐ 指定队长 [▼ 真崎辉世] [开始/暂停] [■]  ☐ 刷到目标分 [目标分] ☐ 允许吃专注药  快速比赛●
+├ 第二栏（captain）      ☐ 指定队长 [▼ 真崎辉世] [开始/暂停] [■]  ☐ 刷到目标分 [目标分] ☐ 允许吃专注药
 ├ 主状态卡（hero）      当前进度 第N周 星期X | 精力 120/130 | 六维 | 分数预测 | 技能
 ├ 卡片（cards）         比赛倒计时 / 周末计划 / 今日商店 / 失败率 …
 └ 最近动作（timeline）  时间 | 事件 | 详情 | 结果
@@ -33,7 +33,7 @@
 | type | 键 |
 | --- | --- |
 | `connection` | `height` `title` `meta` `show_run` `run_text` `stop_text`（`starting_text` 已是遗留键，不再使用） |
-| `captain` | `height` `label` `hint` `show_quick_match` `quick_label` `show_auto_training` `start_text` `pause_text` `show_stop` `stop_size` `show_score_stop` `show_stamina_toggle` `target_width` `combo_width` |
+| `captain` | `height` `label` `hint` `show_auto_training` `start_text` `pause_text` `show_stop` `stop_size` `show_score_stop` `show_stamina_toggle` `target_width` `combo_width` |
 | `hero` | `height` `kicker` `title` `fallback` `right_ratio` `stats[]`（`label`/`value`/`suffix`/`bar`/`bar_key`/`bar_width`） |
 | `cards` | `height` `items[]`（`id`/`title`（可省略，省略则不占表头行）/`rows[]`，每行 `[标签, 模板]`/`controls[]`） |
 | `timeline` | `title` `max_rows` `time_width` `event_width` |
@@ -82,8 +82,8 @@ task._paused = False     # 只清暂停标志：不能调 task.unpause()，它�
 
 与框架 `ok/ui/qt/tasks/TaskCard.py:118`（`start_clicked`）+ `:144`（`pause_clicked`）同源；
 **`stop_clicked`（`:140`）有意不同**：框架是 `disable()` + `unpause()`，我们只 `disable()`。
-因为 `Task.unpause()` 的实体带 `executor.start()`，会把 `_enabled: true` 的
-快速比赛（QuickMatchTask）唤醒、开始抢鼠标（2026-11-17 复现）。
+因为 `Task.unpause()` 的实体带 `executor.start()`，会把队列里已启用的
+其它 onetime 任务唤醒、开始抢鼠标（2026-11-17 复现）。
 
 | 项 | 口径 |
 | --- | --- |
@@ -140,19 +140,19 @@ task._paused = False     # 只清暂停标志：不能调 task.unpause()，它�
 - 流派未选择 + 没指定队长 + 勾了「刷到目标分」：日历认出队长前读不到位置/评分，
   只能跑一局；开局会提示「刷到目标分需要勾选队长」。
 
-## 快速比赛 / 自动存图 / 刷到目标分 / 允许吃专注药
+## 试炼赛 / 自动存图 / 刷到目标分 / 允许吃专注药
 
 | 控件 | 作用 |
 | --- | --- |
 | 自动存图 | 卡片区第一行（原「赛事」卡，默认勾选）。训练倍率 **>500% 且破上一次纪录**时，把数字追加到 `newrecord/boost_records.json`；勾选时同时存当时的画面 `newrecord/boost_<v>_<时间>.jpg`。关闭后只记数字、不存截图。状态落盘（配置键 `自动存图`） |
-| 快速比赛 | 位置在卡片区最右那张（原「赛事」卡，2026-11-24 去掉表头后无标题）。只管 `QuickMatchTask`（全国大赛/圣山战/竞技场）。开＝只 enable（**执行器停着只提示「按第一栏【启动】后生效」，不替你启动**，2026-11-10 改）；关＝只 disable，绝不动执行器。开关状态落盘 |
+| 试炼赛 | 位置在卡片区最右那张（原「赛事」卡，2026-11-24 去掉表头后无标题）。按钮启动 `TrialTask`：先手动进一关再点，刷到满星退回活动地图页自动停；已经在地图页时点开始会立即停（不替你选关）。一次性任务，启用状态不落盘 |
 | 全国大赛 | 「赛事」卡里的【开始】：启动 `NationalCupTask`，自动进赛事 → 玩法目录 → 全国大赛，连续挑战到挑战券用完（能跳过就跳过，跳不了进比赛快进） |
 | 刷到目标分 | 勾上＝练到某局结束评分 ≥ 目标分。没选队长时**允许勾**（接手模式）：日历认出队长后自动填「指定队长」再继续。**一局结束**读一次勾选，中途取消＝这局跑完停；运行中才勾且本局没有队列＝下次【开始】生效（界面提示，不补建）。目标分输入停 0.5 秒自动保存，不用等失焦 |
 | 允许吃专注药 | 映射到配置项 `自动恢复专注`：勾上＝专注低于开一局所需 30 时进恢复页喝 +30/+60 饮料（**绝不用钻石**）；取消＝不进恢复页，宁停不耗 |
 
-`QuickMatchTask` 是 `TriggerTask`，**只有执行器没被暂停时才会被调度**
-（`TaskExecutor.execute()` 里 `if self.paused: 只跑 job`）。所以第一栏【暂停】时它也不跑，
-不需要额外开关。
+`TrialTask` 是 `BaseTask`（一次性任务），不是常驻 `TriggerTask`：点【试炼赛】
+走 `start_controller.start(task)`，和任务卡【开始】同源；跑到地图页或用户
+点停止就结束，不会在重启后自己恢复。
 
 ## 可用字段
 
@@ -165,10 +165,10 @@ task._paused = False     # 只清暂停标志：不能调 task.unpause()，它�
 | `captain` `captain_memory` `style` | 勾选/下拉记忆/当前流派 |
 | `paused` | **执行器**是否暂停（第一栏判据） |
 | `training_running` `training_active` `training_paused` `training_enabled` | 任务状态（第二栏判据；`training_enabled` 管【■】显隐） |
-| `auto_save` `quick_enabled` | 卡片区两个开关的勾选状态（配置键 `自动存图` / `QuickMatchTask._enabled`） |
+| `auto_save` | 卡片区「自动存图」开关的勾选状态（配置键 `自动存图`） |
 | `attrs` `score` | 六维 / 分数预测（六维不齐时 `score` 为 `None`） |
 | `skill_color` `skill_gold` `skill_white` `skill_gained` `skill_last` | 技能数（配置里是开局自带，`gained` 是本局三选一累加） |
-| `quick_enabled` `score_stop` `score_target` `stamina_allowed` | 第二栏设置的回填值 |
+| `score_stop` `score_target` `stamina_allowed` | 第二栏设置的回填值 |
 | `action` `uptime` `task_hint` `timeline` | 最近动作 / 运行时长 / 任务名 / 时间线 |
 | `match_countdown` `weekend_plan` `picnic_threshold` `buy_strategy` `shop_today` `fail_rate` `stuck` | 卡片里的派生信息 |
 | `device_title` `device_meta` | 第一栏的窗口与分辨率 |

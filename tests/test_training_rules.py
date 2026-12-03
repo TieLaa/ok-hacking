@@ -1998,18 +1998,18 @@ class StaminaBarFallback(unittest.TestCase):
         self.assertEqual(task.top_bar(task._texts)["stamina"], 33)
 
 
-class QuickMatchGate(unittest.TestCase):
+class TrialGate(unittest.TestCase):
     """快速比赛：三选一/二选一必须先进比赛才处理（2026-10-28 用户反馈）。"""
 
     def test_match_hud_detected(self):
-        from src.tasks.QuickMatchTask import QuickMatchTask
+        from src.tasks.TrialTask import TrialTask
         texts = [box(100, 20, "第2节", 80, 30), box(400, 20, "比分", 60, 30)]
-        self.assertTrue(QuickMatchTask._has_match_hud(texts))
+        self.assertTrue(TrialTask._has_match_hud(texts))
 
     def test_lobby_page_is_not_match(self):
-        from src.tasks.QuickMatchTask import QuickMatchTask
+        from src.tasks.TrialTask import TrialTask
         texts = [box(60, 60, "强化", 90, 40), box(300, 660, "+99", 90, 40)]
-        self.assertFalse(QuickMatchTask._has_match_hud(texts))
+        self.assertFalse(TrialTask._has_match_hud(texts))
 
 
 class LobbySubpage(unittest.TestCase):
@@ -3444,9 +3444,8 @@ class ConfigSpecRules(unittest.TestCase):
         """第二栏的勾选框/下拉/目标分都是配置项（落盘、启动装载）。
 
         2026-11-09 用户口径：指定队长勾选框、队长下拉菜单、刷取目标分勾选框、
-        目标分数框、快速比赛勾选框 —— 全部要重启还在。
-        前四个在 TrainingTask 的 config_spec 里；快速比赛是 TriggerTask 自己
-        落盘（`QuickMatchTask` 的 `_enabled`，见 `test_quick_match_persists`）。
+        目标分数框 —— 全部要重启还在。
+        前四个在 TrainingTask 的 config_spec 里。
         """
         from src.tasks.training import config_spec
         spec = {s.key: s for s in config_spec.ALL}
@@ -3478,16 +3477,17 @@ class ConfigSpecRules(unittest.TestCase):
         self.assertEqual(queue.captain, "望月透",
                          "CLI/MCP 注入的启动参数优先级高于配置派生")
 
-    def test_quick_match_switch_persists(self):
-        """快速比赛开关靠框架 `TriggerTask` 落盘（`_enabled` → QuickMatchTask.json）。
+    def test_trial_is_onetime(self):
+        """试炼赛是一次性任务：启用状态只在内存，reload 不会写配置。
 
-        这条只锁住「它走的是框架那条持久化路径」，防止以后有人把它改成
-        普通 BaseTask 或界面自建内存开关 —— 那样重启就丢了。
+        2026-12-03 用户口径：快速比赛的历史使命结束，改成活动试炼赛按钮。
+        必须是 BaseTask（不是 TriggerTask）——否则 `reload_tasks` 的
+        `old.disable()` 会把 `_enabled: false` 落盘，下次启动开关自己变关。
         """
         from ok.task.task import TriggerTask
-        from src.tasks.QuickMatchTask import QuickMatchTask
-        self.assertTrue(issubclass(QuickMatchTask, TriggerTask),
-                        "快速比赛必须是 TriggerTask，才会把 _enabled 落盘")
+        from src.tasks.TrialTask import TrialTask
+        self.assertFalse(issubclass(TrialTask, TriggerTask),
+                         "试炼赛不能是 TriggerTask：reload 会写坏启用状态")
 
     def test_gacha_clear_threshold_is_configurable(self):
         """「扭蛋清空精力阈值」在 spec 里（以前用户配不到）。"""
@@ -5961,8 +5961,8 @@ class StylePlanRules(unittest.TestCase):
         task.preview_stamina = lambda t: 50
         task.read_attribute_values = lambda t: {}
         task.stamina_gate_day = lambda t: False
-        task.probe_subject = lambda b: dict(
-            base, mates=1, after=50, fail=fails[b.name.strip()])
+        task.probe_subject = lambda name: dict(
+            base, mates=1, after=50, fail=fails[name])
         task.click_button = lambda name, **kw: task.actions.append(
             ("button", name)) or True
         return task
@@ -6369,7 +6369,7 @@ class CaptainRoster(unittest.TestCase):
         self.assertEqual(MonitorTab._style_from_config(cfg), "未选择")
 
 
-class QuickMatchRepeatGuard(unittest.TestCase):
+class TrialRepeatGuard(unittest.TestCase):
     """常驻任务没有看门狗：同一画面连点 N 拍必须自己停手（2026-10-27 实机连点 30 秒）。"""
 
     def _bare(self):
@@ -6387,32 +6387,32 @@ class QuickMatchRepeatGuard(unittest.TestCase):
         return t
 
     def test_mute_after_three_same_screen_hits(self):
-        from src.tasks.QuickMatchTask import (QuickMatchTask, REPEAT_LIMIT,
+        from src.tasks.TrialTask import (TrialTask, REPEAT_LIMIT,
                                               REPEAT_RETRY_TICKS)
         t = self._bare()
         texts = [box(1274, 397, "对手实力", 143, 50)]
         sig = frozenset({"对手实力"})
 
         for i in range(REPEAT_LIMIT):
-            self.assertFalse(QuickMatchTask._is_muted(t, sig), f"第 {i + 1} 拍不该静音")
-            QuickMatchTask._note_hit(t, texts, sig, "handle_event_choice")
+            self.assertFalse(TrialTask._is_muted(t, sig), f"第 {i + 1} 拍不该静音")
+            TrialTask._note_hit(t, texts, sig, "handle_event_choice")
 
         self.assertEqual(len(t.dumps), 1, "第 3 拍应该存证一次")
         self.assertEqual(len(t.warnings), 1)
-        self.assertTrue(QuickMatchTask._is_muted(t, sig), "第 4 拍起必须停手")
+        self.assertTrue(TrialTask._is_muted(t, sig), "第 4 拍起必须停手")
 
         for _ in range(REPEAT_RETRY_TICKS):
-            QuickMatchTask._is_muted(t, sig)
-        self.assertFalse(QuickMatchTask._is_muted(t, sig), "停手期满要允许重试")
+            TrialTask._is_muted(t, sig)
+        self.assertFalse(TrialTask._is_muted(t, sig), "停手期满要允许重试")
 
     def test_match_hud_is_exempt(self):
         """比赛内 HUD 本来就该连续点，不参与限流。"""
-        from src.tasks.QuickMatchTask import QuickMatchTask
+        from src.tasks.TrialTask import TrialTask
         t = self._bare()
         texts = [box(900, 300, "加速", 150, 50)]
         sig = frozenset({"加速"})
         for _ in range(10):
-            QuickMatchTask._note_hit(t, texts, sig, "handle_in_match")
+            TrialTask._note_hit(t, texts, sig, "handle_in_match")
         self.assertIsNone(t._mute_sig)
         self.assertEqual(t.dumps, [])
 
@@ -6422,70 +6422,70 @@ class QuickMatchRepeatGuard(unittest.TestCase):
     # handle_event_choice 在同一页连点了 20 次。
 
     def test_timer_and_score_do_not_change_sig(self):
-        from src.tasks.QuickMatchTask import QuickMatchTask
+        from src.tasks.TrialTask import TrialTask
         first = [box(60, 30, "05:47", 90, 40),
                  box(1120, 20, "8", 40, 30),
                  box(1258, 762, "佐久间", 90, 40)]
         later = [box(60, 30, "05:44", 90, 40),
                  box(1120, 20, "10", 40, 30),
                  box(1258, 762, "佐久间", 90, 40)]
-        self.assertEqual(QuickMatchTask._screen_sig(first),
-                         QuickMatchTask._screen_sig(later))
+        self.assertEqual(TrialTask._screen_sig(first),
+                         TrialTask._screen_sig(later))
 
     def test_sig_still_separates_different_pages(self):
-        from src.tasks.QuickMatchTask import QuickMatchTask
+        from src.tasks.TrialTask import TrialTask
         a = [box(884, 644, "继续匹配", 144, 43)]
         b = [box(516, 644, "暂时退出", 141, 44)]
-        self.assertNotEqual(QuickMatchTask._screen_sig(a),
-                            QuickMatchTask._screen_sig(b))
+        self.assertNotEqual(TrialTask._screen_sig(a),
+                            TrialTask._screen_sig(b))
 
     def test_repeat_guard_fires_while_timer_ticks(self):
         """端到端：倒计时在走也要能数到第 3 拍、存证停手。"""
-        from src.tasks.QuickMatchTask import QuickMatchTask, REPEAT_LIMIT
+        from src.tasks.TrialTask import TrialTask, REPEAT_LIMIT
         t = self._bare()
         texts = [box(60, 30, "05:47", 90, 40),
                  box(1258, 762, "佐久间", 90, 40)]
         for i in range(REPEAT_LIMIT):
-            sig = QuickMatchTask._screen_sig(texts)
-            QuickMatchTask._note_hit(t, texts, sig, "handle_event_choice")
+            sig = TrialTask._screen_sig(texts)
+            TrialTask._note_hit(t, texts, sig, "handle_event_choice")
             texts[0] = box(60, 30, f"05:{44 - i:02d}", 90, 40)     # 倒计时在走
         self.assertEqual(len(t.dumps), 1, "同一页第 3 拍必须存证停手")
         self.assertIsNotNone(t._mute_sig)
 
 
-class QuickMatchTaskSmoke(unittest.TestCase):
+class TrialTaskSmoke(unittest.TestCase):
     """常驻快速比赛模块：类装配是否正确（不启动游戏）。"""
 
     def test_handlers_and_state_exist(self):
-        from src.tasks.QuickMatchTask import QuickMatchTask
-        self.assertTrue(QuickMatchTask.HANDLERS)
-        for handler in QuickMatchTask.HANDLERS:
+        from src.tasks.TrialTask import TrialTask
+        self.assertTrue(TrialTask.HANDLERS)
+        for handler in TrialTask.HANDLERS:
             self.assertTrue(callable(handler))
         for name in ("init_match_state", "handle_prepare", "handle_result",
                      "handle_in_match", "handle_match_intro"):
-            self.assertTrue(hasattr(QuickMatchTask, name), name)
+            self.assertTrue(hasattr(TrialTask, name), name)
 
     def test_system_ui_methods_available(self):
         """▶▶ 快进这类系统级控件搬到 SystemUIHandlers 后，装配必须跟上。
 
-        2026-11-03 实机报错：`'QuickMatchTask' object has no attribute
+        2026-11-03 实机报错：`'TrialTask' object has no attribute
         'click_match_fast_forward'` —— handlers/match.py 的 handle_in_match
-        已经改成调 SystemUIHandlers.click_match_fast_forward，但 QuickMatchTask
+        已经改成调 SystemUIHandlers.click_match_fast_forward，但 TrialTask
         只继承了 MatchHandlers，没继承 SystemUIHandlers（TrainingTask 补了，它漏了）。
         单元测试当时只断言 handler 可调用，没跑进 handle_in_match 的那条分支。
         """
-        from src.tasks.QuickMatchTask import QuickMatchTask
+        from src.tasks.TrialTask import TrialTask
         from src.tasks.training.systemui import SystemUIHandlers
         missing = [name for name in dir(SystemUIHandlers)
-                   if not name.startswith("_") and not hasattr(QuickMatchTask, name)]
+                   if not name.startswith("_") and not hasattr(TrialTask, name)]
         self.assertEqual(missing, [])
-        self.assertIs(QuickMatchTask.click_match_fast_forward,
+        self.assertIs(TrialTask.click_match_fast_forward,
                       SystemUIHandlers.click_match_fast_forward)
 
-    def test_registered_as_trigger_task(self):
+    def test_registered_as_onetime_task(self):
         from src.config import config
-        modules = [m for m, _ in config["trigger_tasks"]]
-        self.assertIn("src.tasks.QuickMatchTask", modules)
+        modules = [m for m, _ in config["onetime_tasks"]]
+        self.assertIn("src.tasks.TrialTask", modules)
 
 
 class MatchIntroFastForward(unittest.TestCase):
@@ -6626,11 +6626,11 @@ class ActivityMatchResume(unittest.TestCase):
                    box(572, 695, "返回", 78, 40),
                    box(858, 693, "重新挑战", 143, 45)]
 
-    def test_quick_match_retries_failed_event_stage(self):
+    def test_trial_retries_failed_event_stage(self):
         """2026-11-21 用户截图：失败页只有「返回/重新挑战」，快速比赛点重新挑战。"""
-        from src.tasks.QuickMatchTask import QuickMatchTask
+        from src.tasks.TrialTask import TrialTask
         from src.tasks.training.handlers.match import MatchHandlers
-        handlers = list(QuickMatchTask.HANDLERS)
+        handlers = list(TrialTask.HANDLERS)
         self.assertLess(handlers.index(MatchHandlers.handle_match_retry),
                         handlers.index(MatchHandlers.handle_match_result),
                         "重新挑战必须排在 handle_match_result 之前")
@@ -6644,11 +6644,11 @@ class ActivityMatchResume(unittest.TestCase):
                   box(740, 319, "VS", 73, 59),
                   box(1259, 756, "开始比赛", 149, 49)]
 
-    def test_quick_match_starts_event_prep(self):
+    def test_trial_starts_event_prep(self):
         """2026-11-21 用户截图：重新挑战后回到赛前准备，只有「开始比赛」。"""
-        from src.tasks.QuickMatchTask import QuickMatchTask
+        from src.tasks.TrialTask import TrialTask
         from src.tasks.training.handlers.match import MatchHandlers
-        handlers = list(QuickMatchTask.HANDLERS)
+        handlers = list(TrialTask.HANDLERS)
         self.assertLess(handlers.index(MatchHandlers.handle_match_start),
                         handlers.index(MatchHandlers.handle_event_choice),
                         "开始比赛必须排在技能/事件 handler 之前")
@@ -6662,9 +6662,9 @@ class ActivityMatchResume(unittest.TestCase):
 
     def test_skip_wins_over_start(self):
         """2026-12-03 实况：新关卡同屏有「跳过比赛 / 开始比赛」，先跳过。"""
-        from src.tasks.QuickMatchTask import QuickMatchTask
+        from src.tasks.TrialTask import TrialTask
         from src.tasks.training.handlers.match import MatchHandlers
-        handlers = list(QuickMatchTask.HANDLERS)
+        handlers = list(TrialTask.HANDLERS)
         self.assertLess(handlers.index(MatchHandlers.handle_prepare),
                         handlers.index(MatchHandlers.handle_match_start),
                         "handle_prepare 必须排在 handle_match_start 前")
@@ -6787,9 +6787,9 @@ class FirstClearReward(unittest.TestCase):
         self.assertEqual((task.actions[-1][2], task.actions[-1][3]), (730, 773))
 
     def test_handler_runs_before_star_page(self):
-        from src.tasks.QuickMatchTask import QuickMatchTask
+        from src.tasks.TrialTask import TrialTask
         from src.tasks.training.handlers.match import MatchHandlers
-        handlers = list(QuickMatchTask.HANDLERS)
+        handlers = list(TrialTask.HANDLERS)
         self.assertLess(handlers.index(MatchHandlers.handle_first_clear_reward),
                         handlers.index(MatchHandlers.handle_match_star_result))
 
@@ -8511,16 +8511,16 @@ class TalentStockEvent(unittest.TestCase):
         self.assertNotIn("skill_gained", task.info)        # 不计数
         self.assertIn("退场帧", "".join(task.logs))
 
-    def test_quick_match_has_is_label(self):
-        """2026-10-29 实机：QuickMatchTask 报 AttributeError: 'is_label'。
+    def test_trial_has_is_label(self):
+        """2026-10-29 实机：TrialTask 报 AttributeError: 'is_label'。
 
-        match.py 的选卡判据调用 self.is_label，但 QuickMatch 不继承 TrainingFlowMixin，
+        match.py 的选卡判据调用 self.is_label，但 Trial 不继承 TrainingFlowMixin，
         所以这个方法必须在基类上。
         """
-        from src.tasks.QuickMatchTask import QuickMatchTask
-        self.assertTrue(hasattr(QuickMatchTask, "is_label"))
-        self.assertTrue(QuickMatchTask.is_label("一定能赚!"))
-        self.assertFalse(QuickMatchTask.is_label("防守"))
+        from src.tasks.TrialTask import TrialTask
+        self.assertTrue(hasattr(TrialTask, "is_label"))
+        self.assertTrue(TrialTask.is_label("一定能赚!"))
+        self.assertFalse(TrialTask.is_label("防守"))
 
     def test_reset_run_state_clears_register_stage(self):
         """连开第二把秒退：_register_stage 停在上次 "back" 必须先清掉。"""
@@ -9652,9 +9652,9 @@ class MonitorExecutorLifecycle(unittest.TestCase):
 
         executor = _FakeExecutor()
         tab = MonitorTab.__new__(MonitorTab)
-        quick, train = _FakeTask("快速比赛"), _FakeTask("自动训练")
+        quick, train = _FakeTask("试炼赛"), _FakeTask("自动训练")
         tab._task = lambda: train
-        tab._task_by_name = lambda name: quick if name == "QuickMatchTask" else None
+        tab._task_by_name = lambda name: quick if name == "TrialTask" else None
         tab._update_data = lambda: None
         tab.executor = executor
         return tab, quick, train, executor
@@ -9665,15 +9665,6 @@ class MonitorExecutorLifecycle(unittest.TestCase):
         train.enabled, train.running = True, True
         tab.toggle_auto_training()
         self.assertIn("pause", train.calls)
-        self.assertEqual(executor.calls, [])
-        self.assertFalse(executor.paused)
-
-    def test_quick_match_off_never_pauses_executor(self):
-        """快速比赛拨「关」只停自己 —— 同样不许关执行器。"""
-        tab, quick, train, executor = self._tab(paused=False)
-        quick.enabled = True
-        tab.set_quick_match(False)
-        self.assertIn("disable", quick.calls)
         self.assertEqual(executor.calls, [])
         self.assertFalse(executor.paused)
 

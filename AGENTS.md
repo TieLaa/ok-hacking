@@ -63,7 +63,8 @@
   `Setup failed: Tag 'vX.Y.Z' not found locally after fetch`。
 - `sync.yml` 从 **GitHub 源仓库**读 tag；源 tag 没推上去，sync 看不到 → **不能「先 sync 再推 tag」**。
 - 如果 Build 已经因缺 tag 失败：等 sync 成功后 `gh run rerun <run-id> --failed`，不要重打/移动 tag。
-- **发版前在要打 tag 的提交上跑全量测试**：CI 的 `Run tests` 是最后门禁；v0.2.7 就是 `check_duplicates` 拦了 `NationalCupTask` / `QuickMatchTask` 重复的 `HANDLERS` 表（v0.2.8 改为 `NationalCupTask.HANDLERS = QuickMatchTask.HANDLERS`）。新任务复用现有 handler 顺序表时直接引用，不要复制。
+- **发版前在要打 tag 的提交上跑全量测试**：CI 的 `Run tests` 是最后门禁；v0.2.7 就是 `check_duplicates` 拦了 `NationalCupTask` / `QuickMatchTask` 重复的 `HANDLERS` 表（v0.2.8 改为复用同一张表）。新任务复用现有 handler 顺序表时直接引用 `MATCH_HANDLERS`，不要复制。
+<!-- 变更 2026-12-03 · opencode · 例子改为共用 MATCH_HANDLERS · 快速比赛已改名 TrialTask，旧句会让人去不存在的类里找 -->
 - 只推源仓库 tag 不动更新仓库 → 已安装的用户更新时会停在旧版本。
 - 国内安装包只放 cnb **Release 附件**（`TieLaa/ok-hacking-dist`），不要放 `dist` 分支：
   cnb raw 接口限制单文件 100 MiB，202 MiB 的包网页下载会 413。`Export release to cnb`

@@ -1,34 +1,31 @@
-"""常驻「快速比赛」：任何模式的比赛都能跳过 / 加速 / 收尾。
+"""试炼赛：新版本活动的闯关连刷。
 
-为什么要单独做一个 TriggerTask：
+定位（2026-12-03 用户口径）：
+- 竞技场官方已有快速比赛，全国大赛另有 `NationalCupTask`；
+  原来的常驻「快速比赛」使命结束，收窄成活动试炼赛专用。
+- 一次性任务：用户先手动点进一关，再点监控页的【试炼赛】按钮，
+  任务从当前关卡开始刷；刷到满星、游戏退回活动地图页就停。
+- 不做「从地图页选关」：不知道要进哪一关，也不该替用户猜。
+  在地图页点按钮，第一拍就命中地图页直接结束。
 
-1. 所有比赛都走同一套界面：赛前准备（跳过比赛 / 前往比赛）→ 开场 ▶▶ →
-   跳球 → 比赛内 HUD（自动/手动 + 快进）→ 结算「下一步」。这套流程跟养成模式无关，
-   赛事、大厅 VS、剧情比赛都会遇到。
-2. `TaskExecutor.next_task()` 里 **onetime 任务优先**，只有没有 onetime 任务在跑时
-   才会轮到 TriggerTask。所以养成任务运行时它自动让位，不会抢点击。
-3. 默认关闭（TriggerTask 的 `_enabled` 默认 False）：用户在其它模式手动打比赛时，
-   不想被脚本接管；需要在任务页手动启用。
+比赛页全部复用 `MATCH_HANDLERS`（和 `NationalCupTask` 共用一张表）：
+赛前准备先跳过 / 跳不了再开赛 → 比赛内点 ▶▶ → 星数页满星点下一关、
+没满星重新挑战 → 首通奖励只点底部关闭。
 
-用法：
-    在任务页启用「快速比赛」，之后任何比赛都会自动跳过 / 进比赛点 ▶▶ / 收结算。
+常驻任务原有的看门狗保留：同一个 handler 在同一画面指纹上连续命中
+N 拍就存证 + 停手，过一会儿再试（避免判据误命中时每 0.5 秒点同一处）。
 """
-
-from ok import TriggerTask
 
 import re
 
 from src.tasks.BaseGirlsTask import BaseGirlsTask
-from src.tasks.training.handlers.match import MatchHandlers
+from src.tasks.training.handlers.match import MATCH_HANDLERS, MatchHandlers
+from src.tasks.training.pages import is_page
 from src.tasks.training.parsers import TrainingParsersMixin
 from src.tasks.training.scoring import TrainingScoringMixin
 from src.tasks.training.systemui import SystemUIHandlers
 from src.tasks.ui import labels
 
-# 常驻任务没有看门狗：判据误命中时会每 0.5 秒点同一处、永远不停
-# （2026-10-27 实机：全中「对手实力」点了 30 秒）。所以这里自己数：
-# 同一个 handler 在**同一画面指纹**上连续命中 N 拍，就存证 + 停手，
-# 过一会儿再试一次（避免页面真卡住时永久放弃）。
 REPEAT_LIMIT = 3
 REPEAT_RETRY_TICKS = 20
 
@@ -41,32 +38,18 @@ REPEAT_EXEMPT = ("handle_in_match", "handle_match_intro")
 DIGITS_RE = re.compile(r"[0-9０-９]+")
 
 
-class QuickMatchTask(MatchHandlers, TrainingParsersMixin, TrainingScoringMixin,
-                     SystemUIHandlers, BaseGirlsTask, TriggerTask):
+class TrialTask(MatchHandlers, TrainingParsersMixin, TrainingScoringMixin,
+                SystemUIHandlers, BaseGirlsTask):
 
     # 顺序即优先级：先认比赛类界面；活动赛的「重新挑战 / 开始比赛」必须排在
     # handle_match_result 之前，否则会被结算页的「失败」判据抢走。
-    # handle_prepare 必须排在 handle_match_start 前：新关卡同屏有「跳过比赛 /
-    # 开始比赛」时用户口径是先跳过（2026-12-03 实况）。
-    HANDLERS = (
-        MatchHandlers.handle_first_clear_reward,
-        MatchHandlers.handle_match_intro,
-        MatchHandlers.handle_in_match,
-        MatchHandlers.handle_match_star_result,
-        MatchHandlers.handle_match_retry,
-        MatchHandlers.handle_prepare,
-        MatchHandlers.handle_match_start,
-        MatchHandlers.handle_match_result,
-        MatchHandlers.handle_skill_select,
-        MatchHandlers.handle_event_choice,
-        MatchHandlers.handle_tap_to_continue,
-    )
+    HANDLERS = MATCH_HANDLERS
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.name = "快速比赛"
-        self.description = "常驻监听比赛：赛前准备自动跳过/进比赛，开场点 ▶▶，结算点下一步（其它模式也能用）"
-        self.trigger_interval = 0.5
+        self.name = "试炼赛"
+        self.description = ("活动试炼赛连刷：先手动进一关再点开始，"
+                            "满星回到活动地图页自动停")
         self.default_config.update({
             "比赛日处理": "自动（先跳过，跳不了就进比赛加速）",
             "比赛内自动选技能和事件": True,
@@ -86,13 +69,13 @@ class QuickMatchTask(MatchHandlers, TrainingParsersMixin, TrainingScoringMixin,
             "技能标签优先": "同品质时优先的技能标签",
         })
         self.init_match_state()
-        self._steps = 0                 # dump_unknown 的命名要这个
+        self._steps = 0                 # dump_unknown 的命名要这个；每次运行从 0 数
         self._repeat_sig = None
         self._repeat_count = 0
         self._mute_sig = None           # 正在停手的画面（OCR 文本集合）
         self._mute_ticks = 0
-        # 是否「在比赛中」：技能三选一 / 事件二选一这两类 handler 形态太通用
-        # （大厅「强化」页三张升级卡也能凑成横向多选一），必须先进了比赛才允许动。
+        # 技能三选一 / 事件二选一这两类 handler 形态太通用（大厅「强化」页
+        # 三张升级卡也能凑成横向多选一），必须先进了比赛才允许动。
         self._in_match = False
 
     @staticmethod
@@ -103,10 +86,6 @@ class QuickMatchTask(MatchHandlers, TrainingParsersMixin, TrainingScoringMixin,
         `8:1 → 10:1` 比分，旧指纹 `frozenset(全部文本)` 每拍都不同，
         于是 `_note_hit` 的计数一直从 1 开始 —— `handle_event_choice` 在同一页
         连点 20 次，`REPEAT_LIMIT` 一次都没触发（10-27「对手实力」事故重演）。
-
-        为什么替换成 `#` 而不是删掉：保留「这行是数字/时间」的结构，
-        `05:47 → #:#`、`115/115 → #/#`、`2× → #×` 都还能区分形态；
-        整条都是数字的条目不会因为被删空而互相吞并。
         """
         sig = set()
         for t in texts:
@@ -142,8 +121,8 @@ class QuickMatchTask(MatchHandlers, TrainingParsersMixin, TrainingScoringMixin,
             self._mute_sig, self._mute_ticks = sig, 0
 
     # ---------- MCP 契约 ----------
-    # 常驻任务**不能**回大厅：比赛打到一半把界面点回大厅等于毁掉这一局。
-    # 所以 reset 只确认画面可用，verify 只断言当前界面是「认识的」场景之一。
+    # 试炼赛不回大厅：比赛打到一半点返回会毁局。
+    # 所以 reset 只确认采集可用，verify 只断言当前界面是「认识的」场景之一。
 
     def reset_to_start(self):
         self.begin_attempt()
@@ -156,57 +135,83 @@ class QuickMatchTask(MatchHandlers, TrainingParsersMixin, TrainingScoringMixin,
         joined = "".join(t.name for t in texts)
         known = (self.is_lobby(texts)
                  or self._has_match_hud(texts)
+                 or is_page(self, texts, "activity_map")
                  or any(k in joined for k in ("训练", "比赛", "商店", "公园",
                                               "出行", "跳过", "下一步", "失败率",
                                               "重新挑战")))
-        assert known, ("起始校验失败：画面既不是大厅也不是比赛/训练界面"
+        assert known, ("起始校验失败：画面既不是大厅也不是比赛/试炼赛界面"
                        f"（识别到：{'/'.join(t.name for t in texts[:10])}）")
         return True
 
     def run(self):
+        """从当前关卡一直刷；回到活动地图页（满星）就结束。
+
+        用户点【停止】→ `disable()` → 下一拍 `self.sleep()` 抛
+        `TaskDisabledException`，由执行器收尾。
+        """
         self.begin_attempt()
-        self.apply_user_idle_wait(self.config.get("空闲等待(秒)", 3))
-        texts = self._ocr_region()
-        if not texts or self.is_loading(texts):
-            return False
-        self._steps += 1
-
-        if self.is_lobby_subpage(texts):        # 大厅子菜单：不操作
-            return False
-
-        sig = self._screen_sig(texts)
-        if self._is_muted(sig):
-            return False
-
-        auto_pick = self.config.get("比赛内自动选技能和事件", True)
-        in_match = self._in_match or self._has_match_hud(texts)
-        for handler in self.HANDLERS:
-            if (not auto_pick
-                    and handler in (MatchHandlers.handle_skill_select,
-                                    MatchHandlers.handle_event_choice)):
+        self._steps = 0
+        # MCP 开发验证用：最多处理 N 拍（0 = 不限）。业务逻辑不复制到 harness。
+        max_steps = int(getattr(self, "_max_steps", 0) or 0)
+        while self.enabled:
+            self.apply_user_idle_wait(self.config.get("空闲等待(秒)", 3))
+            texts = self._ocr_region()
+            if not texts or self.is_loading(texts):
+                self.sleep(0.6)
                 continue
-            # 三选一 / 二选一只有在比赛里才处理：
-            # 2026-10-28 用户反馈「只开了快速比赛，为什么在大厅强化页被点升级卡」——
-            # 强化页三张卡的黄色价格条正好中了 handle_event_choice 的「横向多选一」。
-            if (handler in (MatchHandlers.handle_skill_select,
-                            MatchHandlers.handle_event_choice)
-                    and not in_match):
+            self._steps += 1
+
+            # 活动地图页 = 这一轮已经刷完（满星退回）。也覆盖「在地图页点开始」：
+            # 不知道要进哪一关，直接停，绝不替用户猜。
+            if is_page(self, texts, "activity_map"):
+                self.log_info("试炼赛：已回到活动地图页（满星或无关卡可进），停止",
+                              notify=True)
+                return {"stopped": "activity_map", "steps": self._steps}
+            if max_steps and self._steps > max_steps:
+                return {"stopped": "max_steps", "steps": self._steps}
+
+            if self.is_lobby_subpage(texts):        # 大厅子菜单：不操作
+                self.sleep(0.5)
                 continue
-            if handler(self, texts):
-                self._last_state = handler.__name__
-                self._note_hit(texts, sig, handler.__name__)
-                self.log_debug(f"命中 {handler.__name__}")
-                if handler in (MatchHandlers.handle_match_intro,
-                               MatchHandlers.handle_in_match):
-                    self._in_match = True
-                elif handler is MatchHandlers.handle_match_result:
-                    self._in_match = False
-                return True
-        return False
+
+            sig = self._screen_sig(texts)
+            if self._is_muted(sig):
+                self.sleep(0.5)
+                continue
+
+            acted = False
+            auto_pick = self.config.get("比赛内自动选技能和事件", True)
+            in_match = self._in_match or self._has_match_hud(texts)
+            for handler in self.HANDLERS:
+                if (not auto_pick
+                        and handler in (MatchHandlers.handle_skill_select,
+                                        MatchHandlers.handle_event_choice)):
+                    continue
+                # 三选一 / 二选一只有在比赛里才处理：
+                # 2026-10-28 用户反馈「只开了快速比赛，为什么在大厅强化页被点升级卡」。
+                if (handler in (MatchHandlers.handle_skill_select,
+                                MatchHandlers.handle_event_choice)
+                        and not in_match):
+                    continue
+                if handler(self, texts):
+                    self._last_state = handler.__name__
+                    self._note_hit(texts, sig, handler.__name__)
+                    self.log_debug(f"命中 {handler.__name__}")
+                    if handler in (MatchHandlers.handle_match_intro,
+                                   MatchHandlers.handle_in_match):
+                        self._in_match = True
+                    elif handler is MatchHandlers.handle_match_result:
+                        self._in_match = False
+                    acted = True
+                    break
+            self.sleep(0.5)
+            if not acted:
+                self.log_debug("试炼赛：这一拍没有可走的路")
+        return {"stopped": "disabled", "steps": self._steps}
 
     @staticmethod
     def _has_match_hud(texts):
         """画面上有没有比赛 HUD（比分/节次/加速），用来判断「现在在比赛里」。"""
         joined = "".join(t.name for t in texts)
         return any(k in joined for k in (
-            "比分", "第1节", "第2节", "第3节", "第4节", "暂停", "跳过比赛", "VS"))
+            "比分", "第1节", "第2节", "第3节", "暂停", "跳过比赛", "VS"))

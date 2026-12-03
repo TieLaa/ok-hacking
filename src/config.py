@@ -142,10 +142,10 @@ config = {
     'onetime_tasks': [  # 用户点击触发的任务
         ["src.tasks.TrainingTask", "TrainingTask"],
         ["src.tasks.NationalCupTask", "NationalCupTask"],
+        ["src.tasks.TrialTask", "TrialTask"],
         ["src.tasks.InputTestTask", "InputTestTask"],
         ["ok", "DiagnosisTask"],
     ],
     'trigger_tasks': [  # 后台常驻、按间隔自动触发的任务
-        ["src.tasks.QuickMatchTask", "QuickMatchTask"],
     ],
 }

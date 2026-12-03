@@ -44,7 +44,7 @@ def record(task, score, rating=None, persist=True):
     """记一局；同一局重复调用会更新（后到的非空字段覆盖）。
 
     只对 TrainingTask 生效：`_run_results` 由 `begin_run`/任务初始化建好；
-    QuickMatchTask 这类共用 handler 的任务不记（没有这个列表）。
+    TrialTask 这类共用 handler 的任务不记（没有这个列表）。
 
     `persist=True` 时**每局立刻落盘**：用户直接关窗口/进程退出，
     已完成的局也不会丢（2026-11-22 实测第二轮就是关窗口结束的）。

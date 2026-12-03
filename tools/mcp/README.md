@@ -14,7 +14,7 @@ class Task(BaseTask):
     def run(self): ...                # 返回 False = 本次运行失败
 ```
 
-已注册任务（TrainingTask / QuickMatchTask …）本身不需要这些钩子，它们由 GUI 直接调
+已注册任务（TrainingTask / TrialTask …）本身不需要这些钩子，它们由 GUI 直接调
 `run()`。所以这里写薄 harness，通过 `get_task_by_class` 借真实实例，
 上下文（`_enabled` / `running` / `current_task` / `artifact_directory`）
 由 `_harness.borrow()` 设置并在结束时还原。
@@ -25,7 +25,7 @@ class Task(BaseTask):
 |---|---|---|
 | `probe.py` | 回大厅 + 报告顶栏/OCR，改代码后的第一只探针 | 只点返回箭头 |
 | `training_smoke.py` | 借 TrainingTask 跑 30 拍，验证识别→决策→点击链 | 会（正常训练流程） |
-| `quickmatch_tick.py` | 借 QuickMatchTask 跑 10 拍，不回大厅 | 会（比赛内操作） |
+| `trial.py` | 借 TrialTask 从当前关卡跑最多 10 拍（`OK_MCP_TICKS`），不回大厅 | 会（比赛内操作） |
 
 ## 跑法
 
