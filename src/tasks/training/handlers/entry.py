@@ -113,8 +113,14 @@ class EntryHandlers:
                               + pick.name.strip() + "」")
                 self.click_box(pick, after_sleep=0.5)
                 return True
-            self.click(int(self.width * 0.96), int(self.height * 0.93), after_sleep=0.5)
-            self.log_info("训练事件/剧情：点右下角 ▼")
+            # 2026-12-03：不再点右下角 (0.96, 0.93) —— 它在训练日主界面的
+            # `main_action` 区域（0.70~0.99, 0.78~0.99）里。剧情页最后一下
+            # 点下去时游戏已切到主界面，这一下会落到「训练」上，直接进科目页，
+            # `handle_training_day` 没机会判断「出行」（第 5 周星期五实跑）。
+            # 改点底部中间空白：剧情页照样推进，主界面那里是属性面板，不可点。
+            self.click(int(self.width * 0.5), int(self.height * 0.88),
+                       after_sleep=0.5)
+            self.log_info("训练事件/剧情：点底部中间（避开训练按钮）")
             return True
 
         x1, y1, x2, y2 = Defs.region("dialog_text")
