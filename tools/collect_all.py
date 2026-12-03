@@ -24,7 +24,7 @@ sys.path.insert(0, ROOT)
 from tools.abs_mouse import find_game_hwnd  # noqa: E402
 from tools.collect_roster import (CLICK_DY, cards_in_view,  # noqa: E402
                                   parse_detail, read)
-from tools.collect_ssr import Screen, joined  # noqa: E402
+from tools.collect_ssr import Screen, joined, parse_character  # noqa: E402
 
 OUT_DIR = os.path.join(ROOT, "docs", "roster")
 
@@ -41,7 +41,11 @@ def click_and_read(screen, w, h, cx, cy):
         screen.click(w * cx, h * dy, after=0.9)
         boxes, w2, h2 = read(screen)
         if "升星" in joined(boxes) and "天赋" in joined(boxes):
-            info = parse_detail(boxes, w2, h2)
+            info = parse_detail(boxes, screen.last_frame, w2, h2)
+            # parse_detail 的 tag 会命中「满级」、style 是流派；基础字段以
+            # parse_character 为准（与位置标签同行 + 名字右侧图标颜色）。
+            rarity = info["rarity"] if info["rarity"] in ("SSR", "SR", "R") else "SSR"
+            info.update(parse_character(boxes, screen.last_frame, w2, h2, rarity))
             for _ in range(4):
                 screen.click(72, 58, after=0.8)
                 if "升星" not in joined(read(screen)[0]):

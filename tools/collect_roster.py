@@ -139,14 +139,15 @@ def parse_detail(boxes, frame, w, h):
         if t.endswith("流") and 2 <= len(t) <= 4 and cx > 0.55 and cy > 0.55:
             style = t
             break
-    # 六维：右侧一列 25/33/57/49/27/39 这样的 2~3 位数
+    # 六维：右侧两列 25/33/57/49/27/39 这样的 2~3 位数
     nums = []
     for b in boxes:
         t = b["text"].strip()
         if t.isdigit() and len(t) <= 3 and b["x"] > w * 0.70:
-            nums.append((b["y"], int(t)))
-    nums.sort()
-    stats = [v for _y, v in nums][:6]
+            nums.append((b["y"], b["x"], int(t)))
+    # 同一行左右两格 y 只差几像素，只按 y 排会颠倒左右列（实测 145/123 反了）
+    nums.sort(key=lambda n: (round(n[0] / (h * 0.02)), n[1]))
+    stats = [v for _y, _x, v in nums][:6]
     tag = next((b["text"] for b in boxes
                 if 2 <= len(b["text"]) <= 5 and b["text"] not in POSITIONS
                 and not b["text"].isdigit() and b["x"] > w * 0.55

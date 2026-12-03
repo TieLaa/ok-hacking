@@ -282,7 +282,9 @@ def parse_skill_panel(boxes, w, h, rarity="SSR"):
     for b in boxes:
         cx = (b["x"] + b["w"] / 2) / w
         cy = (b["y"] + b["h"] / 2) / h
-        if cx < 0.66 or cy < 0.135 or cy > 0.86:
+        if cx < 0.66 or cy < 0.03 or cy > 0.86:
+            continue
+        if cx > 0.90 and cy > 0.70:      # 面板外、主界面右下角的「训练」按钮
             continue
         if b["text"] in ("满级", "OFF", "详情", "升星", "天赋", "特质",
                          "显示风格", "满级"):
@@ -301,16 +303,18 @@ def parse_skill_panel(boxes, w, h, rarity="SSR"):
         if t.endswith("流") and 2 <= len(t) <= 4:
             style_tag = t
             break
-    # 技能名 = 面板第一行，但要排除单字噪声、流派词、以及训练技能正文
+    # 技能名 = 「训练技能」标签正上方的最后一条短词。不能取面板第一行：
+    # 小窗口下面板顶部被裁，技能名会落到 cy<0.135 的过滤线以上（2026-12-03 实测）。
     skill = "?"
-    for b in panel:
-        t = b["text"]
-        if len(t) < 2 or t == style_tag or t.endswith("流"):
-            continue
-        if t.startswith("训练技能") or t.startswith("升星效果"):
-            continue
-        skill = t
-        break
+    train_label = next((b for b in panel if b["text"].startswith("训练技能")), None)
+    if train_label is not None:
+        above = [b for b in panel if b["y"] + b["h"] <= train_label["y"] + 2]
+        for b in sorted(above, key=lambda b: b["y"], reverse=True):
+            t = b["text"]
+            if (len(t) >= 2 and t != style_tag and not t.endswith("流")
+                    and not t.replace(".", "").replace("/", "").isdigit()):
+                skill = t
+                break
     train, stars, mode = [], [], None
     for b in panel:
         t = b["text"]
