@@ -204,6 +204,7 @@ class MatchHandlers:
             return True
         if self.match_text(texts, (labels.RESULT_TITLE_RE,)) is None:
             return False
+        self._skip_tries = 0                # 下一场赛前准备重新尝试跳过
         nxt = self.match_text(texts, "下一步")
         if nxt is not None:
             self.click_box(nxt, after_sleep=0.5)
@@ -214,6 +215,19 @@ class MatchHandlers:
             self.log_info("结算：点击继续")
             return True
         self.click(int(self.width_of_screen(0.5)), int(self.height_of_screen(0.5)), after_sleep=0.45)
+        return True
+
+    def handle_first_clear_reward(self, texts):
+        """首通奖励遮罩：只点底部的「点击任意区域关闭」，**不要点屏幕中央**。
+
+        2026-12-03 用户口径：中间奖品图标可以交互，点中间会误开奖品；
+        只点底部这行提示文字。点完露出下面的星数页，由星数 handler 接着处理。
+        """
+        hint = self.exact_text(texts, labels.BUTTONS["close_anywhere"])
+        if hint is None:
+            return False
+        self.click_box(hint, after_sleep=0.6)
+        self.log_info("首通奖励：点击任意区域关闭（点文字）")
         return True
 
     def match_stars(self, frame=None):
@@ -269,7 +283,8 @@ class MatchHandlers:
         灰色 = 未获得。文字过长会换行，所以只数星星。
         """
         retry = self.exact_text(texts, labels.BUTTONS["retry_match"])
-        cont = self.exact_text(texts, labels.BUTTONS["continue"])
+        cont = self.exact_text(texts, labels.BUTTONS["continue"]
+                               + labels.BUTTONS["next_stage"])
         if retry is None or cont is None:
             return False
         stars = self.match_stars()
@@ -279,6 +294,7 @@ class MatchHandlers:
         if gold + gray < 3:
             self.log_warning(f"闯关星数页：只识别到 {gold + gray} 颗星，先不动")
             return False
+        self._skip_tries = 0                     # 下一场赛前准备重新尝试跳过
         if gray:
             self.click_box(retry, after_sleep=1.0)
             self.log_info(f"闯关：{gold}/{gold + gray} 星，{gray} 颗灰星 → 重新挑战")
@@ -297,8 +313,16 @@ class MatchHandlers:
         点不动。不要加进 TrainingTask 的注册表：养成流程遇到这页应当停下，
         不能替用户把一局反复重开。
         """
-        # 闯关星数页也有「重新挑战」，但它还有「继续」；让给星数 handler 判满星。
-        if self.exact_text(texts, labels.BUTTONS["continue"]) is not None:
+        # 只在真正的失败页重开。满星/胜利页也有「重新挑战」，盲点会再进一局
+        # （2026-12-03 实况：3 星已满仍被重新挑战带进比赛）。
+        if self.match_text(texts, "失败率") is not None:
+            return False
+        if self.match_text(texts, "失败") is None:
+            return False
+        # 闯关星数页也有「重新挑战」，但它还有「继续 / 下一关」；
+        # 让给星数 handler 判满星。
+        if self.exact_text(texts, labels.BUTTONS["continue"]
+                           + labels.BUTTONS["next_stage"]) is not None:
             return False
         retry = self.exact_text(texts, labels.BUTTONS["retry_match"])
         if retry is None:
@@ -306,6 +330,7 @@ class MatchHandlers:
         self.click_box(retry, after_sleep=1.0)
         self.log_info("活动赛：重新挑战")
         self._match_intro_at = 0.0          # 上一局的开场窗口作废
+        self._skip_tries = 0                # 下一场赛前准备重新尝试跳过
         return True
 
     def handle_match_start(self, texts):
@@ -316,12 +341,18 @@ class MatchHandlers:
         这页没有「跳过比赛 / 前往比赛」，handle_prepare 认不出来，
         快速比赛会一直等。不要加进 TrainingTask 的注册表。
         """
+        # 同屏有「跳过比赛」时先让 handle_prepare 跳过一次；只有它已试过
+        # （_skip_tries > 0）才允许这里开赛。
+        if (self.match_text(texts, labels.BUTTONS["skip_match"]) is not None
+                and getattr(self, "_skip_tries", 0) == 0):
+            return False
         start = self.exact_text(texts, labels.BUTTONS["start_match"])
         if start is None:
             return False
         self._match_intro_at = time.monotonic()
         self.click_box(start, after_sleep=0.8)
         self.log_info("活动赛：开始比赛")
+        self._skip_tries = 0                # 下一场赛前准备重新尝试跳过
         return True
 
     def init_match_state(self):
@@ -382,7 +413,7 @@ class MatchHandlers:
         而且只能在比赛里点加速。所以这里做两级降级：
         先点「跳过比赛」，下一拍如果还在这一页，就改点「前往比赛」。
         """
-        skip = self.match_text(texts, "跳过比赛")
+        skip = self.match_text(texts, labels.BUTTONS["skip_match"])
         go = self.match_text(texts, "前往比赛")
         if skip is None and go is None:
             return False

@@ -6615,6 +6615,38 @@ class ActivityMatchResume(unittest.TestCase):
         self.assertTrue(task.handle_match_start(task._texts))
         self.assertEqual(task.actions[-1][1], "开始比赛")
 
+    BOTH_TEXTS = [box(500, 700, "跳过比赛", 120, 40),
+                  box(900, 700, "开始比赛", 120, 40)]
+
+    def test_skip_wins_over_start(self):
+        """2026-12-03 实况：新关卡同屏有「跳过比赛 / 开始比赛」，先跳过。"""
+        from src.tasks.QuickMatchTask import QuickMatchTask
+        from src.tasks.training.handlers.match import MatchHandlers
+        handlers = list(QuickMatchTask.HANDLERS)
+        self.assertLess(handlers.index(MatchHandlers.handle_prepare),
+                        handlers.index(MatchHandlers.handle_match_start),
+                        "handle_prepare 必须排在 handle_match_start 前")
+        task = FakeTask(list(self.BOTH_TEXTS))
+        self.assertFalse(task.handle_match_start(task._texts))
+        self.assertTrue(task.handle_prepare(task._texts))
+        self.assertEqual(task.actions[-1][1], "跳过比赛")
+        task._skip_tries = 1
+        self.assertTrue(task.handle_match_start(task._texts))
+        self.assertEqual(task.actions[-1][1], "开始比赛")
+
+    def test_retry_only_on_failure_page(self):
+        """满星/胜利页也有「重新挑战」，不能盲点再进一局。"""
+        win = [box(500, 400, "胜利", 100, 40),
+               box(700, 700, "重新挑战", 120, 40)]
+        task = FakeTask(list(win))
+        self.assertFalse(task.handle_match_retry(task._texts))
+        self.assertEqual(task.actions, [])
+        fail = [box(500, 400, "失败", 100, 40),
+                box(700, 700, "重新挑战", 120, 40)]
+        task = FakeTask(list(fail))
+        self.assertTrue(task.handle_match_retry(task._texts))
+        self.assertEqual(task.actions[-1][1], "重新挑战")
+
 
 class EventStarPage(unittest.TestCase):
     """活动闯关星数页（2026-11-21 用户截图）。
@@ -6669,6 +6701,55 @@ class EventStarPage(unittest.TestCase):
         task.match_stars = lambda: (5, 0)
         self.assertTrue(task.handle_match_star_result(task._texts))
         self.assertEqual(task.actions[-1][1], "继续")
+
+    NEW_TEXTS = [box(622, 44, "胜利", 216, 124),
+                 box(596, 219, "第一章第1关", 268, 56),
+                 box(664, 359, "☆获胜", 139, 59),
+                 box(546, 428, "☆净胜分大于3分(31/3)", 376, 46),
+                 box(546, 490, "★净胜分大于6分(31/6)", 376, 46),
+                 box(390, 652, "返回", 78, 45),
+                 box(660, 655, "重新挑战", 139, 42),
+                 box(978, 652, "下一关", 107, 50)]
+
+    def test_new_event_full_3_stars_clicks_next_stage(self):
+        """2026-12-03 实况：满星 3/3，推进按钮是「下一关」而不是「继续」。"""
+        task = FakeTask(list(self.NEW_TEXTS))
+        task.match_stars = lambda: (3, 0)
+        self.assertTrue(task.handle_match_star_result(task._texts))
+        self.assertEqual(task.actions[-1][1], "下一关")
+
+    def test_new_event_not_full_retries(self):
+        task = FakeTask(list(self.NEW_TEXTS))
+        task.match_stars = lambda: (2, 1)
+        self.assertTrue(task.handle_match_star_result(task._texts))
+        self.assertEqual(task.actions[-1][1], "重新挑战")
+
+
+class FirstClearReward(unittest.TestCase):
+    """首通奖励遮罩（2026-12-03 实况）。
+
+    OCR：`首通奖励 / 返回 / 重新挑战 / 下一关 / 点击任意区域关闭`。
+    中间奖品图标可交互，只能点底部提示文字。
+    """
+
+    TEXTS = [box(631, 135, "首通奖励", 200, 57),
+             box(390, 654, "返回", 78, 43),
+             box(658, 657, "重新挑战", 141, 40),
+             box(980, 657, "下一关", 104, 43),
+             box(631, 758, "点击任意区域关闭", 198, 30)]
+
+    def test_clicks_hint_text_not_center(self):
+        task = FakeTask(list(self.TEXTS))
+        self.assertTrue(task.handle_first_clear_reward(task._texts))
+        self.assertEqual(task.actions[-1][1], "点击任意区域关闭")
+        self.assertEqual((task.actions[-1][2], task.actions[-1][3]), (730, 773))
+
+    def test_handler_runs_before_star_page(self):
+        from src.tasks.QuickMatchTask import QuickMatchTask
+        from src.tasks.training.handlers.match import MatchHandlers
+        handlers = list(QuickMatchTask.HANDLERS)
+        self.assertLess(handlers.index(MatchHandlers.handle_first_clear_reward),
+                        handlers.index(MatchHandlers.handle_match_star_result))
 
 
 class DrawMatchResult(unittest.TestCase):

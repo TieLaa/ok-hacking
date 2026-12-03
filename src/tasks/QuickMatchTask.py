@@ -46,16 +46,19 @@ class QuickMatchTask(MatchHandlers, TrainingParsersMixin, TrainingScoringMixin,
 
     # 顺序即优先级：先认比赛类界面；活动赛的「重新挑战 / 开始比赛」必须排在
     # handle_match_result 之前，否则会被结算页的「失败」判据抢走。
+    # handle_prepare 必须排在 handle_match_start 前：新关卡同屏有「跳过比赛 /
+    # 开始比赛」时用户口径是先跳过（2026-12-03 实况）。
     HANDLERS = (
+        MatchHandlers.handle_first_clear_reward,
         MatchHandlers.handle_match_intro,
         MatchHandlers.handle_in_match,
         MatchHandlers.handle_match_star_result,
         MatchHandlers.handle_match_retry,
+        MatchHandlers.handle_prepare,
         MatchHandlers.handle_match_start,
         MatchHandlers.handle_match_result,
         MatchHandlers.handle_skill_select,
         MatchHandlers.handle_event_choice,
-        MatchHandlers.handle_prepare,
         MatchHandlers.handle_tap_to_continue,
     )
 
