@@ -9829,11 +9829,64 @@ class MonitorExecutorLifecycle(unittest.TestCase):
 
     def test_card_button_stops_active_task_without_touching_executor(self):
         """赛事卡【停止】= task.disable()，执行器不动（停止归这个任务自己）。"""
+        from src.ui.MonitorTab import MonitorTab
+
         tab, trial, _, executor = self._tab()
         trial.enabled = True
         tab.toggle_trial()
         self.assertEqual(trial.calls, ["disable"])
         self.assertEqual(executor.calls, [])
+        # disable 后按钮立即回【开始】：running 残留不算 active
+        trial.running = True
+        self.assertFalse(MonitorTab._task_active(trial))
+
+    def test_card_button_does_not_restart_while_stopping(self):
+        """刚 disable、线程还没退出（enabled=False, running=True）→ 不重新启动。"""
+        tab, trial, _, _ = self._tab()
+        trial.enabled = False
+        trial.running = True
+        notes = []
+        tab._notify = lambda msg, error=False: notes.append(msg)
+        tab.toggle_trial()
+        self.assertEqual(notes, ["试炼赛正在停止，等任务线程退出再点"])
+        self.assertEqual(trial.calls, [])
+
+    def test_card_button_ignores_click_while_start_controller_is_starting(self):
+        """启动流程还没结束：不再排队一个 start（否则停止会被后一个启动覆盖）。"""
+        import ok
+
+        tab, _, _, _ = self._tab()
+
+        class _Cup:
+            enabled = False
+            running = False
+            calls = []
+
+            def disable(self):
+                self.calls.append("disable")
+
+        cup = _Cup()
+        tab._task_by_name = lambda name: cup if name == "NationalCupTask" else None
+        notes = []
+        tab._notify = lambda msg, error=False: notes.append(msg)
+
+        class _App:
+            class start_controller:
+                starting = True
+                calls = []
+
+                @classmethod
+                def start(cls, task=None):
+                    cls.calls.append(task)
+
+        old = getattr(ok.og, "app", None)
+        ok.og.app = _App()
+        self.addCleanup(lambda: setattr(ok.og, "app", old))
+
+        tab.toggle_national_cup()
+        self.assertEqual(notes, ["正在连接游戏，稍等再点开始"])
+        self.assertEqual(_App.start_controller.calls, [])
+        self.assertEqual(cup.calls, [])
 
     def test_national_cup_button_starts_when_idle(self):
         """赛事卡【开始】：没启用时交给 start_controller，不自己 enable。"""

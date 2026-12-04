@@ -536,14 +536,21 @@ class MonitorTab(CustomTab):
 
     @staticmethod
     def _task_active(task) -> bool:
-        """赛事卡动作按钮的判据：任务已启动（含排队 / 挂起）→ 显示【停止】。
+        """赛事卡动作按钮的判据：任务已启用（含排队 / 挂起）→ 显示【停止】。
 
-        不能只看 `running`：任务可能已 enable，但还在队列里等别的任务，
-        这时按钮显示【开始】、点击却又 enable 一次，状态和实际就对不上了。
+        与第二栏 `_active_of` 同口径：**只看 enabled**。`disable()` 会让它
+        立刻为假，按钮马上回【开始】；不再等任务线程收尾（那几秒里
+        `running` 还是真，旧判据会让按钮一直停在【停止】，看着像没停下来）。
         """
         if task is None:
             return False
-        return bool(getattr(task, "enabled", False) or getattr(task, "running", False))
+        return bool(getattr(task, "enabled", False))
+
+    @staticmethod
+    def _start_busy() -> bool:
+        """`start_controller` 还在连游戏 / 刷设备：这期间再排队只会多一个启动。"""
+        controller = getattr(getattr(og, "app", None), "start_controller", None)
+        return bool(getattr(controller, "starting", False))
 
     def _device_meta(self) -> str:
         try:
@@ -904,6 +911,12 @@ class MonitorTab(CustomTab):
             logger.info("监控页：试炼赛 → 停止（task.disable）")
             self._update_data()
             return
+        if getattr(task, "running", False):
+            self._notify("试炼赛正在停止，等任务线程退出再点")
+            return
+        if self._start_busy():
+            self._notify("正在连接游戏，稍等再点开始")
+            return
         try:
             logger.info("监控页：试炼赛 → 开始（start_controller.start(task)）")
             og.app.start_controller.start(task)
@@ -928,6 +941,12 @@ class MonitorTab(CustomTab):
             task.disable()
             logger.info("监控页：全国大赛 → 停止（task.disable）")
             self._update_data()
+            return
+        if getattr(task, "running", False):
+            self._notify("全国大赛正在停止，等任务线程退出再点")
+            return
+        if self._start_busy():
+            self._notify("正在连接游戏，稍等再点开始")
             return
         try:
             logger.info("监控页：全国大赛 → 开始（start_controller.start(task)）")
