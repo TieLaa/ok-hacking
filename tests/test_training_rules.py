@@ -10521,6 +10521,87 @@ class CookQualityCards(unittest.TestCase):
                                          int(task.height * 0.923))])
 
 
+class FavoriteDraw(unittest.TestCase):
+    """天赋【最爱抽奖】（白神时久）的店铺三选一（用户 2026-12-04 截图）。
+
+    截图：标题「请选择要前往的店铺」；三张竖卡 = 杂货铺(蓝/0 券) /
+    百货商场(紫/5) / 玩偶店(金/10)，底部「确定」；顶栏抽奖券只有 5。
+    卡片正文里有「商品」二字（会误挡 handle_unmarked_cards），所以专属
+    handler 必须能认领这一页，并在买不起金卡时自动降一档。
+    """
+
+    H, W = 1080, 1920
+    # 与做饭页同一套实机色值（logs/live/cook_now.jpg）
+    COLORS = {"蓝": (103, 121, 197), "紫": (135, 115, 188), "金": (21, 251, 193)}
+    NAMES = ("风格过时的杂货铺", "设计时尚的百货商场", "装修奢华的玩偶店")
+    PRICES = (0, 5, 10)
+
+    def _frame(self, qualities):
+        """三列品质色带（每列铺满标题框所在的那一条横带）。"""
+        frame = np.zeros((self.H, self.W, 3), dtype=np.uint8)
+        for cx, quality in zip((0.25, 0.50, 0.75), qualities):
+            bgr = cv2.cvtColor(
+                np.array(self.COLORS[quality], np.uint8).reshape(1, 1, 3),
+                cv2.COLOR_HSV2BGR)[0, 0].tolist()
+            x1, x2 = int(self.W * (cx - 0.06)), int(self.W * (cx + 0.06))
+            frame[520:620, x1:x2] = bgr
+        return frame
+
+    def _texts(self, title=True):
+        texts = [box(int(self.W * (0.25 + i * 0.25)) - 100, 540, name, 200, 60)
+                 for i, name in enumerate(self.NAMES)]
+        texts += [box(int(self.W * (0.25 + i * 0.25)) - 20, 700, str(p), 40, 40)
+                  for i, p in enumerate(self.PRICES)]
+        # 中间卡片的正文（含「商品」二字）：不能影响品质卡判据
+        texts.append(box(760, 640, "货架上是最近风靡的玩具，也许逛逛能够发现有趣的商品？", 400, 40))
+        texts.append(box(700, 950, "确定", 110, 60))
+        if title:
+            texts.append(box(600, 130, "请选择要前往的店铺", 280, 50))
+        return texts
+
+    def test_picks_gold_then_confirm(self):
+        """金卡（10 券）就是“品质优先”的第一选择：点卡正文 → 点确定。"""
+        texts = self._texts()
+        task = DryRunTask(self._frame(("蓝", "紫", "金")), texts)
+        self.assertTrue(task.handle_favorite_draw(texts))
+        kinds = [a[0] for a in task.actions]
+        self.assertEqual(kinds, ["click", "click_box"])
+        self.assertGreater(task.actions[0][1], int(self.W * 0.70))   # 最右的金卡
+        self.assertEqual(task.actions[1][1], "确定")
+
+    def test_downgrades_when_confirm_does_nothing(self):
+        """金卡买不起（点确定还停在这页）→ 下一拍改点紫卡（5 券）。"""
+        texts = self._texts()
+        task = DryRunTask(self._frame(("蓝", "紫", "金")), texts)
+        self.assertTrue(task.handle_favorite_draw(texts))
+        task.actions.clear()
+        # 模拟补点窗口（2.5 秒）已经过去，页面还是这一页
+        task._draw_confirmed_at = time.monotonic() - 5
+        self.assertTrue(task.handle_favorite_draw(texts))
+        self.assertLess(task.actions[0][1], int(self.W * 0.60))      # 改点中间紫卡
+        self.assertGreater(task.actions[0][1], int(self.W * 0.40))
+        self.assertEqual(task.actions[1][1], "确定")
+
+    def test_price_breaks_quality_tie(self):
+        """同品质比价格：两张紫卡时选 8 券那张，不选靠右的 5 券。"""
+        def card(name, quality, price, x):
+            return {"box": box(x, 540, name), "name": name,
+                    "quality": quality, "mates": 0, "price": price}
+        from src.tasks.training.scoring import TrainingScoringMixin
+        pick, _ = TrainingScoringMixin.quality_card_order(
+            [card("左紫", "紫", 5, 300), card("中紫", "紫", 8, 700),
+             card("右蓝", "蓝", 10, 1100)])
+        self.assertEqual(pick["name"], "中紫")
+
+    def test_other_pages_not_claimed(self):
+        """没有这个标题的页面（例如题材三选一）不许认领。"""
+        texts = self._texts(title=False)
+        texts.append(box(600, 130, "请选择一个题材", 280, 50))
+        task = DryRunTask(self._frame(("蓝", "紫", "金")), texts)
+        self.assertFalse(task.handle_favorite_draw(texts))
+        self.assertEqual(task.actions, [])
+
+
 class LiveStreamPick(unittest.TestCase):
     """直播三选一（天赋「人气主播」：和泉香织，2026-11-07 实机×5）。
 

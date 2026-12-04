@@ -92,12 +92,16 @@ class TrainingScoringMixin:
 
     @classmethod
     def quality_card_order(cls, cards):
-        """按 品质 → 队友数 → 靠右 排序，返回 (选中项, 全表)。
+        """按 品质 → 队友数 → 价格 → 靠右 排序，返回 (选中项, 全表)。
 
-        `cards` 是 `parsers.quality_cards` 的输出（每项含 box/quality/mates）。
+        `cards` 是 `parsers.quality_cards` 的输出（每项含 box/quality/mates）；
+        `price` 由调用方补（卡片标题下方那个数字），没补的按 -1 处理 ——
+        做饭/兜底不读价格，排序行为与旧版一致。
         """
         ordered = sorted(cards, key=lambda c: (-cls.QUALITY_RANK.get(c["quality"], 0),
-                                               -c["mates"], -c["box"].x))
+                                               -c["mates"],
+                                               -c.get("price", -1),
+                                               -c["box"].x))
         return ordered[0], ordered
 
     # 六维属性名：用来把「全属性+5」换算成真实的属性总量。

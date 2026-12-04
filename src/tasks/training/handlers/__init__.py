@@ -82,6 +82,10 @@ HANDLERS = (
     # 按 彩>金>紫>蓝 → 队友多 选一张再点「确定」。必须排在 handle_event_choice
     # / 通用「确定」类 handler 之前（旧版没人认领，一直落 unknown 点屏幕中央）。
     TalentHandlers.handle_ingredient_select,
+    # 角色天赋【最爱抽奖】（白神时久，2026-12-04）：店铺三选一，消耗抽奖券。
+    # 卡片正文里有「商品」二字，会被 handle_unmarked_cards 的 exclusive_page
+    # 误挡；标题「请选择要前往的店铺」是唯一强判据，所以必须有自己的 handler。
+    TalentHandlers.handle_favorite_draw,
     # 角色天赋「人气主播」（和泉香织）的直播三选一（2026-11-07 实机×6，周四）：
     # 标题「请选择1个直播主题」+ 三张上色卡，纯卡面规则选卡（不读粉丝数/目标数，
     # 用户口径）。必须排在品质卡兜底 handle_unmarked_cards 之前——兜底的形态判据

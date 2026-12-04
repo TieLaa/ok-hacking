@@ -14,6 +14,8 @@
                                                写小说题材三选一 + WARD文档交稿
                                                （望月透；2026-11-02 实机在他身上触发）
     handle_ingredient_select                   做饭食材三选一（千圣贝尔丝）
+    handle_favorite_draw                       店铺三选一，天赋【最爱抽奖】
+                                               （白神时久；消耗抽奖券）
     handle_live_stream                         直播主题三选一，天赋「人气主播」
                                                （和泉香织；2026-11-07 实机触发 5 次）
     handle_izumi_question                      和泉的问题二选一（继续倾听/婉拒）
@@ -98,7 +100,7 @@ class TalentHandlers:
                 continue
             seen.append(t)
         for card_box in seen:
-            pairs.append((card_box, self.stock_card_price(texts, card_box)))
+            pairs.append((card_box, self.card_price_below(texts, card_box)))
         if not pairs:
             self.log_warning("炒股：认不出三张卡片，点第一个类型附近兜底")
             self.click(int(self.width * 0.25), int(self.height * 0.55), after_sleep=0.6)
@@ -181,8 +183,12 @@ class TalentHandlers:
                 return int(v)
         return None
 
-    def stock_card_price(self, texts, label_box):
-        """卡片价格：类型名下方、同一列的那个数字（买不起时是红色的，OCR 一样能读）。"""
+    def card_price_below(self, texts, label_box):
+        """卡片标题下方、同一列最靠下的那个数字（炒股的类型名 / 最爱抽奖的店铺名都适用）。
+
+        股票买不起时价格是红色的，OCR 一样能读；同名卡片的名称**可能重复**，
+        不能按名字取，只能按列心配对（见 `handle_stock_pick`）。
+        """
         best = None
         for t in texts:
             v = t.name.strip()
@@ -474,6 +480,98 @@ class TalentHandlers:
 
     # 「开始做饭！」那一页的转盘：通用机制，见 handlers/wheel.py: handle_spin_wheel
     # （2026-11-05 搬出：经理的小帮助等非天赋事件也触发同样的转盘）。
+
+    # ==================== 最爱抽奖（天赋【最爱抽奖】：白神时久） ====================
+
+    FAVORITE_DRAW_TITLE = labels.FAVORITE_DRAW_TITLE
+    # 点过「确定」但页面还没切走：补点窗口（和其它三选一页一致）。
+    DRAW_CONFIRM_LOCK = 2.5
+    # 同一张卡连续两拍还在这一页 = 点不动（多半是抽奖券/钢材不够）→ 降一档。
+    DRAW_STALL_SECONDS = 10.0
+    # 超过这么久没见这页（换页 / 换局）→ 跳过集作废，免得明天还跳过金卡。
+    DRAW_RESET_SECONDS = 15.0
+
+    def handle_favorite_draw(self, texts):
+        """天赋【最爱抽奖】（白神时久）的店铺三选一：买得起的最贵，再点「确定」。
+
+        用户 2026-12-04 截图（第 2 周 星期四，顶栏 62/130、零用钱 70、抽奖券 5）：
+            标题「请选择要前往的店铺」+ 三张竖卡 + 底部「确定」
+            风格过时的杂货铺（蓝，0 券）/ 设计时尚的百货商场（紫，5）/
+            装修奢华的玩偶店（金，10）
+
+        用户口径：**品质优先（金/橙 > 紫 > 蓝），同品质比价格，买得起的最贵**。
+        消耗的是**抽奖券**，不是零用钱（同类事件的资源还可能是钢材等），所以
+        这里不读任何货币余额：点卡 + 「确定」后页面还不走 = 这张买不起 → 跳过它
+        换下一档，最多降到 0 券那张。金钱读数各自有各自的位置，硬编码货币只会
+        每换一个角色就失效。
+
+        金卡身上的黄色角标是游戏默认光标，不是推荐（同炒股页黄角标的教训）。
+        """
+        if self.match_text(texts, self.FAVORITE_DRAW_TITLE) is None:
+            return False
+        cards = self.quality_cards(texts)
+        if len(cards) < 2:
+            return False                     # 标题认出来了但卡片还没淡入
+
+        # 已经点过「确定」但页面还没切走（切页有淡出动画）：补点，别重新选
+        if (time.monotonic() - getattr(self, "_draw_confirmed_at", 0.0)
+                < self.DRAW_CONFIRM_LOCK):
+            self.click_button("confirm", after_sleep=0.8, must=False)
+            return True
+
+        now = time.monotonic()
+        if now - getattr(self, "_draw_seen_at", 0.0) > self.DRAW_RESET_SECONDS:
+            self._draw_skip = set()
+            self._draw_last = None
+            self._draw_dumped = False
+        self._draw_seen_at = now
+        # 价格是品质的兜底排序键（色相读不准时靠它）；读不到记 -1，排在 0 券之后
+        for card in cards:
+            price = self.card_price_below(texts, card["box"])
+            card["price"] = price if price is not None else -1
+
+        skip = getattr(self, "_draw_skip", set())
+        usable = [c for c in cards if c["name"] not in skip]
+        if not usable:
+            self.log_warning("最爱抽奖：三张卡都点不动了，交回看门狗处理")
+            return False
+        pick, ordered = self.quality_card_order(usable)
+
+        # 上一拍点的就是这张、整页没变 → 判定买不起，降一档
+        last = getattr(self, "_draw_last", None)
+        if (last and last[0] == pick["name"]
+                and now - last[1] < self.DRAW_STALL_SECONDS):
+            self._draw_skip = skip | {pick["name"]}
+            self.log_warning(
+                f"最爱抽奖：「{pick['name']}」点确定没成交（买不起？）→ 降一档")
+            usable = [c for c in usable if c["name"] != pick["name"]]
+            if not usable:
+                return False
+            pick, ordered = self.quality_card_order(usable)
+
+        detail = "｜".join(f"{c['name']}({c['quality']}/{c.get('price')})"
+                          for c in ordered)
+        if not getattr(self, "_draw_dumped", False):
+            self.dump_unmark(texts, "draw", cards, picked=pick["name"],
+                             note="最爱抽奖：品质→价格选卡，点不动自动降档")
+            self._draw_dumped = True
+        self.log_info(f"最爱抽奖：{detail} → 选「{pick['name']}」")
+        self.info_set("最爱抽奖", pick["name"])
+
+        box = pick["box"]
+        # 点卡片正文区：标题条贴着卡片上沿，点边缘可能选不中
+        self.click(int(box.x + box.width / 2),
+                   int(box.y + box.height / 2 + self.height * 0.06),
+                   after_sleep=0.5)
+        self.sleep(0.3)          # 等选中动画走完，再点确定（否则确定会点空）
+        if self.click_button("confirm", after_sleep=0.9, must=False):
+            self._draw_confirmed_at = time.monotonic()
+            self._draw_last = (pick["name"], now)
+        else:
+            self.log_warning("最爱抽奖：没认出「确定」，下一拍重新判断")
+        return True
+
+    # ==================== 最爱抽奖结束 ====================
 
     # ==================== 直播三选一（天赋「人气主播」：和泉香织） ====================
 

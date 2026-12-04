@@ -435,6 +435,23 @@
 代码：`training/handlers/unmarked.py: handle_unmarked_cards`、
 `BaseGirlsTask.dump_unmark`。
 
+## 最爱抽奖店铺三选一（`请选择要前往的店铺`，天赋【最爱抽奖】：白神时久）
+
+- 用户 2026-12-04 截图（第 2 周 星期四，顶栏 62/130、零用钱 70、抽奖券 5）：
+  标题「请选择要前往的店铺」+ 三张竖卡 + 底部「确定」：
+  风格过时的杂货铺（蓝，0 抽奖券）/ 设计时尚的百货商场（紫，5）/
+  装修奢华的玩偶店（金，10）。
+- 消耗的是**抽奖券**（同类天赋事件还可能是钢材等特殊资源），不是零用钱 →
+  handler **不读任何货币余额**，否则每换一个角色就得再写一套读数。
+- 选谁（用户 2026-12-04 口径）：品质优先（金/橙 > 紫 > 蓝），同品质比卡片价格，
+  **买得起的最贵**。点卡 + 「确定」后页面还停在这里 = 这张买不起 → 跳过它降一档，
+  最多降到 0 券那张。
+- 金卡身上的黄色角标是游戏默认光标，不是推荐（同炒股页黄角标的教训）。
+- 卡片正文里有「商品」二字，会命中 `exclusive_page` 把 `handle_unmarked_cards`
+  排掉，所以这一页必须由专属 handler 用标题认领。
+
+代码：`training/handlers/talent.py: handle_favorite_draw / card_price_below`。
+
 ## 炒股选股页（`请选择你要投资的股票`，天赋「股神!」）
 
 - 界面（1549x871）：标题「请选择你要投资的股票」@(616,115)；右上角金币 @(1178,46)
@@ -456,6 +473,6 @@
   → 选右边。
 - 头像一个都没认出来时**退回气泡判据**（`stock_card_marks`），别让这条规则彻底失效。
 
-代码：`training/handlers/talent.py: handle_stock_pick / stock_money / stock_card_price`
+代码：`training/handlers/talent.py: handle_stock_pick / stock_money / card_price_below`
 （2026-11-05 起天赋事件归口 talent.py）、
 `training/parsers.py: stock_teammate_counts`。

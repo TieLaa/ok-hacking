@@ -928,6 +928,7 @@
 | 钓鱼 | 真崎辉世 / 佐久间雨乃 | `handle_fishing_ground` |
 | 写小说 | 望月透 | `handle_theme_select` / `handle_manuscript_submit` |
 | 做饭 | 千圣·贝尔丝 | `handle_ingredient_select` |
+| 最爱抽奖 | 白神时久 | `handle_favorite_draw` |
 | 人气主播 | 和泉香织 | `handle_live_stream` |
 | 占卜 | 卧云真昼 | `handle_divination` |
 | 建设达人 | 百目鬼剑 | `handle_construction` |
