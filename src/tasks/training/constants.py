@@ -85,12 +85,6 @@ WORK_STAMINA_COST = 25
 # 自动恢复只按这个数判断，不再有「恢复专注下限」配置。
 STAMINA_SESSION_COST = 30
 
-# 公园恢复量（用户 2026-11-10 确认的实跑数值：划船 +30、野餐 +70）。
-# 业务选择仍按界面标签，这两个数只用于「第3周周末把体力拉回目标」的规划
-# （`places/map.py: vacation_eve_guard` / `places/park.py: park_pick`）。
-PARK_BOAT_STAMINA = 30
-PARK_PICNIC_STAMINA = 70
-
 # 第几周开始按「红包 → 彩 → 金 → 紫」买。
 # 注意：数值和 `SHOP_SEASON_WEEKS`（赛季共 7 周）**相同但语义不同**，别合并。
 # 用户 2026-11-08 口径（**取代** 之前的进店/购买口径）：

@@ -7,6 +7,12 @@ here, it falls back to that version's commit messages.
 Format: `## <version>` starts a version, `- ` starts one change. The About page
 lists the entries of **every** version between the installed one and the target.
 
+## v0.2.15
+
+- Drinking a focus potion no longer triggers an extra tap on the screen center (no stray item popup)
+- Monitor page National Cup button returns to "Start" immediately after stopping; repeated clicks while starting no longer queue a second start
+- Weekends no longer stockpile stamina for the week-3 seaside camp: work-vs-park follows the stamina gap like any other weekend, and urgent restaurant jobs (double pay) are no longer dropped
+
 ## v0.2.14
 
 - Talent "Favorite Draw": the shop choice is now automatic — highest quality first, then the most expensive affordable card; drops one tier when the pick does not go through

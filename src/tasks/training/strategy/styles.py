@@ -111,7 +111,6 @@
 #   急招          所有流派      餐厅有急招且主计划不是餐厅 → 先插一趟           map.event_detour
 #                               （第 7 周周六不插）
 #   步行街打折    只有扭蛋流    折后够、原价不够 → 先绕去步行街                 map.map_context
-#   第 3 周周末   所有流派      体力低于海边目标 → 把打工换成公园               map.vacation_eve_guard
 #   最后一周      所有流派      整周不买训练类；最后一天只买属性（蓝白也买）    shop.pick_shop_item
 #   留钱          所有流派      最后一天之前买完要剩 120（留给步行街两张卡）；
 #                              第 7 周周六起不再留（商店和探卡池都放开）      shop.pick_shop_item
@@ -122,7 +121,7 @@
 #
 
 from src.tasks.training import params
-from src.tasks.training.constants import PARK_BOAT_STAMINA, SHOP_SEASON_WEEKS
+from src.tasks.training.constants import SHOP_SEASON_WEEKS
 
 
 class Style:
@@ -198,26 +197,20 @@ class Style:
     def pick_park(self, ctx):
         """公园选散步 / 划船 / 野餐。返回 (选项, 理由)；`None` = 交给旧回退。
 
-        三层，顺序不能换：
-          ① 第 3 周周末（海边前）：距目标 > 划船 +30 才野餐，否则划船。
-             日期用 `ctx.week/day`（`current_day()`，读不到任一就是 None）。
-          ② 最后一周：没有训练日，精力不再兑现 → 划船。
+        两层，顺序不能换：
+          ① 最后一周：没有训练日，精力不再兑现 → 划船。
              周数用 `ctx.top_week`（`top_bar()`，只读到周也算）。
-          ③ 平时：各流派自己的规则（训练流按缺口，其它流派队友优先）。
+          ② 平时：各流派自己的规则（训练流按缺口，其它流派队友优先）。
+
+        **2026-12-04 删掉「第 3 周周末（海边前）」那一层**：它按固定目标 100
+        选野餐/划船，和训练流「缺口 ≥70 野餐」重复，而且 100 只看周日结束、
+        没算周一到周三的训练消耗；第 4 周周三已经会按「训练后精力 <50 就休息」
+        自行保周四（`flow.stamina_gate_day` / `training.handle_subject_select`）。
+        现在第 3 周和普通周末走同一套缺口规则，避免两套阈值打架。
 
         训练流读不到缺口时返回 `(None, 理由)`，调用方 `park.py` 走原来的
         `park_default_pick`（它会写 `st.park_choice`，是状态，不进只读 ctx）。
         """
-        if ctx.vacation_target is not None and ctx.stamina is not None:
-            gap = ctx.vacation_target - ctx.stamina
-            if gap > PARK_BOAT_STAMINA:
-                return "野餐", (
-                    f"海边前周末：体力 {ctx.stamina} 距目标 {ctx.vacation_target}"
-                    f" 差 {gap}（> 划船 {PARK_BOAT_STAMINA}）→ 野餐")
-            return "划船", (
-                f"海边前周末：体力 {ctx.stamina} 距目标 {ctx.vacation_target}"
-                f" 差 {gap} → 划船")
-
         if ctx.top_week is not None and ctx.top_week >= SHOP_SEASON_WEEKS:
             return "划船", "公园：最后一周没有训练日，精力不再兑现 → 划船（属性+）"
 
@@ -274,8 +267,7 @@ class TrainingStyle(Style):
         · 商店有「新品上市」就进；买什么和别的流派同一条顺序
     周末（按精力缺口 = 上限 − 当前）
         · 缺口 < 30              → 餐厅 → 公园（打不了工还有公园兜底）
-        · 缺口 ≥ 30 · 周六       → 餐厅 → 公园（单卡队友 ≥3 人才真打工，分散就回公园）
-        · 缺口 ≥ 30 · 周日       → 公园（精力花光，下周训练日会少一天）
+        · 缺口 ≥ 30              → 公园（不打工；急招仍由 event_detour 插队）
         · 第 7 周周六 · 钱 > 120 → 步行街 → 餐厅（刷最后一次彩卡）
         · 第 7 周周六 · 钱 ≤ 120 → 餐厅
     公园
@@ -290,12 +282,24 @@ class TrainingStyle(Style):
         """训练流周末：按精力缺口选今天做什么。
 
         缺口 = 上限 − 当前：
-          < 训练流-周末划船缺口           → 餐厅 → 公园（打不了工还有公园兜底）
-          ≥ 缺口 · 周六            → 餐厅 → 公园（单卡队友 ≥3 人才真打工，分散回公园）
-          ≥ 缺口 · 周日            → 公园（精力花光，下周训练日会少一天）
+          < 训练流-周末划船缺口    → 餐厅 → 公园（体力富余，打一工再公园兜底）
+          ≥ 训练流-周末划船缺口    → 公园（不打工；急招仍由 event_detour 插队）
           第 7 周周六 · 钱 > 保留线 → 步行街 → 餐厅（刷最后一次彩卡）
           第 7 周周六 · 钱 ≤ 保留线 → 餐厅
           缺口读不到                → None（调用方回退「餐厅 → 公园」）
+
+        2026-12-04：缺口 ≥30 的**周六**也不再先餐厅「看一眼」（旧逻辑是
+        `["餐厅", "公园"]`，单卡队友 ≥3 才真打工）。原因是恢复量要按缺口
+        封顶：缺口 30–70 时公园划船 +30 刚好不溢出，打工 −25 反而把下周
+        体力压得更低，换来的钱不值；缺口 <30 时体力本来就 >100/130，
+        打工 −25 仍富余，所以只有这一档允许打工。
+        急招不受影响：`map.event_detour` 会在主计划首选不是餐厅时把
+        `[餐厅(urgent)]` 插到最前面，双倍工资照拿，而且旧海边守卫会把
+        急招一起删掉（这个改动顺带修掉）。
+
+        为什么不保留「第 3 周周末拉体力到 100」：第 4 周周三已经在科目页
+        判定「训练后精力 <50 → 休息」，周四那一练由它自己保；周末再提前
+        屯 100 是重复保险，还会让周六放弃打工（见 `Style.pick_park` 注释）。
         """
         if ctx.week == SHOP_SEASON_WEEKS and (ctx.day or "六") == "六":
             keep = int(params.shop.keep_money_before_last_day)
@@ -314,11 +318,9 @@ class TrainingStyle(Style):
             return None, "周末：训练流读不到精力缺口 → 回退「餐厅 → 公园」", True
         gap = ctx.stamina_max - ctx.stamina
         if gap >= ctx.row_gap:
-            if (ctx.day or "六") == "六":
-                return ["餐厅", "公园"], (
-                    f"周末（周六）缺口 {gap} ≥ {ctx.row_gap} → 先餐厅看一眼"
-                    "（单卡 ≥3 才打工，分散回公园；周日还能补精力）"), True
-            return ["公园"], "", True
+            return ["公园"], (
+                f"周末缺口 {gap} ≥ {ctx.row_gap} → 公园"
+                "（不打工，恢复量按缺口封顶；急招仍可插队）"), True
         return ["餐厅", "公园"], (
             f"周末缺口 {gap} < {ctx.row_gap} → 餐厅打工"
             "（零用钱留给商店的牛奶/秘籍，周末不去步行街/游戏厅）"), True

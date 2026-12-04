@@ -36,7 +36,7 @@ def reload():
 
 
 def get(path, default=_MISSING):
-    """按点分路径读策略参数，例如 `get("vacation.stamina_target")`。
+    """按点分路径读策略参数，例如 `get("rest.stamina_threshold")`。
 
     找不到时：给了 `default` 就返回它，否则抛 `KeyError`。
     """

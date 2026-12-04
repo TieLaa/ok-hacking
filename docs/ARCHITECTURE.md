@@ -151,7 +151,7 @@ class MapPlace:
     def weekend_map_page(self, texts)          -> bool  # 这是不是地图？
     def today_places(self, day, st)           -> list  # 今天去哪几个（有序）
     def prefer_venue(texts, places, day)      -> list  # 基准：先去哪个（只看钱门槛）
-    def weekend_plan(self, day, st, texts)    -> list  # 基准 → 事件 → 海边守卫
+    def weekend_plan(self, day, st, texts)    -> list  # 基准 → 事件 → 探卡池
     def event_detour(st, texts, steps, places) -> list  # 只处理 MAP_DETOURS 里的例外
     def map_context(st, texts, places)        -> MapContext  # 一次决策的只读上下文
 

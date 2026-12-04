@@ -4494,17 +4494,17 @@ class WeekendMapRules(unittest.TestCase):
         task = self.styled("训练流", texts)
         self.assertEqual(task.today_places(day="六", texts=texts), ["餐厅"])
 
-    def test_week6_saturday_checks_restaurant_before_park(self):
-        """第6周周六、缺口大：先去餐厅看一眼（训练流新规则）。
+    def test_week6_saturday_big_gap_goes_park(self):
+        """第6周周六、缺口大：直接公园，不再先餐厅。
 
-        2026-11-16 用户口径：周六精力花光周日还能补，所以先进餐厅看
-        「单卡 ≥3 人」的高收益工；不划算再回公园（`restaurant_order` 里判断）。
+        2026-12-04：缺口 ≥30 不打工（恢复量按缺口封顶）；
+        急招仍会由 `event_detour` 插到公园前面。
         """
         texts = self._weekend_map("星期六", week=6) + [
             box(380, 16, "72/130", 210, 53),
             box(1250, 540, "划船比赛！", 260, 80)]
         task = self.styled("训练流", texts)
-        self.assertEqual(task.today_places(day="六", texts=texts), ["餐厅", "公园"])
+        self.assertEqual(task.today_places(day="六", texts=texts), ["公园"])
 
     def test_sunday_big_gap_goes_straight_to_park(self):
         """周日缺口大：直接公园，不看餐厅（花光精力下周就少一天训练）。"""
@@ -4950,15 +4950,16 @@ class WeekendMapRules(unittest.TestCase):
         return task
 
     def test_training_gap_rule(self):
-        """训练流缺口规则：缺口 ≥30 周六先去餐厅看一眼（单卡 ≥3 才打工），再回公园；
-        周日直接公园。缺口 <30 餐厅打工、公园兜底。
+        """训练流缺口规则：缺口 ≥30 → 公园；<30 → 餐厅打工、公园兜底。
 
-        2026-11-16 用户口径：周六精力花光周日还能补，所以先看餐厅；
-        周日花光下周就少一天训练，直接公园。
+        2026-12-04：周六不再先餐厅「看一眼」。恢复量按缺口封顶：
+        缺口 ≥30 时公园划船 +30 刚好不溢出，打工 −25 反而压低下周体力；
+        缺口 <30 时体力 >100，打工 −25 仍富余。
+        急招不受限：`event_detour` 会把餐厅插到公园前面。
         """
         cases = (
-            ("100/130", ["餐厅", "公园"]),   # 缺口 30 → 周六先看餐厅
-            ("60/130", ["餐厅", "公园"]),    # 缺口 70 → 同上（公园内再分野餐）
+            ("100/130", ["公园"]),           # 缺口 30 → 公园
+            ("60/130", ["公园"]),            # 缺口 70 → 公园（内部分野餐/划船）
             ("110/130", ["餐厅", "公园"]),   # 缺口 20 → 打工，公园兜底
         )
         for stamina, want in cases:
@@ -5010,13 +5011,17 @@ class WeekendMapRules(unittest.TestCase):
             texts.append(box(1000, 20, str(money), 120, 45))
         return texts
 
-    # ---------- 第3周周末：海边前把体力拉回目标（用户 2026-11-13） ----------
+    # ---------- 第3周周末：2026-12-04 起走普通训练流缺口规则 ----------
     #
-    # 第4周海边合宿第4天是「全队友参与」的训练（玩家等级增益），前一天
-    # 体力不够就得休息、错过这一天。周末只有两次行动机会（周六/周日）：
-    #   划船 +30 / 野餐 +70 / 服务员 −25。
-    #   周六：<30 今天必须先补；<55 不打工（周日一次野餐也补不回）；
-    #   周日：<100 只补体力；<125 不打工（打完就掉到 100 以下）。
+    # 旧「海边守卫」（第3周周末把体力拉回 100）已删除。原因：
+    #   · 第4周周三会在科目页判「训练后精力 <50 → 休息」
+    #     （flow.stamina_gate_day），周四那一练已经由它自己保；
+    #   · 旧的 100 只看周日结束，没算周一到周三的训练消耗；
+    #   · 它会在周六体力 <55 时把餐厅（包括急招）一起删掉，白丢工资。
+    # 现在第3周和普通周末同一套：
+    #   缺口 ≥30 → 公园（不打工；急招仍由 event_detour 插队）
+    #   缺口 <30 → 餐厅 → 公园（体力富余，打一工再公园兜底）
+    # 公园内部仍按缺口：≥70 野餐，<70 划船。
 
     def _vacation_map(self, day, stamina=None, money=None):
         texts = [box(30, 20, "第3周", 120, 40),
@@ -5036,97 +5041,61 @@ class WeekendMapRules(unittest.TestCase):
         task = self.styled(style, texts)
         return task.weekend_plan(day, task.weekend_state(), texts)
 
-    def test_vacation_stamina_target_from_params(self):
-        from src.tasks.training import params
-        params.reload()
-        self.assertEqual(params.get("vacation.stamina_target"), 100)
-
-    def test_vacation_saturday_low_stamina_goes_park(self):
-        """周六 <30：周日一次野餐也补不回 → 先去公园补体力。
-
-        扭蛋流原计划本来就要去步行街（钱读不到也按主地点走），保留步行街，
-        公园补体力（2026-11-17 用户口径）。
-        """
-        for style in ("训练流", "商店流", "小游戏流"):
-            self.assertEqual(
-                self._vacation_plan(style, "星期六", 20),
-                [WeekendStep("公园", False)], style)
+    def test_training_third_week_gap_walks_park_only(self):
+        """第3周缺口 ≥30：周六/周日都直接公园，不再先餐厅「看一眼」。"""
         self.assertEqual(
-            self._vacation_plan("扭蛋流", "星期六", 20),
-            [WeekendStep("步行街", False), WeekendStep("公园", False)])
-
-    def test_vacation_saturday_no_work_below_floor(self):
-        """周六 30~54：打工后周日一次野餐也回不到 100 → 删掉餐厅。"""
-        self.assertEqual(
-            self._vacation_plan("商店流", "星期六", 40),
+            self._vacation_plan("训练流", "星期六", 50),
             [WeekendStep("公园", False)])
-        # 扭蛋流钱够：步行街不耗体力，保留；只删餐厅。
         self.assertEqual(
-            self._vacation_plan("扭蛋流", "星期六", 40,
-                                WEEKEND_WORK_MONEY_GATE),
-            [WeekendStep("步行街", False)])
+            self._vacation_plan("训练流", "星期日", 50),
+            [WeekendStep("公园", False)])
 
-    def test_vacation_saturday_work_allowed_at_floor(self):
-        """周六 55 起允许打工：−25 后周日野餐 +70 正好回到 100。"""
+    def test_training_third_week_low_gap_works_then_park(self):
+        """第3周缺口 <30（体力 >100）：餐厅打工，公园兜底。"""
         self.assertEqual(
-            self._vacation_plan("商店流", "星期六", 55),
+            self._vacation_plan("训练流", "星期六", 110),
+            [WeekendStep("餐厅", False), WeekendStep("公园", False)])
+
+    def test_third_week_urgent_still_interjects(self):
+        """第3周缺口 ≥30 + 餐厅急招：先插队打双倍工，再公园。
+
+        旧守卫在周六 <55 时会把「餐厅」整支删掉，急招也跟着丢；
+        删守卫后急招照常插队（`MAP_DETOURS`）。
+        """
+        texts = self._vacation_map("星期六", 50)
+        texts.append(box(150, 745, "急招！", 90, 36))
+        task = self.styled("训练流", texts)
+        plan = task.weekend_plan("星期六", task.weekend_state(), texts)
+        self.assertEqual(
+            plan, [WeekendStep("餐厅", True), WeekendStep("公园", False)])
+
+    def test_third_week_other_styles_follow_their_own_rule(self):
+        """第3周不是训练流：不再被海边守卫改道，按各自规则走。"""
+        self.assertEqual(
+            self._vacation_plan("商店流", "星期六", 50),
             [WeekendStep("餐厅", False)])
-
-    def test_vacation_sunday_no_work_below_target_plus_cost(self):
-        """周日 100~124：现在打工就掉到 100 以下 → 改成公园。
-
-        训练流 110 旧逻辑（缺口 20 < 30）会去餐厅，守卫必须拦下来。
-        """
         self.assertEqual(
-            self._vacation_plan("训练流", "星期日", 110),
-            [WeekendStep("公园", False)])
-        self.assertEqual(
-            self._vacation_plan("商店流", "星期日", 110),
-            [WeekendStep("公园", False)])
+            self._vacation_plan("扭蛋流", "星期六", 50, WEEKEND_WORK_MONEY_GATE),
+            [WeekendStep("步行街", False), WeekendStep("餐厅", False)])
 
-    def test_vacation_sunday_work_allowed_above_target_plus_cost(self):
-        """周日 ≥125：打工后仍 ≥100，原计划照走。"""
-        plan = self._vacation_plan("训练流", "星期日", 125)
-        self.assertEqual(plan[0], WeekendStep("餐厅", False))
+    def test_training_third_week_park_pick_by_gap(self):
+        """第3周公园不再按目标 100，按训练流缺口：≥70 野餐，<70 划船。"""
+        texts = self._vacation_map("星期六", 50)   # 缺口 80
+        task = self.styled("训练流", texts)
+        task.weekend_state()
+        self.assertEqual(task.park_pick(texts, "训练流"), "野餐")
+        texts = self._vacation_map("星期六", 90)   # 缺口 40
+        task = self.styled("训练流", texts)
+        task.weekend_state()
+        self.assertEqual(task.park_pick(texts, "训练流"), "划船")
 
-    def test_vacation_sunday_park_when_below_target(self):
-        """周日 <100：原计划有步行街则保留（正常买卡），公园补体力（2026-11-17）。"""
-        self.assertEqual(
-            self._vacation_plan("扭蛋流", "星期日", 90,
-                                WEEKEND_WORK_MONEY_GATE),
-            [WeekendStep("步行街", False), WeekendStep("公园", False)])
-
-    def test_vacation_other_week_keeps_old_rule(self):
-        """第1周周日体力 110：照旧打工，不启用海边守卫。"""
+    def test_other_week_unchanged(self):
+        """第1周周日体力 110（缺口 20）：训练流照旧餐厅 → 公园。"""
         texts = self._map("星期日") + [box(380, 16, "110/130", 210, 53)]
         task = self.styled("训练流", texts)
         plan = task.weekend_plan("星期日", task.weekend_state(), texts)
         self.assertEqual(plan, [WeekendStep("餐厅", False),
                                 WeekendStep("公园", False)])
-
-    def test_vacation_stamina_unknown_goes_park(self):
-        """第3周周末读不到体力：不赌，今天只去公园。"""
-        self.assertEqual(
-            self._vacation_plan("商店流", "星期六", None),
-            [WeekendStep("公园", False)])
-
-    def test_vacation_park_pick_by_gap(self):
-        """公园：距目标 > 划船 +30 → 野餐，否则划船（队友/配置不抢）。"""
-        texts = self._vacation_map("星期日", 60)
-        task = self.styled("扭蛋流", texts)
-        task.weekend_state()
-        self.assertEqual(task.park_pick(texts, "扭蛋流"), "野餐")
-        texts = self._vacation_map("星期日", 80)
-        task = self.styled("扭蛋流", texts)
-        task.weekend_state()
-        self.assertEqual(task.park_pick(texts, "扭蛋流"), "划船")
-
-    def test_vacation_park_pick_beats_old_threshold(self):
-        """体力 64：第3周按目标 100 差 36 → 野餐；旧训练流缺口 66 < 70 → 划船。"""
-        texts = self._vacation_map("星期六", 64)
-        task = self.styled("训练流", texts)
-        task.weekend_state()
-        self.assertEqual(task.park_pick(texts, "训练流"), "野餐")
 
 
     # ---------- 第 7 周以后：看到「新品上市」提示才进店（用户 2026-11-05） ----------
@@ -5313,14 +5282,13 @@ class WeekendMapRules(unittest.TestCase):
         self.assertEqual(task.today_places("六", st, texts), ["餐厅", "公园"])
 
     def test_training_gap_drives_weekend_action(self):
-        """2026-11-11：训练流按缺口选动作；2026-11-16 起周六先看餐厅。
+        """2026-11-11：训练流按缺口选动作；2026-12-04 起缺口 ≥30 直接公园。
 
-        周六缺口大 → 先进餐厅（即使最后回公园，第一步也是餐厅）；
-        周日缺口大 → 直接公园；缺口小 → 餐厅打工（公园兜底）。
+        周六缺口大 → 公园（不打工）；周日缺口大 → 公园；缺口小 → 餐厅打工。
         """
         cases = (
-            ("星期六", "70/130", None, "餐厅"),      # 缺口 60 → 周六先看餐厅
-            ("星期六", "90/130", None, "餐厅"),      # 缺口 40 → 同上
+            ("星期六", "70/130", None, "公园"),      # 缺口 60 → 公园
+            ("星期六", "90/130", None, "公园"),      # 缺口 40 → 公园
             ("星期六", "110/130", "200", "餐厅"),    # 缺口 20：有钱也只打工
             ("星期六", "110/130", "80", "餐厅"),     # 缺口 20 → 打工
             ("星期日", "110/130", "200", "餐厅"),    # 缺口小，不分星期
@@ -5514,23 +5482,24 @@ class GachaProbeRules(unittest.TestCase):
         plan = task.weekend_plan("星期日", task.weekend_state(), texts)
         self.assertEqual(plan, [])
 
-    def test_vacation_eve_low_stamina_still_probes(self):
-        """第3周海边前周末体力不足也照探：这是最高优先级（2026-11-15）。"""
+    def test_third_week_still_probes_street_first(self):
+        """第3周也是出行日：第一步照探卡池（2026-11-15 口径，不看体力）。"""
         texts = self._map("星期日", week=3, stamina=90)
         task = self._task("商店流", texts)
         plan = task.weekend_plan("星期日", task.weekend_state(), texts)
         self.assertEqual(plan[0], WeekendStep("步行街", False, True))
-        self.assertIn(WeekendStep("公园", False), plan)
+        self.assertIn(WeekendStep("餐厅", False), plan)
 
-    def test_vacation_eve_low_stamina_keeps_planned_street(self):
-        """第3周海边前周末：原计划本来去步行街 → 保留，正常模式买卡（2026-11-17）。"""
+    def test_third_week_gacha_style_keeps_planned_street(self):
+        """第3周扭蛋流：原计划去步行街就正常买卡，不再被守卫插进公园。
+
+        2026-12-04 删海边守卫后，第3周和其它周走同一条流派计划。
+        """
         texts = self._map("星期日", week=3, money=755, stamina=57)
         task = self._task("扭蛋流", texts)
         plan = task.weekend_plan("星期日", task.weekend_state(), texts)
-        self.assertEqual(plan[0], WeekendStep("步行街", False))
-        self.assertFalse(plan[0].probe)
-        self.assertIn(WeekendStep("公园", False), plan)
-        self.assertNotIn("餐厅", [s.place for s in plan])
+        self.assertEqual(plan, [WeekendStep("步行街", False),
+                                WeekendStep("餐厅", False)])
 
     def test_probe_stops_when_both_top_cards_got(self):
         """两张目标卡都到手后不再探卡池（2026-11-17）。"""

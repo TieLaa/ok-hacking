@@ -121,7 +121,6 @@ class ParkPlace:
             top_week=bar.get("week"),
             stamina=bar.get("stamina"),
             stamina_max=bar.get("stamina_max"),
-            vacation_target=self.vacation_eve_target(),
             mate_boats=mate_boats,
             mate_picnic=mate_picnic,
             mate_how=mate_how,

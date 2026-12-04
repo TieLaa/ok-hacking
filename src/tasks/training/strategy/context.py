@@ -16,16 +16,15 @@ class ParkContext(NamedTuple):
     两个日期字段**故意不合并**：
       - `week` / `day` 来自 `current_day()`（有缓存，读不到任一就是 None）；
       - `top_week` 来自 `top_bar()`（只读到周也算）。
-    现有逻辑里「海边前」用前者、「最后一周」用后者，合并会改变行为。
+    「最后一周」用 `top_week`（只读到周也算），`week/day` 留给按具体星期判断的规则。
     """
 
     style: str
-    week: int | None             # 缓存日期：海边前判断用
+    week: int | None             # 缓存日期（current_day）
     day: str | None
     top_week: int | None         # 顶栏这一帧的周数：最后一周判断用
     stamina: int | None
     stamina_max: int | None
-    vacation_target: int | None  # 第3周海边目标；不是那一周 = None
     mate_boats: int | None       # 划船队友数；没数 = None
     mate_picnic: int | None      # 野餐队友数
     mate_how: str                # 队友怎么数的（日志用：脸 / 深蓝）

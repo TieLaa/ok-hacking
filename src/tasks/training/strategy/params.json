@@ -1,9 +1,6 @@
 {
   "_doc": "策略参数表：会随打法/版本调整、但不该给玩家改的标量或小表。代码只读；玩家个人偏好仍走 configs/TrainingTask.json（config_spec 声明）。",
   "_schema_version": 1,
-  "vacation": {
-    "stamina_target": 100
-  },
   "rest": {
     "_doc": "stamina_threshold：理论上不再是「今天要不要休息」的判据（2026-11-15 起训练日一律先进科目页，科目页判失败率/科目不合适才退出来休息）；还有两处用到：第4周周三挑科目的「训练后精力」门槛、周四硬阈值取 max 的基数。thursday_threshold：**周四**低精力休息的硬阈值，只对 `Style.thursday_rest` 为真的流派（扭蛋流 / 小游戏流）生效，保证周五能进出行地图；哪些流派有这条规则在 `strategy/styles.py`，不再按流派名查字典。",
     "stamina_threshold": 50,

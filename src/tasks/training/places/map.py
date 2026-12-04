@@ -21,9 +21,7 @@
 from collections import namedtuple
 
 from src.tasks.training import params
-from src.tasks.training.constants import (
-    PARK_PICNIC_STAMINA, SHOP_SEASON_WEEKS,
-    WEEKEND_PARK_GAP, WORK_STAMINA_COST)
+from src.tasks.training.constants import SHOP_SEASON_WEEKS, WEEKEND_PARK_GAP
 from src.tasks.training.strategy import styles
 from src.tasks.training.strategy.context import VenueContext, WeekendContext
 from src.tasks.training.places import street
@@ -244,7 +242,8 @@ class MapPlace:
         - 急招插队 → urgent=True，急招卡不可选时退出，回原计划。
 
         2026-11-15：急招/打折从本方法里抽出来，统一走 `event_detour`；
-        这里只算「基准计划」，顺序固定为 基准 → 事件 → 海边守卫。
+        这里只算「基准计划」，顺序固定为 基准 → 事件 → 探卡池。
+        （2026-12-04：删掉原「海边守卫」一层，周末规则统一按精力缺口。）
         """
         if st is None:
             st = self.day_state()
@@ -261,7 +260,6 @@ class MapPlace:
         main = self.prefer_venue(texts, places, day)
         steps = [WeekendStep(p, False) for p in main]
         steps = self.event_detour(st, texts, steps, places)
-        steps = self.vacation_eve_guard(steps, texts, st)
         return self.gacha_probe(steps, st)
 
     def gacha_probe(self, steps, st=None):
@@ -279,8 +277,8 @@ class MapPlace:
         - `允许进步行街` 关了；
         - 今天已经探过一次（`gacha_tried` / `visited`）。
 
-        第 3 周海边前周末也照探（用户 2026-11-15 补充口径：这是最高优先级，
-        不看体力）——买到就花掉一天，没买到退出继续原计划。
+        周末任何一天都照探（用户 2026-11-15 口径：这是最高优先级，不看体力）
+        ——买到就花掉一天，没买到退出继续原计划。
 
         2026-11-17 用户口径：两张目标卡都到手后**不再探**（`top_gacha_got`）。
 
@@ -372,112 +370,6 @@ class MapPlace:
             return ([WeekendStep(rule.place, rule.urgent)]
                     + [s for s in steps if s.place != rule.place])
         return steps
-
-    # ---------- 海边前周末：把体力拉回目标（第3周） ----------
-
-    def vacation_eve_target(self, st=None):
-        """第3周周末的体力目标；不是这一周就返回 None。
-
-        用户 2026-11-13 口径：第4周海边合宿第4天是**全队友参与**的训练
-        （玩家等级提升给的增益），体力不够就得休息、错过这一天。
-        所以第3周周日结束时必须 ≥ 目标值（`strategy/params.json`）。
-        """
-        if st is None:
-            st = self.day_state()
-        week, day = st.date or (None, None)
-        if week != 3 or day not in ("六", "日"):
-            return None
-        return int(params.vacation.stamina_target)
-
-    def vacation_eve_guard(self, steps, texts, st=None):
-        """第3周周末：体力不够时把打工换成公园，保证周日结束 ≥ 目标。
-
-        算法（划船 +30 / 野餐 +70 / 打工 −25）：
-
-            周六：今天还能靠周日补一次
-                < 目标−70 → 今天必须先补（原计划有步行街则保留，公园补）
-                < 目标−45 → 今天不打工（打工后周日一次野餐也补不回）
-                ≥ 目标−45 → 原计划（打工后周日野餐兜底）
-            周日：今天就是最后一次机会
-                < 目标    → 补体力（原计划有步行街则保留，公园补）
-                < 目标+25 → 今天不打工（打完就掉到目标以下）
-                ≥ 目标+25 → 原计划
-
-        体力读不到时不赌：今天只去公园。计划本来为空（地点都去过）时不插手，
-        避免「公园已去过 → 再点一次」打转。
-        """
-        if not steps:
-            return steps
-        if st is None:
-            st = self.day_state()
-        target = self.vacation_eve_target(st)
-        if target is None:
-            return steps
-        day = st.date[1]
-        stamina = self.top_bar(texts).get("stamina")
-        if stamina is None:
-            self.log_info("海边前周末：读不到体力 → 今天只去公园")
-            return self.vacation_eve_park(st)
-        if day == "六":
-            must_recover = target - PARK_PICNIC_STAMINA
-            if stamina < must_recover:
-                kept = self._keep_planned_street(steps, st)
-                if kept is not None:
-                    self.log_info(
-                        f"海边前周末：周六体力 {stamina} < {must_recover}"
-                        "（周日一次野餐也补不回）→ 保留步行街，公园补体力")
-                    return kept
-                self.log_info(
-                    f"海边前周末：周六体力 {stamina} < {must_recover}"
-                    "（周日一次野餐也补不回）→ 今天先去公园")
-                return self.vacation_eve_park(st)
-            floor = target - (PARK_PICNIC_STAMINA - WORK_STAMINA_COST)
-        else:
-            if stamina < target:
-                kept = self._keep_planned_street(steps, st)
-                if kept is not None:
-                    self.log_info(
-                        f"海边前周末：周日体力 {stamina} < {target}"
-                        " → 保留步行街（正常购买），公园补体力")
-                    return kept
-                self.log_info(
-                    f"海边前周末：周日体力 {stamina} < {target} → 今天先补体力")
-                return self.vacation_eve_park(st)
-            floor = target + WORK_STAMINA_COST
-        if stamina < floor:
-            kept = [s for s in steps if s.place != "餐厅"]
-            if not kept:
-                self.log_info(
-                    f"海边前周末：体力 {stamina} < {floor}，打工后到不了"
-                    f" {target} → 改去公园")
-                return self.vacation_eve_park(st)
-            self.log_info(
-                f"海边前周末：体力 {stamina} < {floor}，今天不去餐厅打工"
-                f"（还剩 {'、'.join(s.place for s in kept)}）")
-            return kept
-        return steps
-
-    def _keep_planned_street(self, steps, st):
-        """体力不够、原计划本来就要去步行街：保留它，公园补体力。
-
-        步行街不耗体力；正常模式本来就会优先买彩卡
-        （`street.gacha_candidates` 的排序键），所以不归探卡池管
-        （2026-11-17 用户口径）。补体力日不去餐厅（打工 −25 会毁掉目标）。
-        公园已经去过（补不回来）返回 None，交给原逻辑结束当天。
-        """
-        if not any(s.place == "步行街" for s in steps):
-            return None
-        park = self.vacation_eve_park(st)
-        if not park:
-            return None
-        kept = [s for s in steps if s.place not in ("餐厅", "公园")]
-        return kept + park
-
-    def vacation_eve_park(self, st):
-        """今天只去公园；公园今天已经去过就返回空计划（当天结束）。"""
-        if "公园" in st.visited:
-            return []
-        return [WeekendStep("公园", False)]
 
     # ---------- 地点名的框 ----------
 

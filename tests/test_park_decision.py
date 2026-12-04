@@ -71,8 +71,11 @@ class ParkDecisionBaseline(unittest.TestCase):
         self.assertEqual(self.pick(week=7, day="六", stamina="20/130"), "划船")
         self.assertEqual(self.pick(week=7, day="日", stamina="20/130"), "划船")
 
-    def test_training_vacation_eve(self):
-        """第 3 周周末：距目标 100 差 > 划船 +30 才野餐。"""
+    def test_training_third_week_uses_normal_gap_rule(self):
+        """2026-12-04：第 3 周周末不再按海边目标 100，走普通缺口规则。
+
+        缺口 = 上限 − 当前；≥70 野餐，<70 划船（旧的海边目标分支已删除）。
+        """
         self.assertEqual(self.pick(week=3, day="六", stamina="60/130"), "野餐")
         self.assertEqual(self.pick(week=3, day="六", stamina="80/130"), "划船")
         self.assertEqual(self.pick(week=3, day="日", stamina="60/130"), "野餐")
@@ -93,18 +96,14 @@ class ParkDecisionBaseline(unittest.TestCase):
         """「划船比赛！」贴在划船选项上 → 改判划船。"""
         self.assertEqual(self.pick(style="扭蛋流", race=True), "划船")
 
-    def test_other_style_last_week_and_vacation(self):
+    def test_other_style_last_week(self):
         self.assertEqual(self.pick(style="扭蛋流", week=7, day="六"), "划船")
-        self.assertEqual(self.pick(style="扭蛋流", week=3, day="六",
-                                   stamina="60/130"), "野餐")
-        self.assertEqual(self.pick(style="扭蛋流", week=3, day="六",
-                                   stamina="80/130"), "划船")
 
     # ---------- 日期来源不一致（搬迁时最容易改坏的一条） ----------
     def test_week_readable_but_day_missing(self):
         """顶栏只读到周、读不到星期：
 
-        - `current_day()` 返回 (None, None) → 海边前规则不触发（没有完整日期）；
+        - `current_day()` 返回 (None, None) → 按具体星期判断的规则不触发；
         - `top_bar().get("week")` 仍能读到 7 → 最后一周规则照常触发 → 划船。
         这两条用的是**不同来源**，搬迁时不能合并成一个 week。
         """
