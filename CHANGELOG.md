@@ -7,6 +7,12 @@ here, it falls back to that version's commit messages.
 Format: `## <version>` starts a version, `- ` starts one change. The About page
 lists the entries of **every** version between the installed one and the target.
 
+## v0.2.14
+
+- Talent "Favorite Draw": the shop choice is now automatic — highest quality first, then the most expensive affordable card; drops one tier when the pick does not go through
+- Monitor page National Cup / Trial Match buttons now show "Stop" while the task is active and stop only that task
+- Final Saturday: after buying one street card, lower-quality cards are allowed too
+
 ## v0.2.13
 
 - Upgrading now replaces the old shop card on the monitor page with the events card (auto screenshot / national cup / trial match)
