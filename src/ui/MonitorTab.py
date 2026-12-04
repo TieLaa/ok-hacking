@@ -119,14 +119,14 @@ class _Actions(MonitorActions):
     def set_skill(self, key, value):
         self.tab.set_skill(key, value)
 
-    def start_trial(self):
-        self.tab.start_trial()
+    def toggle_trial(self):
+        self.tab.toggle_trial()
 
     def set_auto_save(self, enabled):
         self.tab.set_auto_save(enabled)
 
-    def start_national_cup(self):
-        self.tab.start_national_cup()
+    def toggle_national_cup(self):
+        self.tab.toggle_national_cup()
 
     def set_score_stop(self, enabled):
         self.tab.set_score_stop(enabled)
@@ -381,6 +381,8 @@ class MonitorTab(CustomTab):
 
     def _collect(self) -> dict:
         task = self._task()
+        cup_task = self._task_by_name("NationalCupTask")
+        trial_task = self._task_by_name("TrialTask")
         info = dict(getattr(task, "info", {}) or {}) if task else {}
         # 新一局/重载：框架 `enable()` 会 info_clear() 把 info 清空 →
         # 上一局的展示缓存一并丢掉，否则新角色会先显示上一个人的数值。
@@ -455,6 +457,9 @@ class MonitorTab(CustomTab):
             # 第二栏【■ 停止】只在 enabled 时出现 —— disabled 时候框架那颗 Stop
             # 也是藏起来的，只剩【开始】。
             "training_enabled": bool(getattr(task, "enabled", False)) if task else False,
+            # 赛事卡动作按钮：任务已启动（含排队 / 挂起）→ 按钮显示【停止】
+            "national_cup_active": self._task_active(cup_task),
+            "trial_active": self._task_active(trial_task),
             "attrs": attrs,
             "score": score,
             "skill_color": skills["color"],
@@ -528,6 +533,17 @@ class MonitorTab(CustomTab):
         if task is None:
             return False
         return bool(getattr(task, "enabled", False))
+
+    @staticmethod
+    def _task_active(task) -> bool:
+        """赛事卡动作按钮的判据：任务已启动（含排队 / 挂起）→ 显示【停止】。
+
+        不能只看 `running`：任务可能已 enable，但还在队列里等别的任务，
+        这时按钮显示【开始】、点击却又 enable 一次，状态和实际就对不上了。
+        """
+        if task is None:
+            return False
+        return bool(getattr(task, "enabled", False) or getattr(task, "running", False))
 
     def _device_meta(self) -> str:
         try:
@@ -871,20 +887,22 @@ class MonitorTab(CustomTab):
         logger.info(f"监控页：自动存图 → {'开' if enabled else '关'}（设置已保存）")
         self._update_data()
 
-    def start_trial(self):
-        """赛事卡【试炼赛】—— 启动活动试炼赛连刷（与任务卡【开始】同源）。
+    def toggle_trial(self):
+        """赛事卡【试炼赛】：未启动 → 开始连刷；已启动 → 停止。
 
         一次性任务：先手动进一关，再点开始；刷到满星、游戏退回活动地图页
         就自动停。已经在地图页时点开始会立即停止（任务第一拍判定），
-        不替你选关。
+        不替你选关。停止只 `task.disable()`，不动执行器/截图会话。
         """
         task = self._task_by_name("TrialTask")
         if task is None:
             logger.warning("监控页：没找到「试炼赛」任务")
             self._notify("没找到试炼赛任务：可能还在加载，稍后再点一次", error=True)
             return
-        if getattr(task, "running", False):
-            self._notify("试炼赛正在跑：刷到满星回地图页会自动停")
+        if self._task_active(task):
+            task.disable()
+            logger.info("监控页：试炼赛 → 停止（task.disable）")
+            self._update_data()
             return
         try:
             logger.info("监控页：试炼赛 → 开始（start_controller.start(task)）")
@@ -894,19 +912,22 @@ class MonitorTab(CustomTab):
             self._notify(f"启动试炼赛失败: {e}", error=True)
         self._update_data()
 
-    def start_national_cup(self):
-        """赛事卡【开始】—— 启动全国大赛任务（与任务卡【开始】同源）。
+    def toggle_national_cup(self):
+        """赛事卡【全国大赛】：未启动 → 开始；已启动（含排队）→ 停止。
 
-        只 enable 这一个任务：执行器停着时 `start_controller.start(task)`
-        会自己刷设备、必要时拉起游戏；已经在跑就不重复启动。
+        开始与任务卡【开始】同源：`start_controller.start(task)` 会自己刷设备、
+        必要时拉起游戏；停止只 `task.disable()`，不动执行器/截图会话
+        （与第二栏【■ 停止】同口径）。
         """
         task = self._task_by_name("NationalCupTask")
         if task is None:
             logger.warning("监控页：没找到「全国大赛」任务")
             self._notify("没找到全国大赛任务：可能还在加载，稍后再点一次", error=True)
             return
-        if getattr(task, "running", False):
-            self._notify("全国大赛正在跑：等挑战券用完或手动停止")
+        if self._task_active(task):
+            task.disable()
+            logger.info("监控页：全国大赛 → 停止（task.disable）")
+            self._update_data()
             return
         try:
             logger.info("监控页：全国大赛 → 开始（start_controller.start(task)）")

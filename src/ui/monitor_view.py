@@ -73,16 +73,16 @@ class MonitorActions:
     def set_skill(self, key, value):
         pass
 
-    def start_trial(self):
-        """赛事卡【试炼赛】：从当前关卡开始连刷，回到活动地图页自动停。"""
+    def toggle_trial(self):
+        """赛事卡【试炼赛】：未启动 → 开始连刷；已启动 → 停止。"""
         pass
 
     def set_auto_save(self, enabled):
         """赛事卡「自动存图」开关：训练倍率破纪录时是否存图（落盘配置）。"""
         pass
 
-    def start_national_cup(self):
-        """赛事卡【开始】：启动全国大赛任务（挑战券用完自动停）。"""
+    def toggle_national_cup(self):
+        """赛事卡【全国大赛】：未启动 → 开始；已启动 → 停止。"""
         pass
 
     def set_score_stop(self, enabled):
@@ -227,6 +227,10 @@ class MonitorView(QWidget):
         self._conn_state: str | None = None
         self._switch_auto_save: SwitchButton | None = None
         self._btn_train: QPushButton | None = None
+        # 赛事卡的动作按钮：action → (按钮, 布局里的默认文案)。
+        # 任务已启动时改成【停止】，点击由 Tab 层按同一状态决定开始/停止。
+        self._action_buttons: dict[str, tuple[QPushButton, str]] = {}
+        self._action_active: dict[str, bool] = {}
         # 第二栏【■ 停止】（图标按钮，无文字）：只在任务 enabled 时显示
         self._btn_stop: QPushButton | None = None
         self._stop_visible: bool | None = None
@@ -391,7 +395,7 @@ class MonitorView(QWidget):
 
     @Slot()
     def _slot_trial(self):
-        self.actions.start_trial()
+        self.actions.toggle_trial()
 
     @Slot(bool)
     def _slot_auto_save(self, checked):
@@ -404,7 +408,7 @@ class MonitorView(QWidget):
 
     @Slot()
     def _slot_national_cup(self):
-        self.actions.start_national_cup()
+        self.actions.toggle_national_cup()
 
     @Slot()
     def _slot_train(self):
@@ -951,11 +955,15 @@ class MonitorView(QWidget):
                         switch.checkedChanged.connect(self._slot_auto_save)
                     row_lay.addWidget(switch)
                 elif kind == "button":
-                    btn = self._make_primary(ctrl.get("text", "开始"),
-                                             self._handler_for(ctrl.get("action")),
+                    action = ctrl.get("action") or ""
+                    text = ctrl.get("text", "开始")
+                    btn = self._make_primary(text,
+                                             self._handler_for(action),
                                              height=28)
                     if ctrl.get("tooltip"):
                         btn.setToolTip(ctrl["tooltip"])
+                    if action:
+                        self._action_buttons[action] = (btn, text)
                     row_lay.addWidget(btn)
                 lay.addWidget(row_frame)
             row.addWidget(card, 1)
@@ -1066,6 +1074,7 @@ class MonitorView(QWidget):
 
         self._sync_run_button(data)
         self._sync_switches(data)
+        self._sync_action_buttons(data)
         self._sync_score(data)
         self._sync_prep(data)
 
@@ -1171,6 +1180,25 @@ class MonitorView(QWidget):
                 switch.setChecked(value)
                 switch.blockSignals(False)
         self._sync_extras(data)
+
+    def _sync_action_buttons(self, data: dict):
+        """赛事卡的动作按钮：任务已启动（含排队）→ 【停止】，否则回布局里的【开始】。
+
+        判据是 `*_active`（Tab 层 = `enabled or running`），和点击时决定
+        开始还是 `task.disable()` 用的是同一个值 —— 显示和实际生效不会脱节。
+        """
+        for action, (btn, text) in self._action_buttons.items():
+            key = f"{action}_active"
+            if key not in data:
+                continue
+            active = bool(data.get(key))
+            want = "停止" if active else text
+            if btn.text() != want:
+                btn.setText(want)
+            if self._action_active.get(action) != active:
+                btn.setIcon(QIcon(get_relative_path(STOP_ICON))
+                            if active else FluentIcon.PLAY)
+                self._action_active[action] = active
 
     def _sync_stop_button(self, data: dict):
         """第二栏【■ 停止】显隐：照框架 `TaskCard.update_buttons` —— 任务 enabled 才出现。

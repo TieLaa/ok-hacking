@@ -9827,6 +9827,48 @@ class MonitorExecutorLifecycle(unittest.TestCase):
         self.assertIn("unpause", train.calls)
         self.assertEqual(executor.calls, ["start"])
 
+    def test_card_button_stops_active_task_without_touching_executor(self):
+        """赛事卡【停止】= task.disable()，执行器不动（停止归这个任务自己）。"""
+        tab, trial, _, executor = self._tab()
+        trial.enabled = True
+        tab.toggle_trial()
+        self.assertEqual(trial.calls, ["disable"])
+        self.assertEqual(executor.calls, [])
+
+    def test_national_cup_button_starts_when_idle(self):
+        """赛事卡【开始】：没启用时交给 start_controller，不自己 enable。"""
+        import ok
+
+        tab, _, _, executor = self._tab()
+
+        class _Cup:
+            enabled = False
+            running = False
+            calls = []
+
+            def disable(self):
+                self.calls.append("disable")
+
+        cup = _Cup()
+        tab._task_by_name = lambda name: cup if name == "NationalCupTask" else None
+
+        class _App:
+            class start_controller:
+                calls = []
+
+                @classmethod
+                def start(cls, task=None):
+                    cls.calls.append(task)
+
+        old = getattr(ok.og, "app", None)
+        ok.og.app = _App()
+        self.addCleanup(lambda: setattr(ok.og, "app", old))
+
+        tab.toggle_national_cup()
+        self.assertEqual(_App.start_controller.calls, [cup])
+        self.assertEqual(cup.calls, [])
+        self.assertEqual(executor.calls, [])
+
 
 class MonitorButtons(unittest.TestCase):
     """监控页两栏按钮的职责（2026-11-09 用户口径）。
@@ -9871,6 +9913,12 @@ class MonitorButtons(unittest.TestCase):
 
             def stop_auto_training(self):
                 self.log.append("stop")
+
+            def toggle_trial(self):
+                self.log.append("trial")
+
+            def toggle_national_cup(self):
+                self.log.append("national_cup")
 
             def set_captain(self, name, memory=""):
                 self.log.append(("captain", name))
@@ -9918,6 +9966,27 @@ class MonitorButtons(unittest.TestCase):
         self.assertEqual(view._btn_train.text(), "开始")
         view.update_data(self._data(training_active=True))
         self.assertEqual(view._btn_train.text(), "暂停")
+
+    def test_card_buttons_show_stop_while_active(self):
+        """赛事卡动作按钮：任务已启动（enabled 含排队）→ 【停止】，结束回【开始】。
+
+        之前按钮文案写死在布局里，任务在跑也一直显示【开始】，
+        和实际生效状态对不上（2026-12-04 用户反馈）。
+        """
+        view, actions = self._view()
+        self.assertTrue(view._action_buttons, "当前布局里应该有动作按钮")
+        for action in ("national_cup", "trial"):
+            if action not in view._action_buttons:
+                continue
+            btn, _ = view._action_buttons[action]
+            view.update_data(self._data(**{f"{action}_active": False}))
+            self.assertEqual(btn.text(), "开始")
+            view.update_data(self._data(**{f"{action}_active": True}))
+            self.assertEqual(btn.text(), "停止")
+            btn._click_handler()
+            self.assertIn(action, actions.log)
+            view.update_data(self._data(**{f"{action}_active": False}))
+            self.assertEqual(btn.text(), "开始")
 
     def test_captain_combo_disabled_before_checked(self):
         """未勾「指定队长」时下拉禁用 —— 构建后立刻如此，不等第一次刷新。"""
