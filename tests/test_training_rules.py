@@ -7263,6 +7263,35 @@ class StuckTakeover(unittest.TestCase):
         task._last_click_at = time.time()
         self.assertFalse(task.stuck_takeover(task._texts))
 
+    def test_no_change_watchdog_only_arms_after_real_click(self):
+        """等待型 handler 不点击的拍不能武装「点了没变化」判据。
+
+        2026-12-04 实跑：专注恢复页喝药后有 2.5 秒禁点窗口，handler 每拍
+        返回 True 但一下不点；旧写法每拍都重新武装 → 3 拍后点屏幕正中，
+        正中是药剂图标，多开一层道具说明。证据见
+        logs/1204-144517_第2局_和歌初咲/debug/1204-144531_nochange3/。
+        """
+        task = self.make()
+        task._texts = [box(660, 590, "使用道具", 137, 41)]
+
+        def idle(self, texts):
+            return True
+
+        def clicked(self, texts):
+            self.click(10, 10)
+            return True
+
+        # 上一拍留下的「点过但没变化」计数被等待拍打断 → 挂起，不许到 3
+        task._sig_after_click = 123
+        task._no_change = 2
+        task._try_handler(idle, task._texts, None)
+        self.assertIsNone(task._sig_after_click)
+        self.assertEqual(task._no_change, 0)
+
+        # 真点了才武装，下一拍才开始比对指纹
+        task._try_handler(clicked, task._texts, None)
+        self.assertIsNotNone(task._sig_after_click)
+
     # ---------- 共同：3 次接管才停 / 声明表豁免 ----------
 
     def test_three_takeovers_then_abort(self):

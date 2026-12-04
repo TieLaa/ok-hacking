@@ -1164,6 +1164,7 @@ class TrainingFlowMixin:
 
     def _try_handler(self, handler, texts, frame):
         """跑一个 handler；命中了就把这一拍记成它的动作。"""
+        clicked_at = getattr(self, "_last_click_at", 0.0)
         try:
             if not handler(self, texts):
                 return False
@@ -1174,8 +1175,15 @@ class TrainingFlowMixin:
         self._ui_event(handler, texts)
         self.snap_event(handler.__name__, texts, frame)
         self._recent_actions.append(f"step{self._steps} {handler.__name__}")
-        # 记录「点击之后应该看到的那一帧」的指纹，下一拍对比是否变化
-        self._sig_after_click = self._signature(texts)
+        # 只有 handler **真点过**才武装「点击后没变化」判据：等待型 handler
+        # （专注恢复喝药后的 2.5 秒禁点窗）每拍返回 True 但一下不点，旧写法
+        # 每拍都重新武装 → 3 拍后点屏幕正中，正中是药剂图标
+        # （2026-12-04 实跑 logs/1204-144517_第2局_和歌初咲/debug/1204-144531_nochange3）。
+        if getattr(self, "_last_click_at", 0.0) != clicked_at:
+            self._sig_after_click = self._signature(texts)
+        else:
+            self._sig_after_click = None
+            self._no_change = 0
         self.log_debug(f"命中 {handler.__name__}（第 {self._steps} 步）")
         # 各 handler 的瞬时状态由它自己声明（handlers/__init__.py: LEAVE_RESETS），
         # 命中别的界面时自动清零。这里**不再用 handler 名字字符串判断** ——

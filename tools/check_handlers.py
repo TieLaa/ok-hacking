@@ -147,6 +147,10 @@ class DryRunTask(TrainingTask):
         self._force_rest = False
         # 最近一次点击的墙钟时间（点击流水 / 复盘用；卡住判据已改成数点击）
         self._last_click_at = 0.0
+        # 「点了没变化」看门狗 + 最近动作（flow._try_handler 读写）
+        self._no_change = 0
+        self._sig_after_click = None
+        self._recent_actions = []
         # 卡住判据的计数器（TrainingTask.__init__ 里也有，夹具要和生产一致）：
         # 同一天「点了多少下 / 接管过几次」，日期一更新（`day_counter_step`）归零
         self._day_key = None
