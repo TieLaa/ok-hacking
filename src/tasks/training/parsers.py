@@ -1033,7 +1033,14 @@ class TrainingParsersMixin:
         此时 `price` 为 None —— 买不买由上层决定，绝不能因为读不到价格就当没卡。
         「打折」卡药丸里的原价+实付价先用 `gacha_price_pills` 聚成一份，
         否则一张卡会读出两条记录（见那里的注释）。
+
+        **只解析扭蛋页**：本帧必须带「请选择1个扭蛋 / 超级扭蛋机」标题，
+        判据和 `pages._is_street` 同一份。2026-12-06 实跑：买卡后页面在 1.6 秒
+        里从扭蛋页翻过购买结果/结算页，结算页的「全体队友投射/弹跳/防守…」
+        落在卡名行，被当成 4 张无价假卡，把上一帧的真卡覆盖掉了。
         """
+        if self.match_text(texts, labels.STREET_TITLE) is None:
+            return []
         frame = self.frame
         cards = []
         for cx, price, price_top in self.gacha_card_slots(texts):

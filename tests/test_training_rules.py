@@ -804,6 +804,17 @@ class GachaRules(unittest.TestCase):
                          ["训练增强", "运控增加+++", "防守增加+"])
         self.assertEqual([c["price"] for c in cards], [None, None, None])
 
+    def test_settlement_page_is_not_gacha_cards(self):
+        """2026-12-06 实跑：结算页「全体队友投射/弹跳/防守…」落在卡名行，
+        被当成 4 张无价假卡，把上一帧的真卡覆盖掉了。没有扭蛋页标题的帧
+        必须返回空。"""
+        page = [box(760, 80, "浅井屋", 300, 40),
+                box(480, 330, "全体队友投射", 280, 60),
+                box(960, 330, "全体队友弹跳", 280, 60),
+                box(1440, 330, "全体队友防守", 280, 60)]
+        task = FakeTask(page, qualities=["金", "其他", "其他"])
+        self.assertEqual(task.read_gacha_cards(page), [])
+
     def test_waits_for_price_to_render(self):
         """卡面先出、价格后出：必须**继续等**，等价格出来再买。
 

@@ -140,6 +140,15 @@ class ShopDecisionBaseline(unittest.TestCase):
         self.assertEqual(self.pick([item("投射秘籍", 60)], money=149,
                                    week=7, day="日"), "投射秘籍")
 
+    def test_last_day_blue_attribute_uses_flow_day_key(self):
+        # 2026-12-06 实跑：商店内页 `_day.date` 停在周六，`_day_key` 已是周日；
+        # 第 7 周周日「属性商品蓝色也买」必须按 `_day_key` 判。
+        task = ShopPageShopTask(style="扭蛋流", day=(7, "六"))
+        task._day_key = (7, "日")
+        pick, _reason = task.pick_shop_item(
+            [item("投射秘籍", 60, "蓝")], 384, POLICY)
+        self.assertEqual(pick["name"], "投射秘籍")
+
     def test_floor_does_not_block_free_items(self):
         self.assertEqual(self.pick([item("赠品", 0, "蓝")], money=30, week=6),
                          "赠品")
