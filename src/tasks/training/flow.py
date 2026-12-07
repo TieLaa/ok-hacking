@@ -908,6 +908,7 @@ class TrainingFlowMixin:
             # 换天=新的训练日主界面。_hub_ticks 是「这页已经看到第几拍」，
             # 不清零会让第一天的一拍被当成“不是第一拍”，直接在半黑画面上决策。
             self._hub_ticks = 0
+            self._event_at = None
             self._day_clicks = 0
             self._day_fixes = 0
         return key
@@ -1051,6 +1052,7 @@ class TrainingFlowMixin:
         self._shop_at = 0.0
         # 训练日主界面的「等出行按钮」计数 / 头一拍不决策（handlers/__init__.py: LEAVE_RESETS）
         self._hub_ticks = 0
+        self._event_at = None
         self._outing_wait = 0
         self._outing_clicks = 0
         # 笔记 / 科目 / 转盘这些「已经做过」的瞬时标记

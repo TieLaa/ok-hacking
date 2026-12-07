@@ -25,6 +25,12 @@ class TrainingHandlers:
     # 所以先等几拍；等不到才退回「点台词推进」这条老路。
     GO_OUT_WAIT_TICKS = 2
 
+    # 额外事件（额外周末 / 周六加训）浮层出来以后，入口按钮还会再晚一两拍。
+    # 第二段等待从**浮层第一次出现的那一拍**重新数，不占第一段（页面淡入）的配额。
+    # 2026-12-07 第3周星期五实跑：浮层第 2 拍才出，旧写法从页面第一拍数 2 拍，
+    # 浮层出现时只剩 1 拍，第 3 拍还没读到「出行」就点了训练，当天额外出行白丢。
+    EVENT_ACTION_WAIT_TICKS = 2
+
     # 训练日主界面的「决策拍」同样要躲开淡入：整页刚出现的那一拍，右侧「出行」
     # 还没画出来，`outing_offer` 返回 None → 直接按默认去训练（专注一去不回）
     # 或去休息（这一天就过去了）。实测 2026-11-02 08:56:47 / 08:57:36 两次都是
@@ -366,15 +372,25 @@ class TrainingHandlers:
                           f"（等 {self.GO_OUT_WAIT_TICKS} 拍还没有按钮 → 才点台词）")
             return True
         self._outing_wait = 0
-        # 头几拍不决策：右侧「出行」还在淡入，OCR 读不到它。
+        # ---- 额外事件：两段等待（2026-12-07 用户口径）----
+        # 第一段：整页淡入时先不决策，等「额外周末 / 周六加训」这种事件画出来；
+        # 第二段：浮层出来以后，它对应的入口按钮（出行）还会再晚一两拍 ——
+        # 从**浮层第一次出现的那一拍**重新数，不占第一段的配额。
         # 只有「今天还没出过行」时才等 —— 已经出过的日子不必为空等。
-        # 2026-12-03 用户口径：没识别到出行时不要直接点训练，等到
-        # `GO_OUT_WAIT_TICKS` 拍还没出现才按训练/休息走（原来只等 1 拍，
-        # 第 4 周星期五第二拍没读到「出行」就直接进了训练）。
-        if (has_rest and hub_seen < self.GO_OUT_WAIT_TICKS
-                and not self.outing_used()):
-            self.log_info(f"训练日：等「出行」按钮出现"
-                          f"（第 {hub_seen + 1}/{self.GO_OUT_WAIT_TICKS} 拍）→ {reason}")
+        # 周六加训页没有「休息」，事件判据就是上一格的「训练」，和按钮同一拍，
+        # 所以第二段只对「额外周末」这种浮层先出、按钮后出的页面有意义。
+        event_banner = self.match_text(texts, labels.EXTRA_EVENT_TEXTS) is not None
+        if (event_banner and not self.outing_used()
+                and getattr(self, "_event_at", None) is None):
+            self._event_at = hub_seen          # 浮层第一次出现是这一页的第几拍
+        wait_limit = self.GO_OUT_WAIT_TICKS
+        if event_banner and not self.outing_used() and self._event_at is not None:
+            wait_limit = max(wait_limit,
+                             self._event_at + 1 + self.EVENT_ACTION_WAIT_TICKS)
+        if has_rest and not self.outing_used() and hub_seen < wait_limit:
+            what = "额外事件已出现，等入口按钮" if event_banner else "等额外事件出现"
+            self.log_info(f"训练日：{what}"
+                          f"（第 {hub_seen + 1}/{wait_limit} 拍）→ {reason}")
             return True
         # 进休息室 = 训练日主界面出现。**只在这一刻**给监控页拍一次快照：
         # 六维 + 精力 + 零用钱（2026-11-03 用户口径）。

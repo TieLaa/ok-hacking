@@ -8095,6 +8095,44 @@ class OutingOnTrainingDay(unittest.TestCase):
         self.assertTrue(task.handle_training_day(task._texts))
         self.assertEqual(task.actions[-1][1], "出行")
 
+    def _extra_weekend_texts(self, banner=True, outing=False):
+        texts = [t for t in self._texts() if t.name != "出行"]
+        if banner:
+            texts.append(box(1150, 430, "额外周末！", 220, 50))
+        if outing:
+            texts.append(box(1378, 748, "出行", 110, 40))
+        return texts
+
+    def test_extra_weekend_banner_restarts_button_wait(self):
+        """两段等待（2026-12-07 用户口径）：浮层晚出，也不能吃掉按钮的等待拍。
+
+        实跑 `logs/1207-110510_和歌初咲`（第3周星期五）：浮层第 2 拍才画出来，
+        旧写法从页面第一拍数 2 拍，浮层出现时只剩 1 拍，第 3 拍还没读到「出行」
+        就点了训练，当天额外出行白丢。现在从浮层出现那一拍重新数。
+        """
+        task = FakeTask(self._extra_weekend_texts())
+        task.ensure_speed = lambda texts: False
+        # 第 1 拍：整页还在淡入，浮层和按钮都没出来
+        self.assertTrue(task.handle_training_day(self._extra_weekend_texts(banner=False)))
+        # 浮层出来了、按钮还没有 → 从这一拍重新数，继续等，不点训练
+        for _ in range(task.EVENT_ACTION_WAIT_TICKS + 1):
+            self.assertTrue(task.handle_training_day(self._extra_weekend_texts()))
+        self.assertEqual(task.actions, [])
+        # 按钮终于画出来 → 先外出
+        self.assertTrue(task.handle_training_day(self._extra_weekend_texts(outing=True)))
+        self.assertEqual(task.actions[-1][1], "出行")
+
+    def test_extra_weekend_wait_has_cap(self):
+        """浮层一直在、按钮始终没出来 → 等满两段就按训练/休息走，不能卡死在主界面。"""
+        task = FakeTask(self._extra_weekend_texts())
+        task.ensure_speed = lambda texts: False
+        # 浮层从第一拍就在：等「事件那拍 + 第二段 2 拍」共 3 拍
+        for _ in range(task.EVENT_ACTION_WAIT_TICKS + 1):
+            self.assertTrue(task.handle_training_day(self._extra_weekend_texts()))
+        self.assertEqual(task.actions, [])
+        self.assertTrue(task.handle_training_day(self._extra_weekend_texts()))
+        self.assertIn("进入训练科目", task.logs[-1])
+
     # ---------- 百目鬼「周六加训」：训练在**上一格**，下一格是「出行」 ----------
 
     def _saturday_texts(self, stamina):
