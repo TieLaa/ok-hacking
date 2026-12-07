@@ -777,8 +777,12 @@ class TrainingParsersMixin:
                 f"网格容量 {self.SHOP_MAX_ITEMS} 件，请补一张商店截图核区域")
         # 点卡读详情的顺序：**从上到下、从左到右**。原来直接按 OCR 检出顺序，
         # 鼠标东一下西一下（用户 2026-11-17 反馈）；OCR 顺序不保证空间顺序。
-        # 行距约 0.27 屏高，按 0.15 分桶不会把两行混在一起。
-        items.sort(key=lambda i: (round(i["y"] / self.height / 0.15), i["x"]))
+        # 2026-12-07 实跑：round(y/0.15h) 的桶边界（0.375h=308.6px）正压在
+        # 第一行点击点上（y=308~310），OCR 框差 1px 就把 1→2→3 列点成
+        # 3→1→2（clicks.jsonl）。改用网格行号分桶，边界落在两行正中（0.5h）。
+        rows = max(1, int(self.SHOP_ROWS))
+        items.sort(key=lambda i: (min(rows - 1, int(i["y"] / self.height * rows)),
+                                  i["x"]))
         return items
 
     def shop_card_state(self, name_box, sold_boxes, stock_boxes):
