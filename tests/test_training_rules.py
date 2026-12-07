@@ -639,27 +639,27 @@ class GachaRules(unittest.TestCase):
         self.assertTrue(task.handle_street(task._texts))
         self.assertEqual(task.actions[0][1], 1100)      # 零用钱卡跨流派优先
 
-    def test_chaoyue_blocked_before_week5(self):
-        """2026-11-27：超前消费第 5 周前不买（-60×5 次以上打工，净亏）。"""
+    def test_chaoyue_blocked_before_week4(self):
+        """2026-12-07 用户口径：超前消费第 4 周前不买（剩余打工次数多，净亏）。"""
+        texts = gacha_texts([
+            ("超前消费", "立刻获取300零用钱。所有打工的基础零用钱-60。队友属性大幅提升"),
+            ("投射增加+", "主力投射+48，队友属性大幅提升"),
+            ("意识增加+", "主力意识+48，队友属性中幅提升"),
+        ], stamina="128/130", money="344", price="80")
+        texts.append(box(30, 20, "第3周", 120, 40))
+        task = FakeTask(texts, qualities=["金", "金", "金"])
+        task._style = "训练流"
+        self.assertTrue(task.handle_street(task._texts))
+        self.assertNotIn("选「超前消费」", "".join(task.logs))
+
+    def test_chaoyue_bought_from_week4(self):
+        """2026-12-07 用户口径：第 4 周起买（放宽自第 5 周）。"""
         texts = gacha_texts([
             ("超前消费", "立刻获取300零用钱。所有打工的基础零用钱-60。队友属性大幅提升"),
             ("投射增加+", "主力投射+48，队友属性大幅提升"),
             ("意识增加+", "主力意识+48，队友属性中幅提升"),
         ], stamina="128/130", money="344", price="80")
         texts.append(box(30, 20, "第4周", 120, 40))
-        task = FakeTask(texts, qualities=["金", "金", "金"])
-        task._style = "训练流"
-        self.assertTrue(task.handle_street(task._texts))
-        self.assertNotIn("选「超前消费」", "".join(task.logs))
-
-    def test_chaoyue_bought_from_week5(self):
-        """2026-11-27：第 5 周起买 —— 剩 5 次打工 × 60 = 300，正好抵平。"""
-        texts = gacha_texts([
-            ("超前消费", "立刻获取300零用钱。所有打工的基础零用钱-60。队友属性大幅提升"),
-            ("投射增加+", "主力投射+48，队友属性大幅提升"),
-            ("意识增加+", "主力意识+48，队友属性中幅提升"),
-        ], stamina="128/130", money="344", price="80")
-        texts.append(box(30, 20, "第5周", 120, 40))
         task = FakeTask(texts, qualities=["金", "金", "金"])
         task._style = "训练流"
         self.assertTrue(task.handle_street(task._texts))
