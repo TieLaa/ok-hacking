@@ -6978,6 +6978,18 @@ class DrawMatchResult(unittest.TestCase):
         self.assertEqual(task.actions[-1][1], "下一步")
 
 
+class VictorySkipAnimation(unittest.TestCase):
+    """2026-12-07 新页面：整屏「胜利」大字 + 右下角「跳过」。"""
+
+    TEXTS = [box(549, 356, "胜利", 656, 170),
+             box(1180, 713, "跳过", 76, 43)]
+
+    def test_clicks_skip_not_center(self):
+        task = FakeTask(list(self.TEXTS))
+        self.assertTrue(task.handle_match_result(task._texts))
+        self.assertEqual(task.actions[-1][1], "跳过")
+
+
 class BoostTrainingClicks(unittest.TestCase):
     """加强训练：按 收益×成功率 的期望值选卡，再点「确定」（2026-10-26 用户口径）。"""
 

@@ -205,6 +205,13 @@ class MatchHandlers:
         if self.match_text(texts, (labels.RESULT_TITLE_RE,)) is None:
             return False
         self._skip_tries = 0                # 下一场赛前准备重新尝试跳过
+        # 2026-12-07 新页面：整屏「胜利」大字 + 右下角「跳过」。
+        # 点屏幕中央不会推进（中央是胜利动画），必须点「跳过」。
+        skip = self.exact_text(texts, ("跳过",))
+        if skip is not None:
+            self.click_box(skip, after_sleep=0.6)
+            self.log_info("结算：跳过胜利动画")
+            return True
         nxt = self.match_text(texts, "下一步")
         if nxt is not None:
             self.click_box(nxt, after_sleep=0.5)
