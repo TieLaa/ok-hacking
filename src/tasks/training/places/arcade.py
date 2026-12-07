@@ -96,8 +96,8 @@ class ArcadePlace:
             # 这种按 3 位切回来。
             prices = []
             for d in texts:
-                v = d.name.strip()
-                if not v.isdigit():
+                v = labels.norm_digits(d.name)
+                if v is None:
                     continue
                 if abs((d.x + d.width / 2) - cx) > band:
                     continue

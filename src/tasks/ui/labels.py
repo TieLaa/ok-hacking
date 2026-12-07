@@ -62,11 +62,14 @@ def norm_digits(s):
     为什么不用 str.isdigit() 直接转：'①0'.isdigit() 是 True 但 int('①0') 抛
     ValueError（2026-11-05 实跑，商店第二行价格『10』被读成『①0』，
     handle_shop 每拍异常 → 商店永远买不了也关不掉，任务原地停住）。
+    2026-12-07 扭蛋价格药丸又踩了一次（图标被读成『④』，见 gacha_price_pills）。
+    末行用 isdecimal 而不是 isdigit：'²'.isdigit() 也是 True，但 int('²') 同样抛，
+    能 int() 的只有 decimal 数字。
     """
     s = (s or "").strip()
     for circ, digit in CIRCLED_DIGITS.items():
         s = s.replace(circ, digit)
-    return s if s.isdigit() else None
+    return s if s.isdecimal() else None
 
 
 def norm_name(name):

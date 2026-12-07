@@ -156,6 +156,21 @@ def gacha_texts(cards, stamina=None, money=None, price="60", refresh=False):
 
 class GachaRules(unittest.TestCase):
 
+    def test_gacha_price_icon_not_read_as_digit(self):
+        """2026-12-07 实跑：价格药丸的硬币图标被 OCR 读成带圈数字「④80」。
+
+        `'④80'.isdigit()` 是 True 但 `int()` 抛 ValueError，handle_street
+        整拍异常（日志 `④80_0.73`）。图标要按图标剥掉 → 80，不能洗成 480。
+        """
+        texts = gacha_texts([
+            ("投射专注", "消耗所有精力，训练主力获得投射+48"),
+            ("意识暴涨", "获得250意识，主力不再能从训练中获得意识"),
+            ("精力恢复+", "立刻恢复60精力，之后每天恢复20点，持续4天"),
+        ], stamina="111/130", money="309", price=["60", "100", "④80"])
+        task = FakeTask(texts, qualities=["蓝", "金", "紫"])
+        cards = task.read_gacha_cards(texts)
+        self.assertEqual([c["price"] for c in cards], [60, 100, 80])
+
     def test_gacha_waits_for_open_animation(self):
         """2026-10-27 用户反馈：第一次进步行街会先播扭蛋开场动画。
 
@@ -1015,6 +1030,32 @@ class GachaRules(unittest.TestCase):
             qualities=["蓝", "金"], mates=[False, False])
         self.assertTrue(task.handle_street(task._texts))
         self.assertGreaterEqual(task.actions[0][1], 900)    # 过门槛且只剩它 → 买
+
+    def test_recover_immediate_enhanced_counts_half(self):
+        """2026-12-07 用户口径：立刻恢复拆基础/增强，增强只算一半，持续段不参与。
+
+        卡面：立刻恢复60 + 增强立刻额外恢复30 + 每天20×4（总 170）。
+        - 55/130：60 + 30÷2 = 75，55+75=130 刚好装下 → 买
+          （旧规则按 90 判：55+90=145 溢出 → 白丢）；
+        - 57/130（实况）：57+75=132 > 130 → 仍拒，日志写清 60+30÷2。
+        """
+        card = ("精力恢复+",
+                "增强立刻额外恢复30精力 立刻恢复60精力，之后每天恢复20点，持续4天")
+        task = FakeTask(gacha_texts([
+            ("运控增加++", "主力运控+72，队友属性大幅提升"),
+            card,
+        ], stamina="55/130", money="300", price=["100", "80"]),
+            qualities=["蓝", "金"], mates=[False, False])
+        self.assertTrue(task.handle_street(task._texts))
+        self.assertGreaterEqual(task.actions[0][1], 900)    # 过门槛且只剩它 → 买
+        task = FakeTask(gacha_texts([
+            ("运控增加++", "主力运控+72，队友属性大幅提升"),
+            card,
+        ], stamina="57/130", money="300", price=["100", "80"]),
+            qualities=["蓝", "金"], mates=[False, False])
+        self.assertTrue(task.handle_street(task._texts))
+        self.assertIn("60+30÷2=75", "".join(task.logs))     # 溢出 2 点 → 拒
+        self.assertGreater(task.actions[-1][1], task.width * 0.9)   # 直接退出
 
     def test_full_recover_card_is_lowest_priority(self):
         """「精力补充」（全部恢复型，recover=0）也是恢复卡：同等条件必须垫底。

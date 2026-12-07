@@ -33,6 +33,9 @@
     4. 恢复精力的卡**三类资格门槛**（2026-11-08 用户口径，`recover_rejected`）：
        ① 立刻恢复xx → 当前+xx 超上限拒买（溢出）；② 全部恢复 → 缺口 >100 才买；
        ③ 接下来几日恢复xx → 当前精力不到上限一半才买。读不到精力不拦。
+       ① 的 xx 按 2026-12-07 口径拆两段：基础全额、增强额外只算一半；
+       持续段（每天恢复xx）不参与判断 —— 基础装得下、加全增强会溢出时，
+       仍有一半的情况会买。
        另：恢复精力的商品/扭蛋/小游戏在**同等条件**下优先级最低
        （2026-11-07 口径，用户原话「同等条件下，恢复精力的商品/扭蛋/小游戏
        优先级最低」）——比较键里恢复价值排最后就是这个意思；
@@ -257,28 +260,32 @@ class StreetPlace:
             return int(min(c["recover"], room) * 0.5)
 
         def recover_rejected(c):
-            """恢复卡的三类资格门槛（用户 2026-11-08 口径），过不了 → 不买。
+            """恢复卡的三类资格门槛（用户 2026-11-08 / 2026-12-07 口径），过不了 → 不买。
 
             读不到精力/上限时**不拦**（顶栏 OCR 抖一帧不能让扭蛋整拍罢工，
             同「第 7 周周数读不到不过滤」的既有口径）。
-            混合卡（立刻60 + 每天20×4天）：立刻量只数「立刻恢复60精力」那段，
-            持续部分不占这次的口子（`stamina_recover_immediate` 已摘掉持续段）。
+            混合卡（立刻60 + 每天20×4天）：持续部分不占这次的口子；
+            立刻段拆基础/增强（2026-12-07 用户口径）：基础全额、增强只算一半
+            —— 基础装得下、加上全部增强会溢出时，仍有一半的情况会买。
             """
             if not self.is_stamina_recover_card(c.get("effect")):
                 return None
             if stamina is None or stamina_max is None:
                 return None                      # 读不到 → 不拦，按老规则买
             room = max(stamina_max - stamina, 0)
-            imm = c.get("recover_immediate") or 0
+            base = c.get("recover_immediate_base") or 0
+            extra = c.get("recover_immediate_extra") or 0
             if c.get("full_recover"):
                 # ② 全部恢复（拉满）：缺口 >100 才值得花一张卡的钱
                 if room <= 100:
                     return f"缺口 {room} ≤ 100"
                 return None
-            if imm:
-                # ① 立刻恢复xx：当前 + 立刻量 > 上限 = 溢出，回不上的白花钱
-                if stamina + imm > stamina_max:
-                    return f"立刻 {imm} 会溢出（{stamina}+{imm}>{stamina_max}）"
+            if base or extra:
+                # ① 立刻恢复xx：基础 + 增强÷2 超过缺口 = 溢出，回不上的白花钱
+                need = base + extra // 2
+                if stamina + need > stamina_max:
+                    return (f"立刻 {base}+{extra}÷2={need} 会溢出"
+                            f"（{stamina}+{need}>{stamina_max}）")
                 return None
             # ③ 接下来几日恢复xx（没有立刻量）：精力还剩一半以上时不缺这几天的
             if stamina_max > 0 and stamina / stamina_max >= 0.5:

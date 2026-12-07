@@ -174,8 +174,8 @@ class TalentHandlers:
     def stock_money(self, texts):
         """炒股页右上角的金币数字（裸数字，没有斜杠）。"""
         for t in texts:
-            v = t.name.strip()
-            if not v.isdigit() or len(v) > 5:
+            v = labels.norm_digits(t.name)
+            if v is None or len(v) > 5:
                 continue
             cx = (t.x + t.width / 2) / self.width
             cy = (t.y + t.height / 2) / self.height
@@ -191,8 +191,8 @@ class TalentHandlers:
         """
         best = None
         for t in texts:
-            v = t.name.strip()
-            if not v.isdigit() or len(v) > 4:
+            v = labels.norm_digits(t.name)
+            if v is None or len(v) > 4:
                 continue
             cx = t.x + t.width / 2
             if abs(cx - (label_box.x + label_box.width / 2)) > self.width * 0.16:
@@ -267,8 +267,8 @@ class TalentHandlers:
             # 价格与卡片按中心横坐标配对（列间距 0.134w，阈值 0.08w）
             readings = {}
             for t in texts:
-                s = t.name.strip()
-                if not s.isdigit():
+                s = labels.norm_digits(t.name)
+                if s is None:
                     continue
                 cy = (t.y + t.height / 2) / self.height
                 if not 0.55 <= cy <= 0.76:
