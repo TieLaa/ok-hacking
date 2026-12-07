@@ -1581,8 +1581,8 @@ class TrainingParsersMixin:
             # 标签右上角，所以在宽块右端做**模板匹配**确认那里真是小人 ——
             # 只看颜色/面积会把纯金框（右端 0.13~0.26）误判成小人。
             # 只在科目页（x_from>=0.7）启用：餐厅整屏扫描时橙色长条很多。
-            if (x0 >= w * 0.7 and ww > size * 2.8
-                    and size * 0.9 <= hh <= size * 2.6 and area > 600
+            if (x0 >= w * 0.7 and ww > size * 1.6
+                    and size * 0.9 <= hh <= size * 3.0 and area > 600
                     and tpl is not None):
                 sx = max(0, int(round(_x + ww - size * 2.5)))
                 sy = max(0, int(round(_y - size * 0.3)))
