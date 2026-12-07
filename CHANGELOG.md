@@ -7,6 +7,15 @@ here, it falls back to that version's commit messages.
 Format: `## <version>` starts a version, `- ` starts one change. The About page
 lists the entries of **every** version between the installed one and the target.
 
+## v0.2.16
+
+- Gacha style now buys "advance payment" cards from week 4 (was week 5)
+- Shop card clicking follows left-to-right order instead of skipping around
+- Trial Match victory animation now taps "Skip" and continues instead of stalling
+- When the extra-weekend overlay appears late, the script no longer taps Training directly, so the day's outing is not lost
+- Gacha: coin icons OCR'd as circled numbers no longer block purchases; recovery cards are no longer rejected across the board near the stamina cap (basic recovery counted in full, enhanced at half)
+- Week 7 Sunday shop now buys blue stat items; gacha result pages are no longer mistaken for card-select pages, so buyable gold cards are not lost
+
 ## v0.2.15
 
 - Drinking a focus potion no longer triggers an extra tap on the screen center (no stray item popup)
