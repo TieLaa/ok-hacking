@@ -116,6 +116,7 @@ ATTR_CAP_ONLY_RE = re.compile(r"^/\s*(\d{3,4})$")
 #   - `S+30` 被读成 `303` 这种黏连，用 PANEL_GAIN_MAX 兜住。
 PANEL_GAIN_RE = re.compile(r"(?<![A-Za-z±土])\+\s*(\d{1,3})")
 PANEL_GAIN_MAX = 200        # OCR 黏连时「S+30」读成 303，超 200 直接丢弃
+PANEL_GAIN_MIN = 4          # 游戏训练增量最低 +4；+1~+3 是装饰/评级噪声（2026-12-09 人工复核）
 # 面板名字框的横向边界（中心点，占整帧宽的比例）：名字列在 0.41~0.52w；
 # 右侧科目按钮列从 0.68w 起，同名文字在 0.73w 以上（2026-11-19 实测）。
 # `attr_panel` 区域横向到 0.80w，不排掉的话 `exact_text` 会先命中科目按钮上的
@@ -2635,16 +2636,29 @@ class TrainingParsersMixin:
         text_plus = set()
         text_gains = {}
         for t in panel_texts:
-            # 用面板增量的专用正则：`B+ 564` 里的 `+` 是评级，不是增量。
-            m = PANEL_GAIN_RE.search((t.name or "").replace(" ", ""))
+            text = (t.name or "").replace(" ", "")
+            # 面板增量一定跟在「当前值/上限」的斜杠后面（`399/+8`）；
+            # 没有斜杠的 `+2` 是评级/等级/装饰，不能当增量。
+            if "/" not in text and "／" not in text:
+                continue
+            # `B+ 564` 里的 `+` 是评级，专用正则会跳过它，只取 `/+N`。
+            m = PANEL_GAIN_RE.search(text)
             if not m:
                 continue
             attr = self.panel_attr_of(t, names) or self.panel_cell(t)
-            if attr:
-                text_plus.add(attr)
-                # 小号二次增量是单字（+8），全帧文本常读成 +80（粘上限尾数）；
-                # 只取第一位，作为 mask/原彩都失败时的最后一道文本票。
-                text_gains[attr] = int(m.group(1)[0])
+            if not attr:
+                continue
+            vb = tpl.get(attr) or []
+            if len(vb) >= 4:
+                # 文本 token 必须在数值框右侧：`B+`/`Lv.2` 这类评级/等级
+                # 贴在左边，不能把它们的 `+2` 当成增量。
+                value_left = vb[3]["x"] * w
+                if t.x + t.width / 2 < value_left - 0.02 * w:
+                    continue
+            text_plus.add(attr)
+            # 小号二次增量是单字（+8），全帧文本常读成 +80（粘上限尾数）；
+            # 只取第一位，作为 mask/原彩都失败时的最后一道文本票。
+            text_gains[attr] = int(m.group(1)[0])
         out = {}
         for name, boxes in tpl.items():
             xs = [b["x"] for b in boxes]
@@ -2669,8 +2683,10 @@ class TrainingParsersMixin:
             # 右列紧挨着失败率药丸，只能 0.02，否则 `37%` 的 0 会粘成 +90
             # （2026-12-09 实拍体能 +9 读成 +90）。
             right_col = value_box["x"] > 0.4
-            x2 = min(0.80, value_box["x"] + value_box["w"]
-                     + (0.02 if right_col else 0.06))
+            # 失败率药丸只压在体能这一行；体能留 0.02 防 +90，其余右列
+            # 两字增量（防守 +12/+30、意识 +19）要 0.06 才不会被裁掉。
+            margin = 0.02 if (right_col and name == "体能") else 0.06
+            x2 = min(0.80, value_box["x"] + value_box["w"] + margin)
             crop = frame[int(y1 * h):int(y2 * h), int(x1 * w):int(x2 * w)]
             if crop.size == 0:
                 continue
@@ -2693,7 +2709,7 @@ class TrainingParsersMixin:
                     return None
             if not value:
                 value = text_gains.get(name, 0)
-            out[name] = value
+            out[name] = value if value >= PANEL_GAIN_MIN else 0
         return out
 
     def read_panel_gains(self, texts, subject):
