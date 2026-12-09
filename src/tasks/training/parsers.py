@@ -2514,11 +2514,16 @@ class TrainingParsersMixin:
         others = [v for k, v in out.items() if k != subject]
         return main, (max(others) if others else 0)
 
-    def _panel_gain_from_mask(self, mask, kind):
+    def _panel_gain_from_mask(self, mask, kind, plus_ok=False,
+                              row_center=None, row_tol=None, color_crop=None):
         """一种颜色 mask → 本行增量；返回 0，OCR 失败返回 None。
 
         `kind="red"` 允许 `+` 被抠丢（两位数以上仍认）；`kind="gold"` 必须带
         `+`，因为金色箭头/图标会被 OCR 读成裸数字（`8`），不能当增量。
+        `plus_ok`：同一行全帧 OCR 里确实有 `+N` 时，才允许把 mask 读出的
+        单个裸数字当成增量（小号 +4/+6/+8/+9 的 `+` 常被抠丢）。
+        `row_center/row_tol`：只保留本行高度内的连通块，防止下一行的小号
+        `+9` 落进上一行的宽行带（2026-12-09 人工复核：防守 +9 被记到投射）。
         """
         mask = cv2.dilate(mask.astype(np.uint8) * 255,
                           np.ones((2, 2), np.uint8), iterations=1)
@@ -2529,6 +2534,41 @@ class TrainingParsersMixin:
                 and stats[i, cv2.CC_STAT_WIDTH] <= 60]
         if not keep:
             return 0
+        if row_center is not None and row_tol is not None:
+            keep = [i for i in keep
+                    if abs(stats[i, cv2.CC_STAT_TOP]
+                           + stats[i, cv2.CC_STAT_HEIGHT] / 2
+                           - row_center) <= row_tol]
+            if not keep:
+                return 0
+        # 颜色 mask 先定位增量；单字 `+9` 在纯 mask 上检测器经常直接丢，
+        # 再裁**原彩图**带一点左侧数值做上下文 OCR 作为第二意见。
+        raw_value = None
+        if color_crop is not None:
+            ys, xs = np.where(mask > 0)
+            gx1 = max(0, int(xs.min()) - 12)
+            # 右边界不加余量：上限尾数（+9 后面的 0）是白字，带进来会读成 +90。
+            gx2 = min(color_crop.shape[1], int(xs.max()))
+            gy1 = max(0, int(ys.min()) - 8)
+            gy2 = min(color_crop.shape[0], int(ys.max()) + 8)
+            raw = color_crop[gy1:gy2, gx1:gx2]
+            if raw.size:
+                raw = cv2.resize(raw, None, fx=4, fy=4,
+                                 interpolation=cv2.INTER_CUBIC)
+                try:
+                    raw_toks = self.ocr(frame=raw) or []
+                except Exception:                          # noqa: BLE001
+                    raw_toks = []
+                raw_text = "".join(t.name for t in raw_toks)
+                m = re.search(r"\+\s*(\d{1,3})", raw_text)
+                if m:
+                    # 原彩裁图会把上限尾数一起读进来（+9 读成 +90）。用 mask
+                    # 的宽度估位数：+ 约 15px、每个数字约 20px；只取前 N 位。
+                    bw = int(xs.max() - xs.min() + 1)
+                    digits = max(1, min(3, int(round((bw - 15) / 20.0))))
+                    value = int(m.group(1)[:digits])
+                    if value <= PANEL_GAIN_MAX:
+                        raw_value = value
         mask = (np.isin(labels, keep).astype(np.uint8)) * 255
         ys, xs = np.where(mask > 0)
         mask = mask[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
@@ -2551,12 +2591,19 @@ class TrainingParsersMixin:
         for group in reversed(groups):
             text = "".join(b.name for b in group)
             m = re.search(r"\+\s*(\d{1,3})", text)
+            if not m and plus_ok:
+                # 全帧文本确认这一行有 `+N`；mask 只把 `+` 抠丢了，单个数字也收。
+                m = re.search(r"(\d{1,3})", text)
             if not m and kind == "red":
                 # 红色 `+` 偶尔被抠丢；两位数以上仍认（单个裸数字是装饰）。
                 m = re.search(r"(\d{2,3})", text)
-            if m and int(m.group(1)) <= PANEL_GAIN_MAX:
-                return int(m.group(1))
-        return 0
+            if m:
+                bw = int(xs.max() - xs.min() + 1)
+                digits = max(1, min(3, int(round((bw - 15) / 20.0))))
+                value = int(m.group(1)[:digits])
+                if value <= PANEL_GAIN_MAX:
+                    return value
+        return raw_value if raw_value is not None else 0
 
     def panel_gains_all(self, texts=None):
         """读六维面板每行的增量，返回 `{属性: N}`；面板不可用返回 None。
@@ -2569,13 +2616,25 @@ class TrainingParsersMixin:
         if not tpl or frame is None or not frame.any():
             return None
         h, w = frame.shape[:2]
+        panel_texts = self.texts_in_region(texts or [], "attr_gains")
         name_y = {}
-        for t in self.texts_in_region(texts or [], "attr_gains"):
+        for t in panel_texts:
             nt = (t.name or "").strip()
             # 只认面板左半区的名字：右侧科目按钮列有同名文字（`意识` @0.76w），
             # 拿它定行会把整条带子挪到上一行，增量就丢了（2026-11-19 实测 11 帧）。
             if nt in tpl and (t.x + t.width / 2) / w < PANEL_NAME_X:
                 name_y.setdefault(nt, []).append((t.y + t.height / 2) / h)
+        # 全帧文本里这一行确实有 `+N` 时，mask 只丢 `+` 的单个数字也认
+        # （2026-12-09 人工复核：防守 +9、弹跳 +6 等小增量全是单个数字）。
+        names = [(t.name.strip(), t) for t in panel_texts
+                 if t.name.strip() in labels.TRAINING_SUBJECTS]
+        text_plus = set()
+        for t in panel_texts:
+            if not re.search(r"\+\s*\d", (t.name or "").replace(" ", "")):
+                continue
+            attr = self.panel_attr_of(t, names) or self.panel_cell(t)
+            if attr:
+                text_plus.add(attr)
         out = {}
         for name, boxes in tpl.items():
             xs = [b["x"] for b in boxes]
@@ -2592,9 +2651,9 @@ class TrainingParsersMixin:
             if name_y.get(name):
                 yc = min(name_y[name], key=lambda v: abs(v - yc))
             # 2026-12-09：±0.035 会切掉暴击 +45 的下半截（实测 0.035 读空，
-            # 0.05 读 `+45%`）。crop 本身已经限制在本行，不再做第二次
-            # 「离行中心 0.030h」过滤 —— 那会把大号暴击数字的下半截丢掉。
-            half = 0.05
+            # 0.05 读 `+45%`）；小号 +9 还会被 0.05 切掉底部 4px，0.06 才完整。
+            # crop 本身已经限制在本行，不再做第二次「离行中心 0.030h」过滤。
+            half = 0.06
             y1, y2 = yc - half, yc + half
             # 右边界 = 数值框右缘 + 一点余量：`+34` 这种两位数要包住，但不能
             # 一直放到 0.80 —— 右侧紧挨着科目列表，金色边框会被当成增量
@@ -2609,11 +2668,15 @@ class TrainingParsersMixin:
             # 红色优先：普通 +N 和暴击 +45 都是红字；金色 ⇈+N 是另一种样式。
             # 两种颜色分开 OCR，不能合成一个 mask —— 合成后金色图标/边框会和
             # 红字粘成 +458（2026-12-09 实拍 112436_投射）。
-            value = self._panel_gain_from_mask(red, "red")
+            row_center = half * h
+            row_tol = 0.04 * h
+            value = self._panel_gain_from_mask(red, "red", name in text_plus,
+                                               row_center, row_tol, crop)
             if value is None:
                 return None
             if not value:
-                value = self._panel_gain_from_mask(gold, "gold")
+                value = self._panel_gain_from_mask(gold, "gold", name in text_plus,
+                                                   row_center, row_tol, crop)
                 if value is None:
                     return None
             out[name] = value
