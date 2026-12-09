@@ -486,7 +486,7 @@ class GachaRules(unittest.TestCase):
 
         实跑：「延迟满足」（紫）效果是「5天后，全队成员获得全属性+13」，
         实际是全属性卡（六项各 +13 = 78 点），卡名认不出 → 旧代码归
-        「其他专项」后同品质里输给需求专项卡。
+        「其他专项」后同品质里输给优先专项卡。
         """
         from src.tasks.training.attributes import effect_attr_target
         self.assertEqual(
@@ -3602,23 +3602,21 @@ class SubjectRanking(unittest.TestCase):
         self.assertEqual(low[0], 2.0)
         self.assertEqual(high[0], 1.0)
 
-    def test_required_bonus_added_to_score(self):
-        """需求属性 +0.5 在 score 里，且跟着 0.5 折扣一起打折。"""
+    def test_subject_score_is_pure_weights(self):
+        """权重分只算五项；优先属性不再往分数里 +0.5（2026-12-09 删除旧设计）。"""
         task = FakeTask([])
         r = {"mates": 2, "equip": 0, "manager": 0, "gold": 0, "color": 0}
         self.assertEqual(task.subject_score(r), 2.0)
-        self.assertEqual(task.subject_score(r, required=True), 2.5)
-        # 过 1200 后：(2.5) × 0.5 = 1.25
-        key = subject_priority(task.subject_score(r, required=True),
-                               1400, 1575, 100)
-        self.assertEqual(key[0], 1.25)
+        # 过 1200 后：(2.0) × 0.5 = 1.0
+        key = subject_priority(task.subject_score(r), 1400, 1575, 100)
+        self.assertEqual(key[0], 1.0)
 
-    def test_position_required_table(self):
+    def test_position_priority_table(self):
         from src.tasks.training import attributes
-        self.assertEqual(attributes.required_attrs("控卫"), {"运控"})
-        self.assertEqual(attributes.required_attrs("分卫"), {"运控", "防守"})
-        self.assertEqual(attributes.required_attrs("大前"), {"弹跳", "防守"})
-        self.assertEqual(attributes.required_attrs("查无此位"), set())
+        self.assertEqual(attributes.priority_attrs("控卫"), {"运控"})
+        self.assertEqual(attributes.priority_attrs("分卫"), {"运控", "防守"})
+        self.assertEqual(attributes.priority_attrs("大前"), {"弹跳", "防守"})
+        self.assertEqual(attributes.priority_attrs("查无此位"), set())
 
 
 class ResultButtonRules(unittest.TestCase):
@@ -6441,29 +6439,31 @@ class StylePlanRules(unittest.TestCase):
         self.assertFalse(any("训练「投射」" in m for m in task.logs))
 
     def test_timeline_lists_each_subject_condition_and_weights(self):
-        """「选科」每条 = ★[归一化分] -> 主/副增量 | [归一化分] -> 权重展开=合计（2026-12-09）。"""
+        """「选科」每条 = ★<总分> [基数] -> 主/副增量 | [加成] -> 权重展开=合计（2026-12-09）。"""
         task = self._subject_page_task({"投射": 0, "意识": 0})
         task.find_teammate_icons = lambda *a, **k: [(1820, 300), (1820, 420)]
         self.assertTrue(task.handle_subject_select(task._texts))
         details = [e["detail"] for e in task.info["timeline"]
                    if e["event"] == "选科"]
         self.assertEqual(len(details), 2)
-        self.assertIn("★[—] -> 意识（增量未读到） | [—] -> 队友1=1.00", details)
-        self.assertIn("[—] -> 投射（增量未读到） | [—] -> 无加成=0.00", details)
+        self.assertIn("★<1.00> [—] -> 意识（增量未读到） | [—] -> 队友1=1.00",
+                      details)
+        self.assertIn("<0.00> [—] -> 投射（增量未读到） | [—] -> 无加成=0.00",
+                      details)
 
-    def test_timeline_shows_two_normalized_factors_of_total(self):
-        """前面的括号 = 基数归一化分，后面的 = 加成归一化分（两者相乘才是总分）。"""
+    def test_timeline_shows_total_with_two_normalized_factors(self):
+        """总分 = 基数归一化 × 加成归一化；括号里的两个因子分开显示。"""
         task = self._subject_page_task({"投射": 0, "意识": 0})
         task.find_teammate_icons = lambda *a, **k: [(1820, 300), (1820, 420)]
         task.read_panel_gains = lambda texts, subject=None: (20, 5)
         self.assertTrue(task.handle_subject_select(task._texts))
         details = [e["detail"] for e in task.info["timeline"]
                    if e["event"] == "选科"]
-        self.assertIn("★[1.00] -> 投射 +20 & 副 +5 | [1.00] -> 无加成=0.00",
-                      details)
+        self.assertIn("★<1.00> [1.00] -> 投射 +20 & 副 +5 | [1.00] -> "
+                      "无加成=0.00", details)
 
-    def test_required_bonus_matches_the_path_actually_used(self):
-        """需求 +0.5 只属于兜底排序；有基数时算法是最终分 ×1.1（2026-12-09 排查）。"""
+    def test_priority_tilt_applies_on_both_paths(self):
+        """优先属性两条路径都乘最终分 ×1.1；旧的 +0.5 已删（2026-12-09）。"""
         from unittest import mock
         from src.tasks.training import attributes
 
@@ -6474,25 +6474,47 @@ class StylePlanRules(unittest.TestCase):
             return [e["detail"] for e in task.info["timeline"]
                     if e["event"] == "选科"]
 
-        with mock.patch.object(attributes, "required_attrs", return_value={"投射"}):
-            # 有基数：不加 +0.5，末尾标 ×需求1.1
+        with mock.patch.object(attributes, "priority_attrs", return_value={"投射"}):
+            # 有基数：总分 = 1.00×2.00×1.1
             task = self._subject_page_task({"投射": 0, "意识": 0})
             task.find_teammate_icons = lambda *a, **k: [(1820, 300), (1820, 420)]
             task.analyze_preview = lambda t, subject=None: dict(base, mates=1)
             task.read_panel_gains = lambda texts, subject=None: (20, 5)
             self.assertTrue(task.handle_subject_select(task._texts))
             line = next(d for d in details(task) if "投射 +20" in d)
-            self.assertIn("队友1=1.00×需求1.1", line)
-            self.assertNotIn("+需求0.5", line)
+            self.assertIn("★<2.20>（优先） [1.00]", line)
+            self.assertIn("队友1=1.00", line)
+            self.assertNotIn("+优先0.5", line)
 
-            # 兜底（没基数）：+0.5 加进权重分
+            # 兜底（没基数）：权重 1.00 × 1.1 = 总分 1.10，权重合计不再加 0.5
             task = self._subject_page_task({"投射": 0, "意识": 0})
             task.find_teammate_icons = lambda *a, **k: [(1820, 300), (1820, 420)]
             task.analyze_preview = lambda t, subject=None: dict(base, mates=1)
             self.assertTrue(task.handle_subject_select(task._texts))
             line = next(d for d in details(task) if "投射（增量未读到）" in d)
-            self.assertIn("+需求0.5", line)
-            self.assertIn("=1.50", line)
+            self.assertIn("★<1.10>（优先）", line)
+            self.assertIn("队友1=1.00", line)
+            self.assertNotIn("+优先0.5", line)
+
+    def test_priority_tilt_applied_once_when_all_excluded(self):
+        """六维全被缺口排除、退回原顺序时，优先属性也只乘一次 1.1。"""
+        from unittest import mock
+        from src.tasks.training import attributes
+
+        base = {"names": [], "mates": 0, "manager": 0, "equip": 0, "full": 0,
+                "gold": 0, "crit": False, "color": 0, "manager_crit": 0}
+        task = self._subject_page_task({"投射": 0, "意识": 0})
+        task.find_teammate_icons = lambda *a, **k: [(1820, 300), (1820, 420)]
+        task.analyze_preview = lambda t, subject=None: dict(base, mates=1)
+        task.info["attrs"] = {"投射": 1500, "意识": 1500}
+        task._attr_caps = {"投射": 1575, "意识": 1575}   # 缺口 75 < 100 → 全部排除
+        with mock.patch.object(attributes, "priority_attrs", return_value={"投射"}):
+            self.assertTrue(task.handle_subject_select(task._texts))
+            line = next(d for d in
+                        [e["detail"] for e in task.info["timeline"]
+                         if e["event"] == "选科"]
+                        if "投射（增量未读到）" in d)
+            self.assertIn("★<1.10>（优先）", line)
 
     def test_ring_only_subject_is_not_candidate(self):
         """2026-11-20：只有金框、没有队友的科目不能入选（队友才是倍率基数）。"""
@@ -7417,6 +7439,35 @@ class GoalAchievedHintClick(unittest.TestCase):
         self.assertEqual(task.actions[-1][0], "click_box")
 
 
+class AffectionUpCutsceneHint(unittest.TestCase):
+    """2026-12-09 实跑：好感度升级 8→9 的过场提示是「点击任意区域继续」。
+
+    旧判据只认「点击屏幕继续」→ `_is_popup` 不命中 → 整页落进 unknown 兜底，
+    连点「解锁采访剧情」10 拍后停任务。过场 4 秒还在播，点击要一直点到播完。
+    """
+
+    TEXTS = [box(560, 170, "好感度升级", 220, 60),
+             box(500, 330, "解锁采访剧情", 260, 40),
+             box(600, 760, "点击任意区域继续", 260, 40)]
+
+    def test_classified_as_popup(self):
+        from src.tasks.training.pages import classify_page
+        task = FakeTask(list(self.TEXTS))
+        self.assertEqual(classify_page(task, task._texts)[0], "popup")
+
+    def test_popup_clicks_variant_hint(self):
+        task = FakeTask(list(self.TEXTS))
+        self.assertTrue(task.handle_popup(task._texts))
+        self.assertEqual(task.actions[-1][0], "click_box")
+        self.assertEqual(task.actions[-1][1], "点击任意区域继续")
+
+    def test_retries_past_two_ticks_for_cutscene(self):
+        task = FakeTask(list(self.TEXTS))
+        for _ in range(5):
+            self.assertTrue(task.tap_hint_advance(task._texts))
+        self.assertEqual(task.actions[-1][0], "click_box")
+
+
 class DumpDebugOnceArrayFrame(unittest.TestCase):
     """`_tick_frame` 是 numpy 数组，dump_debug_once 不能用 `or` 判真假。
 
@@ -8120,7 +8171,7 @@ class PurchaseRules(unittest.TestCase):
         self.assertIn("买「投射教科书」", "".join(task.logs))
 
     def test_shop_attribute_sub_order(self):
-        """2026-11-13：属性内 需求属性 > 专属饮料 > 奇妙秘籍 > 其他。"""
+        """2026-11-13：属性内 优先属性 > 专属饮料 > 奇妙秘籍 > 其他。"""
         def task_with(items):
             task, texts = self._shop(items, money=500, quality="金")
             task.configured_captain = lambda: "佐久间雨乃"   # 大前 → 弹跳/防守
@@ -8128,7 +8179,7 @@ class PurchaseRules(unittest.TestCase):
             task._attr_caps = {"弹跳": 1575, "投射": 1575}
             return task, texts
 
-        # 需求属性 > 专属
+        # 优先属性 > 专属
         task, texts = task_with([("专属饮料++", 130), ("弹跳秘籍++", 130)])
         self.assertTrue(task.handle_shop(texts))
         self.assertIn("买「弹跳秘籍++」", "".join(task.logs))
@@ -8166,7 +8217,7 @@ class PurchaseRules(unittest.TestCase):
                   "effect": "", "recover": 0, "x": 0, "y": 0}]
         best, _detail, _all = task.gacha_candidates(
             cards, stamina=100, stamina_max=130, money=500,
-            required={"弹跳"}, attrs={"弹跳": 1500},
+            priority={"弹跳"}, attrs={"弹跳": 1500},
             caps={"弹跳": 1575}, gap_limit=100)
         self.assertIsNone(best)
 

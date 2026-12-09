@@ -193,7 +193,7 @@ class StreetPlace:
         return got
 
     def gacha_candidates(self, cards, stamina, stamina_max, money,
-                         required=None, attrs=None, caps=None, gap_limit=100,
+                         priority=None, attrs=None, caps=None, gap_limit=100,
                          week=None, day=None, allow_others=True,
                          gacha_spent=False):
         """三张卡里哪些值得买、买哪张。
@@ -222,7 +222,7 @@ class StreetPlace:
         allow_clear = stamina is not None and stamina < clear_limit
         surge_late = week is not None and week >= SHOP_SEASON_WEEKS
         cash_late = week is not None and week >= LATE_CASH_WEEK
-        required = set(required or ())
+        priority = set(priority or ())
         attrs = attrs or {}
         caps = caps or {}
 
@@ -391,7 +391,7 @@ class StreetPlace:
                 c["reject"] = f"要留 {probe_reserve} 给笔记继承/球员位置"
                 continue
             c["score"] = score(c)
-            # 属性子档：需求专项 > 推荐属性 > 其他专项 > **全属性** > 随机效果。
+            # 属性子档：优先专项 > 推荐属性 > 其他专项 > **全属性** > 随机效果。
             # 2026-12-09 用户口径：扭蛋里全属性排在其他专项之后
             # （商店的档位不变，仍是全属性最前，见 `shop.pick_shop_item`）。
             # 「推荐属性」不再落进「其他」，否则同品质同价时会被卡片顺序
@@ -400,7 +400,7 @@ class StreetPlace:
             # 期望值只有 N/6，还可能加到不需要的属性上。
             c["attr_rank"] = (4 if random_effect
                               else 3 if target == "ALL"
-                              else 0 if target in required
+                              else 0 if target in priority
                               else 1 if target == "PREFERRED" else 2)
             # 2026-11-24 用户口径：零用钱卡是**刚需**，所有流派都优先
             # （分类板 essential：额外零用钱 / 超前消费）。超前消费另受

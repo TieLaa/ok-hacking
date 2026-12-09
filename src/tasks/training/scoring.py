@@ -7,7 +7,6 @@
 import re
 
 from src.tasks.training import params
-from src.tasks.training.attributes import REQUIRED_BONUS
 from src.tasks.ui import labels
 
 
@@ -27,12 +26,12 @@ class TrainingScoringMixin:
                 "gold": 0, "crit": False, "color": 0, "manager_crit": 0}
 
     @classmethod
-    def subject_score(cls, r, required=False):
+    def subject_score(cls, r):
         """按权重算总分（全部是正分，直接排序）。
 
-        `required` = 该科目是位置需求属性 → 加 `attr_bonus`（0.5），
-        和队友/器材同级进 score，之后由 `attributes.subject_priority`
-        在过门槛时一起打 0.5 折（用户 2026-11-13 口径）。
+        只算预览的五项权重（队友/器材/经理/金框/彩框），**不含**面板增量、
+        不做归一化、也不乘优先属性的 1.1（2026-12-09：旧的 `+0.5` 已删，
+        优先属性改在最终分上 ×`PRIORITY_GAIN_FACTOR`）。
         """
         if not r:
             return 0.0
@@ -42,12 +41,10 @@ class TrainingScoringMixin:
                  + r["manager"] * w["manager"]
                  + r["gold"] * w["gold_ring"]
                  + r["color"] * w["color_ring"])
-        if required:
-            score += REQUIRED_BONUS
         return score
 
     # 科目排序已迁到 `training/attributes.py: subject_priority`（2026-11-13）：
-    # 缺口排除、1300 减半、需求属性 +0.5 都在那边，避免两份判断。
+    # 缺口排除、1200 减半都在那边，避免两份判断。
 
     # ---------- 品质卡排序（2026-11-03） ----------
     # 用户口径：**彩 > 金 > 紫 > 蓝**；同品质比**队友头像数量**（多的优先、

@@ -258,7 +258,7 @@ class WeekendHandlers:
         pick, reason = self.pick_shop_item(
             items, money, policy, stamina=bar.get("stamina"),
             stamina_max=bar.get("stamina_max"),
-            required=attributes.required_attrs(info.get("position")),
+            priority=attributes.priority_attrs(info.get("position")),
             attrs=dict(self.info.get("attrs") or {}),
             caps=getattr(self, "_attr_caps", None) or {},
             soft_cap=int(params.attributes.soft_cap),
@@ -640,7 +640,7 @@ class WeekendHandlers:
         info = roster.lookup(self.configured_captain())
         best, detail, _all = self.gacha_candidates(
             cards, stamina, stamina_max, money,
-            required=attributes.required_attrs(info.get("position")),
+            priority=attributes.priority_attrs(info.get("position")),
             attrs=dict(self.info.get("attrs") or {}),
             caps=getattr(self, "_attr_caps", None) or {},
             gap_limit=int(params.attributes.gap_limit),
@@ -727,7 +727,7 @@ class WeekendHandlers:
         info = roster.lookup(self.configured_captain())
         pick, reason = self.pick_arcade_card(
             cards, money,
-            required=attributes.required_attrs(info.get("position")),
+            priority=attributes.priority_attrs(info.get("position")),
             attrs=dict(self.info.get("attrs") or {}),
             caps=getattr(self, "_attr_caps", None) or {},
             gap_limit=int(params.attributes.gap_limit))

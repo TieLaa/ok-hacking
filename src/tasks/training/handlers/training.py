@@ -38,10 +38,10 @@ class TrainingHandlers:
     # 代价：每天多等一拍（≈0.5 秒）。换的是一次不可撤销的错误点击。
     HUB_SETTLE_TICKS = 1
 
-    # 位置需求属性的系数（用户 2026-11-16 口径）：乘在**最终分**上，1.1。
-    # 含义：愿意让 10% 的分数去练需求属性（10000 分的需求科目能压过 11000 分的普通科目）。
+    # 位置优先属性的系数（用户 2026-11-16 口径）：乘在**最终分**上，1.1。
+    # 含义：愿意让 10% 的分数去练优先属性（10000 分的优先科目能压过 11000 分的普通科目）。
     # 放最终分而不是基数，和放基数数学等价，只是只剩一处可调。
-    REQUIRED_GAIN_FACTOR = 1.1
+    PRIORITY_GAIN_FACTOR = 1.1
 
     # 周六加训页（上一格「训练」、下一格「出行」）：点「训练」最多试几次。
     # 用户 2026-11-15 口径：「有就进，万一是意识训练还能回复一点精力，不行就退出来
@@ -669,18 +669,23 @@ class TrainingHandlers:
         # 注意：这里读它只为了排行「当前值低的科目优先」，**不是**面板的刷新点。
         attr_values = dict(self.info.get("attrs") or {}) or self.read_attribute_values(texts)
 
-        # 属性取向（用户 2026-11-13）：位置需求属性 +0.5 进 score，
+        # 属性取向（用户 2026-11-13）：位置优先属性乘最终分 ×1.1（2026-11-16），
         # 缺口不足阈值排除，过减半门槛打 0.5 折。阈值从配置读。
         info = roster.lookup(self.configured_captain())
-        required = attributes.required_attrs(info.get("position"))
+        priority = attributes.priority_attrs(info.get("position"))
         soft_cap = int(params.attributes.soft_cap)
         gap_limit = int(params.attributes.gap_limit)
         caps = getattr(self, "_attr_caps", None) or {}
 
+        def priority_tilt(name, value):
+            """优先属性的倾斜**只在这里**：乘在最终分上（2026-11-16 口径；
+            2026-12-09 删掉旧的兜底 +0.5，两条路径统一 ×1.1）。"""
+            return value * self.PRIORITY_GAIN_FACTOR if name in priority else value
+
         def rank(name):
             """**兜底**：一个科目的面板基数都没读到时，用旧权重 + 缺口/减半规则。"""
             r = results.get(name) or {}
-            score = self.subject_score(r, required=name in required)
+            score = priority_tilt(name, self.subject_score(r))
             pri = attributes.subject_priority(
                 score, attr_values.get(name), caps.get(name), boxes[name].y,
                 soft_cap=soft_cap, gap_limit=gap_limit)
@@ -732,16 +737,12 @@ class TrainingHandlers:
                        for n in with_base}
             ranked = {}
             for n in with_base:
-                value = base_n[n] * bonus_n[n]
-                # 需求属性乘在**最终分**上（用户 2026-11-16 口径）：和乘在基数上
-                # 数学等价，但只看一处、好调。1.1 = 愿意让 10% 的分。
-                if n in required:
-                    value *= self.REQUIRED_GAIN_FACTOR
+                value = priority_tilt(n, base_n[n] * bonus_n[n])
                 ranked[n] = (value, gains[n], -boxes[n].y)
             self.log_debug("选科目打分：" + "、".join(
-                f"{n}{'*' if n in required else ''}="
+                f"{n}{'*' if n in priority else ''}="
                 f"{gains[n]}(基数{base_n[n]:.2f}×加成{bonus_n[n]:.2f}"
-                f"{'×需求' + str(self.REQUIRED_GAIN_FACTOR) if n in required else ''})"
+                f"{'×优先' + str(self.PRIORITY_GAIN_FACTOR) if n in priority else ''})"
                 for n in sorted(ranked, key=ranked.get, reverse=True)))
         else:
             ranked = {n: rank(n) for n in pool}
@@ -749,7 +750,8 @@ class TrainingHandlers:
         if not ranked:
             self.log_warning("六维都接近上限，没有可练的科目 → 按原顺序选")
             plain_order = True
-            ranked = {n: (self.subject_score(results.get(n)), 0, 0)
+            ranked = {n: (priority_tilt(n, self.subject_score(results.get(n) or {})),
+                          0, 0)
                       for n in pool}
         else:
             plain_order = False
@@ -790,20 +792,17 @@ class TrainingHandlers:
         value = attr_values.get(name)
         cap = caps.get(name)
         gap = cap - value if cap is not None and value is not None else None
-        # 得分按**实际参与排序**的口径打：有基数时用原始权重（需求在最终分上 ×1.1），
-        # 没基数走兜底排序时才把需求 +0.5 加进分数（2026-12-09 排查）。
-        by_base = name in base_n
-        score_shown = self.subject_score(
-            r, required=name in required and not by_base)
+        # 得分打的是**原始权重合计**（五项）；优先属性的 ×1.1 算在最终分上，
+        # 不在这里重复体现（2026-12-09：旧的 +0.5 已删）。
+        score_shown = self.subject_score(r)
         self.log_info(
             f"选科目「{name}」（队友 {r['mates']}｜经理 {r['manager']}｜装备 {r['equip']}"
             f"｜满经验 {r['full']}｜金框 {r['gold']}｜彩虹 {int(r['crit'])}"
             f"｜得分 {score_shown:.2f}"
-            f"{'×需求' + str(self.REQUIRED_GAIN_FACTOR) if name in required and by_base else ''}"
             f"｜当前值 {value if value is not None else '?'}"
             f"/{cap if cap is not None else '?'}"
             f"（缺口 {gap if gap is not None else '?'}）"
-            f"｜{'需求' if name in required else '普通'}）")
+            f"｜{'优先' if name in priority else '普通'}）")
 
         # 若最佳科目不是当前选中的那个，先点一下选中（点两下会直接开练，
         # 所以统一只点一下，再按右上角「决定」）
@@ -825,19 +824,37 @@ class TrainingHandlers:
                       f"{chosen_fail if chosen_fail is not None else '?'}%）")
         # 监控页「最近事件」：每个识别到的科目各写一条。
         # 格式（用户 2026-12-09）：
-        #   ★[归一化分] -> 主属性 +N & 副 +N | [归一化分] -> 权重展开=合计
+        #   ★<总分> [基数归一化] -> 主属性 +N & 副 +N | [加成归一化] -> 权重展开=合计
+        # 总分是实际参与排序的数：正常路径 = 基数×加成；兜底路径 = `subject_priority`
+        # 的排序分；两条路径的优先属性都乘在总分上（×1.1）。
         w = params.scoring
         rows = []
         for n in boxes:
             r = results.get(n)
             star = "★" if n == name else ""
-            # 两个括号：前面 = 基数归一化分，后面 = 加成归一化分（两者相乘才是总分）。
             base_v, bonus_v = base_n.get(n), bonus_n.get(n)
             has_base = base_v is not None
+            key = ranked.get(n)
             if has_base:
-                head, tail = f"{star}[{base_v:.2f}]", f"[{bonus_v:.2f}]"
+                total = key[0] if key is not None else base_v * bonus_v
+            elif key is None:
+                total = None
             else:
-                head, tail = f"{star}[—]", "[—]"
+                total = key[1] if len(key) == 4 else key[0]
+            notes = []
+            if n in priority and total is not None:
+                notes.append("优先")
+            if not has_base and n in with_team and not plain_order:
+                if key is None:
+                    notes.append("缺口不足，排除")
+                else:
+                    cur_val, attr_cap = attr_values.get(n), caps.get(n)
+                    if (cur_val is not None and attr_cap is not None
+                            and cur_val >= soft_cap):
+                        notes.append("已减半")
+            note = f"（{'，'.join(notes)}）" if notes else ""
+            head = (f"{star}<{total:.2f}>{note}" if total is not None
+                    else f"{star}<—>{note}")
             if r is None:
                 if n == current:
                     cond = "当前已选（没有探测数据）"
@@ -849,6 +866,8 @@ class TrainingHandlers:
                     cond = "未入候选（无小人）"
                 rows.append((n, f"{head} -> {cond}"))
                 continue
+            base_part = f"[{base_v:.2f}]" if has_base else "[—]"
+            bonus_part = f"[{bonus_v:.2f}]" if has_base else "[—]"
             main, sub = r.get("base_main"), r.get("base_sub")
             gains = (f"{n} +{main} & 副 +{sub}"
                      if main is not None else f"{n}（增量未读到）")
@@ -865,21 +884,9 @@ class TrainingHandlers:
             if r["color"]:
                 parts.append(f"彩框{w['color_ring']:g}")
             calc = "+".join(parts) or "无加成"
-            # 需求 +0.5 只在兜底排序里生效；有基数时算法是最终分 ×1.1。
-            if n in required and not has_base:
-                calc += f"+需求{attributes.REQUIRED_BONUS:g}"
-            calc += (f"={self.subject_score(r, required=n in required and not has_base):.2f}")
-            if n in required and has_base:
-                calc += f"×需求{self.REQUIRED_GAIN_FACTOR:g}"
-            elif not has_base and n in with_team and not plain_order:
-                # 兜底排序的额外规则（`attributes.subject_priority`）也标出来
-                cur_val, attr_cap = attr_values.get(n), caps.get(n)
-                if n not in ranked:
-                    calc += "（缺口不足，兜底排序排除）"
-                elif (cur_val is not None and attr_cap is not None
-                      and cur_val >= soft_cap):
-                    calc += "×0.5（过减半门槛）"
-            rows.append((n, f"{head} -> {gains} | {tail} -> {calc}"))
+            # 优先属性的 ×1.1 只在总分里体现（2026-12-09：旧的 +0.5 已删）。
+            calc += f"={self.subject_score(r):.2f}"
+            rows.append((n, f"{head} {base_part} -> {gains} | {bonus_part} -> {calc}"))
         # _ui_event 每写一条就插到最前；从低分往高分写，最优的排最上面。
         def order(n):
             key = ranked.get(n)
