@@ -1689,6 +1689,38 @@ class FailRateBanner(unittest.TestCase):
         self.assertEqual(
             image_task(frame).read_fail_rate(texts, subject="弹跳"), 0)
 
+    def test_digits_from_cell_width(self):
+        """数字格宽度 = 位数上限（1463 宽实测：一位数 22px、两位 42、三位 62）。"""
+        if cv2 is None:
+            self.skipTest("没有 cv2")
+        task = image_task(np.zeros((823, 1463, 3), dtype=np.uint8))
+        self.assertEqual(task._fail_rate_digits((0, 0, 22, 10), 1463), 1)
+        self.assertEqual(task._fail_rate_digits((0, 0, 42, 10), 1463), 2)
+        self.assertEqual(task._fail_rate_digits((0, 0, 62, 10), 1463), 3)
+        self.assertIsNone(task._fail_rate_digits(None, 1463))
+
+    def test_over_long_vote_is_dropped(self):
+        """2026-12-09 第4周周二：数字格只装得下一位时，`09` 整票作废。
+
+        只裁掉一半的 `%` 会被读成第二位数字，原彩 `09` / 白字 `0` 两票打平，
+        旧规则取原彩 → 9% > 1% 上限白休一天。作废后只剩白字 0。
+        """
+        if cv2 is None:
+            self.skipTest("没有 cv2")
+        task = image_task(np.zeros((823, 1463, 3), dtype=np.uint8))
+        queue = ["09", "0"]
+
+        def fake(img, max_digits=None):
+            return task._fail_rate_number(queue.pop(0), max_digits)
+
+        task._fail_rate_ocr = fake
+        crop = np.ones((10, 10, 3), dtype=np.uint8)
+        self.assertEqual(task.fail_rate_from_banner(crop, None, 1), 0)
+        self.assertIsNone(task._fail_rate_number("09失败率", 1))
+        self.assertEqual(task._fail_rate_number("09失败率"), 9)
+        self.assertEqual(task._fail_rate_number("24%", 2), 24)
+        self.assertIsNone(task._fail_rate_number("100%", 2))
+
 
 class PanelGainImage(unittest.TestCase):
     """六维面板暴击 +45：红/金分色，不能被金色图标粘成 +458。"""
