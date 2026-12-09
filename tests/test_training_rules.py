@@ -7499,6 +7499,24 @@ class AffectionUpCutsceneHint(unittest.TestCase):
         self.assertEqual(task.actions[-1][0], "click_box")
         self.assertEqual(task.actions[-1][1], "点击任意区域继续")
 
+    def test_gap_resets_count(self):
+        """隔了别的画面再遇到同一提示词，重新给两次点击机会（2026-12-10 实跑）。
+
+        01:01 的新目标弹层点过两下，4 分钟后 01:05 又弹一个同类弹层，页面分类
+        同为 popup。旧计数跨了几百拍仍算第 3 拍，新弹层一次没点就被判死。
+        """
+        task = FakeTask(list(self.TEXTS))
+        seen = []
+        task.blind_fallback = lambda texts, tag, finder=None: seen.append(tag)
+        task._steps = 1
+        self.assertTrue(task.tap_hint_advance(task._texts))
+        task._steps = 2
+        self.assertTrue(task.tap_hint_advance(task._texts))
+        task._steps = 60                  # 中间已经跑过别的页面
+        self.assertTrue(task.tap_hint_advance(task._texts))
+        self.assertEqual(seen, [])
+        self.assertEqual(task.actions[-1][0], "click_box")
+
 
 class DumpDebugOnceArrayFrame(unittest.TestCase):
     """`_tick_frame` 是 numpy 数组，dump_debug_once 不能用 `or` 判真假。
