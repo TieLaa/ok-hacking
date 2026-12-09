@@ -33,9 +33,9 @@ from tools import _ocr  # noqa: E402
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LINE = re.compile(r"^(.*)\t\((\d+),(\d+),(\d+),(\d+)\)$")
 SUBJECTS = list(labels.TRAINING_SUBJECTS)
-FLAG_ORDER = ("error", "attrs_missing", "fail_unread", "fail_high",
-              "fail_conflict", "icons_zero", "icons_all", "names_empty",
-              "equip_zero", "equip_high", "gain_high")
+FLAG_ORDER = ("error", "attrs_missing", "page_partial", "fail_unread",
+              "fail_high", "fail_conflict", "icons_zero", "icons_all",
+              "names_empty", "equip_zero", "equip_high", "gain_high")
 
 
 def load_texts(path):
@@ -120,6 +120,8 @@ def flags_for(attrs, fail, fail_text, icon_map, scene, gains, equip, errors):
             flags.append("fail_high")
         if fail_text is not None and fail != fail_text:
             flags.append("fail_conflict")
+    if not icon_map:
+        flags.append("page_partial")
     if icon_map and not any(icon_map.values()):
         flags.append("icons_zero")
     if icon_map and all(icon_map.values()):
@@ -244,22 +246,27 @@ def summarize(results):
     }
 
 
-def pick_sample(results, n, seed):
+def pick_sample(results, n, seed, include_ids=()):
     rng = random.Random(seed)
-    must = []
+    # 页面没展开的帧（科目列表都没读到）不进人工样本；全量汇总仍统计。
+    complete = [r for r in results if "page_partial" not in r["flags"]]
+    pool = complete or results
+    by_id = {r["id"]: r for r in results}
+    must = [by_id[i] for i in include_ids
+            if i in by_id and "page_partial" not in by_id[i]["flags"]]
     for flag in ("fail_unread", "fail_conflict", "attrs_missing",
                  "icons_zero", "icons_all", "names_empty", "equip_zero", "error"):
-        for r in results:
+        for r in pool:
             if flag in r["flags"] and r not in must:
                 must.append(r)
                 break
-    rest = [r for r in results if r not in must]
+    rest = [r for r in pool if r not in must]
     k = max(0, n - len(must))
     return must + rng.sample(rest, min(k, len(rest)))
 
 
-def prepare_sample(results, out_dir, n, seed):
-    sample = pick_sample(results, n, seed)
+def prepare_sample(results, out_dir, n, seed, include_ids=()):
+    sample = pick_sample(results, n, seed, include_ids)
     assets = os.path.join(out_dir, "assets")
     os.makedirs(assets, exist_ok=True)
     for i, r in enumerate(sample, 1):
@@ -277,6 +284,17 @@ def prepare_sample(results, out_dir, n, seed):
             r["scene_reread"] = task.reread_scene_names()
         except Exception:                                  # noqa: BLE001
             r["scene_reread"] = []
+        # 页面主名字用「全帧 + 窄窗重读」的最终结果（和线上 read_scene 一致）；
+        # 不把 reread 只放在旁边，否则人工复核会把已补回的名字当成漏读。
+        base = dict(r.get("scene") or {})
+        merged = list(dict.fromkeys((base.get("names") or [])
+                                    + (r.get("scene_reread") or [])))
+        manager = 1 if any(any(m in n for m in labels.MANAGER_TEXTS)
+                           for n in merged) else 0
+        mates = [n for n in merged
+                 if not any(m in n for m in labels.MANAGER_TEXTS)]
+        r["scene"] = {"names": merged, "manager": manager,
+                      "mates": max(0, len(mates) - 1)}
         try:
             r["gains"] = list(task.read_panel_gains(texts, subject)) \
                 if subject in labels.TRAINING_SUBJECTS else None
@@ -307,6 +325,8 @@ def main():
     ap.add_argument("--sample", type=int, default=40, help="随机抽样帧数")
     ap.add_argument("--seed", type=int, default=20261209)
     ap.add_argument("--out", default="")
+    ap.add_argument("--include-marks", default="",
+                    help="把上一次导出的 marks.json 里标记过的帧强制放进样本")
     ap.add_argument("--no-page", action="store_true")
     args = ap.parse_args()
 
@@ -342,7 +362,15 @@ def main():
     print("summary:", json.dumps(summary, ensure_ascii=False))
     if args.no_page:
         return
-    sample = prepare_sample(results, out_dir, args.sample, args.seed)
+    include_ids = []
+    if args.include_marks:
+        try:
+            old_marks = json.load(open(args.include_marks, encoding="utf-8"))
+            include_ids = list(old_marks.get("marks", {}).keys())
+        except Exception as e:                              # noqa: BLE001
+            print("include-marks 读取失败:", e)
+    sample = prepare_sample(results, out_dir, args.sample, args.seed,
+                            include_ids)
     page = render_html(out_dir, results, sample, summary, args.seed)
     print("page=%s" % page)
 

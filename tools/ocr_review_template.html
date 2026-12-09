@@ -190,8 +190,8 @@ function iconsBox(f) {
 function namesBox(f) {
   const s = f.scene || {names:[], mates:0, manager:0};
   const names = (s.names || []).join("、") || "—";
-  const extra = (f.scene_reread || []).filter(n => !(s.names || []).includes(n));
-  const extraHtml = extra.length ? `<div class="small muted" style="margin-top:4px">窄窗补：${esc(extra.join("、"))}</div>` : "";
+  const reread = (f.scene_reread || []).join("、");
+  const extraHtml = reread ? `<div class="small muted" style="margin-top:4px">窄窗重读：${esc(reread)}</div>` : "";
   return `<div class="box"><h3>队友名字</h3><div class="names">${esc(names)}</div><div class="small muted">队友 ${esc(s.mates)} · 经理 ${s.manager ? "在" : "不在"}</div>${extraHtml}</div>`;
 }
 

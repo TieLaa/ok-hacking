@@ -15,6 +15,7 @@ import unittest
 import cv2
 import numpy as np
 
+from ok.feature.Box import Box
 from src.tasks.training.parsers import TrainingParsersMixin
 
 FIXTURES = os.path.join(os.path.dirname(os.path.abspath(__file__)),
@@ -28,6 +29,14 @@ class _Task(TrainingParsersMixin):
     def __init__(self, frame):
         self.frame = frame
         self.height, self.width = frame.shape[:2]
+
+    def log_debug(self, *args, **kwargs):
+        pass
+
+
+class _TextTask(_Task):
+    def texts_in_region(self, texts, region_name):
+        return texts
 
 
 def _load(name):
@@ -68,6 +77,32 @@ class MateIconLabels(unittest.TestCase):
             recall, 0.95, "小人召回 %.1f%% < 95%%：漏 %s" % (recall * 100, misses))
         self.assertGreaterEqual(
             precision, 0.95, "小人精确 %.1f%% < 95%%：多 %s" % (precision * 100, extras))
+
+
+class MateIconRowGeometry(unittest.TestCase):
+    """2026-12-09 人工复核：整名漏读的科目行要插值补框；选中行小人按行高收容差。"""
+
+    def _task(self):
+        return _TextTask(np.zeros((823, 1463, 3), dtype=np.uint8))
+
+    def test_missing_subject_box_interpolated(self):
+        task = self._task()
+        texts = [Box(x=1180, y=150, width=120, height=50, name="投射"),
+                 Box(x=1180, y=300, width=120, height=50, name="防守"),
+                 Box(x=1180, y=400, width=120, height=50, name="体能"),
+                 Box(x=1180, y=500, width=120, height=50, name="运控"),
+                 Box(x=1180, y=600, width=120, height=50, name="意识")]
+        found = task.subjects_from_texts(texts)
+        self.assertIn("弹跳", found)
+        cy = found["弹跳"].y + found["弹跳"].height / 2
+        self.assertAlmostEqual(cy, 250, delta=2)
+        self.assertTrue(task.has_teammate_icon(found["弹跳"], [(1300, 208)]))
+
+    def test_selected_row_icon_uses_row_height(self):
+        task = self._task()
+        box = Box(x=1150, y=470, width=120, height=50, name="体能")
+        # 文字中心 495；选中行小人在 -65px（旧 22.9px 容差差 0.2px 漏）
+        self.assertTrue(task.has_teammate_icon(box, [(1300, 430)]))
 
 
 if __name__ == "__main__":

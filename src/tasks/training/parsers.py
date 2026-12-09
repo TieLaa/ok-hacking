@@ -1628,6 +1628,34 @@ class TrainingParsersMixin:
             name = matches[0]
             found[name] = Box(name=name, x=t.x, y=t.y, width=t.width, height=t.height)
             self.log_debug(f"科目名只剩一个字，按唯一首/尾字补全：{ch} → {name}")
+        # 2026-12-09 人工复核：选中行被「决定」压住时整名漏读（实拍
+        # 1207-110831 的弹跳），小人检测到了却没有科目框可挂。六个科目行
+        # 顺序固定，只缺一个时用同表里相邻行的 y/尺寸插值补一个框。
+        missing = [n for n in labels.TRAINING_SUBJECTS if n not in found]
+        if len(missing) == 1 and len(found) >= 2:
+            name = missing[0]
+            idx = labels.TRAINING_SUBJECTS.index(name)
+            before = [found[n] for n in labels.TRAINING_SUBJECTS[:idx] if n in found]
+            after = [found[n] for n in labels.TRAINING_SUBJECTS[idx + 1:] if n in found]
+            if before and after:
+                a, b = before[-1], after[0]
+                cy = (a.y + a.height / 2 + b.y + b.height / 2) / 2
+            elif len(before) >= 2:
+                a, b = before[-2], before[-1]
+                cy = (b.y + b.height / 2) * 2 - (a.y + a.height / 2)
+            elif len(after) >= 2:
+                a, b = after[0], after[1]
+                cy = (a.y + a.height / 2) * 2 - (b.y + b.height / 2)
+            else:
+                a = (before or after)[0]
+                cy = a.y + a.height / 2
+            ref = (before[-1] if before else after[0])
+            cx = ref.x + ref.width / 2
+            ww = ref.width
+            hh = ref.height
+            found[name] = Box(name=name, x=int(cx - ww / 2), y=int(cy - hh / 2),
+                              width=int(ww), height=int(hh))
+            self.log_debug(f"科目行整名漏读，按相邻行插值补框：{name}")
         return found
 
     def current_subject(self, texts):
@@ -2068,8 +2096,10 @@ class TrainingParsersMixin:
         # 2026-12-02：20 → 30。被选中的标签（大按钮位）小人整体下移，
         # 实测比文字中心高 56px（普通行 41px），20 只剩 1px 余量；
         # 24 张人工标注里有 7 行因此漏检（弹跳行 y 差 17px 被挡）。
-        tol_old = 30 * self.height / 1080.0
-        tol_new = 35 * self.height / 1080.0
+        # 2026-12-09：固定 30px 在 823p 下只有 22.9px，体能行小人差 23px 就漏；
+        # 容差改为跟着科目行文字高度走（选中行更大，容差也更大）。
+        tol_old = max(30 * self.height / 1080.0, box.height * 0.6)
+        tol_new = max(35 * self.height / 1080.0, box.height * 0.6)
         return any(
             ix > cx and (abs(iy - old_ui_y) < tol_old or abs(iy - cy) < tol_new)
             for ix, iy in icons)
