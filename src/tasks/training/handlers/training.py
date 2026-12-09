@@ -823,15 +823,15 @@ class TrainingHandlers:
         self.log_info(f"训练「{name}」（失败率 "
                       f"{chosen_fail if chosen_fail is not None else '?'}%）")
         # 监控页「最近事件」：每个识别到的科目各写一条。
-        # 格式（用户 2026-12-09）：
-        #   ★<总分> [基数归一化] -> 主属性 +N & 副 +N | [加成归一化] -> 权重展开=合计
+        # 格式（用户 2026-12-10）：
+        #   <总分> [基数归一化] -> 主属性 +N & 副 +N | [加成归一化] -> 权重展开=合计
+        # 标记（★选中 / 优先 / 已减半 / 缺口不足）一律放行尾，行首对齐。
         # 总分是实际参与排序的数：正常路径 = 基数×加成；兜底路径 = `subject_priority`
         # 的排序分；两条路径的优先属性都乘在总分上（×1.1）。
         w = params.scoring
         rows = []
         for n in boxes:
             r = results.get(n)
-            star = "★" if n == name else ""
             base_v, bonus_v = base_n.get(n), bonus_n.get(n)
             has_base = base_v is not None
             key = ranked.get(n)
@@ -842,6 +842,8 @@ class TrainingHandlers:
             else:
                 total = key[1] if len(key) == 4 else key[0]
             notes = []
+            if n == name:
+                notes.append("★")
             if n in priority and total is not None:
                 notes.append("优先")
             if not has_base and n in with_team and not plain_order:
@@ -852,9 +854,8 @@ class TrainingHandlers:
                     if (cur_val is not None and attr_cap is not None
                             and cur_val >= soft_cap):
                         notes.append("已减半")
-            note = f"（{'，'.join(notes)}）" if notes else ""
-            head = (f"{star}<{total:.2f}>{note}" if total is not None
-                    else f"{star}<—>{note}")
+            suffix = ("  " + "  ".join(notes)) if notes else ""
+            head = f"<{total:.2f}>" if total is not None else "<—>"
             if r is None:
                 if n == current:
                     cond = "当前已选（没有探测数据）"
@@ -864,7 +865,7 @@ class TrainingHandlers:
                     cond = "未入候选（圈亮但没认到小人）"
                 else:
                     cond = "未入候选（无小人）"
-                rows.append((n, f"{head} -> {cond}"))
+                rows.append((n, f"{head} -> {cond}{suffix}"))
                 continue
             base_part = f"[{base_v:.2f}]" if has_base else "[—]"
             bonus_part = f"[{bonus_v:.2f}]" if has_base else "[—]"
@@ -886,7 +887,8 @@ class TrainingHandlers:
             calc = "+".join(parts) or "无加成"
             # 优先属性的 ×1.1 只在总分里体现（2026-12-09：旧的 +0.5 已删）。
             calc += f"={self.subject_score(r):.2f}"
-            rows.append((n, f"{head} {base_part} -> {gains} | {bonus_part} -> {calc}"))
+            rows.append((n, f"{head} {base_part} -> {gains}"
+                              f" | {bonus_part} -> {calc}{suffix}"))
         # _ui_event 每写一条就插到最前；从低分往高分写，最优的排最上面。
         def order(n):
             key = ranked.get(n)

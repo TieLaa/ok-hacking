@@ -6439,14 +6439,14 @@ class StylePlanRules(unittest.TestCase):
         self.assertFalse(any("训练「投射」" in m for m in task.logs))
 
     def test_timeline_lists_each_subject_condition_and_weights(self):
-        """「选科」每条 = ★<总分> [基数] -> 主/副增量 | [加成] -> 权重展开=合计（2026-12-09）。"""
+        """「选科」每条 = <总分> [基数] -> 主/副增量 | [加成] -> 权重展开=合计；★/优先在行尾。"""
         task = self._subject_page_task({"投射": 0, "意识": 0})
         task.find_teammate_icons = lambda *a, **k: [(1820, 300), (1820, 420)]
         self.assertTrue(task.handle_subject_select(task._texts))
         details = [e["detail"] for e in task.info["timeline"]
                    if e["event"] == "选科"]
         self.assertEqual(len(details), 2)
-        self.assertIn("★<1.00> [—] -> 意识（增量未读到） | [—] -> 队友1=1.00",
+        self.assertIn("<1.00> [—] -> 意识（增量未读到） | [—] -> 队友1=1.00  ★",
                       details)
         self.assertIn("<0.00> [—] -> 投射（增量未读到） | [—] -> 无加成=0.00",
                       details)
@@ -6459,8 +6459,8 @@ class StylePlanRules(unittest.TestCase):
         self.assertTrue(task.handle_subject_select(task._texts))
         details = [e["detail"] for e in task.info["timeline"]
                    if e["event"] == "选科"]
-        self.assertIn("★<1.00> [1.00] -> 投射 +20 & 副 +5 | [1.00] -> "
-                      "无加成=0.00", details)
+        self.assertIn("<1.00> [1.00] -> 投射 +20 & 副 +5 | [1.00] -> "
+                      "无加成=0.00  ★", details)
 
     def test_priority_tilt_applies_on_both_paths(self):
         """优先属性两条路径都乘最终分 ×1.1；旧的 +0.5 已删（2026-12-09）。"""
@@ -6482,7 +6482,8 @@ class StylePlanRules(unittest.TestCase):
             task.read_panel_gains = lambda texts, subject=None: (20, 5)
             self.assertTrue(task.handle_subject_select(task._texts))
             line = next(d for d in details(task) if "投射 +20" in d)
-            self.assertIn("★<2.20>（优先） [1.00]", line)
+            self.assertIn("<2.20> [1.00]", line)
+            self.assertIn("★  优先", line)
             self.assertIn("队友1=1.00", line)
             self.assertNotIn("+优先0.5", line)
 
@@ -6492,7 +6493,8 @@ class StylePlanRules(unittest.TestCase):
             task.analyze_preview = lambda t, subject=None: dict(base, mates=1)
             self.assertTrue(task.handle_subject_select(task._texts))
             line = next(d for d in details(task) if "投射（增量未读到）" in d)
-            self.assertIn("★<1.10>（优先）", line)
+            self.assertIn("<1.10>", line)
+            self.assertIn("★  优先", line)
             self.assertIn("队友1=1.00", line)
             self.assertNotIn("+优先0.5", line)
 
@@ -6514,7 +6516,8 @@ class StylePlanRules(unittest.TestCase):
                         [e["detail"] for e in task.info["timeline"]
                          if e["event"] == "选科"]
                         if "投射（增量未读到）" in d)
-            self.assertIn("★<1.10>（优先）", line)
+            self.assertIn("<1.10>", line)
+            self.assertIn("★  优先", line)
 
     def test_ring_only_subject_is_not_candidate(self):
         """2026-11-20：只有金框、没有队友的科目不能入选（队友才是倍率基数）。"""
