@@ -15,6 +15,7 @@ import numpy as np
 from ok import BaseTask, og
 
 from src.tasks.attempt import AttemptSupport
+from src.tasks.training.flow import UI_EVENT_LIMIT
 from src.tasks.ui import Defs
 from src.tasks.ui import labels
 from src.tasks.ui import topbar
@@ -372,6 +373,31 @@ class BaseGirlsTask(AttemptSupport, BaseTask):
                 self.log_debug(f"OCR 噪声：已丢掉 {dropped} 个图标假汉字（历史记录/菜单）")
         return out
 
+    def _simplify_texts(self, detected_boxes):
+        """把 PP-OCRv6 的繁体误读转成简体（2026-12-08）。
+
+        ok 的 `auto_simplify` 只在 zh_TW/zh_HK/zh_MO 生效；本项目 locale 是
+        zh_CN，所以 v6 输出的「決定 / 贏得比赛」不会被转换。这里无条件补一遍
+        OpenCC t2s；只改 OCR 文本，不动画面。
+        """
+        cc = getattr(self, "_cc_t2s", None)
+        if cc is None:
+            try:
+                from opencc import OpenCC
+                cc = OpenCC("t2s")
+            except Exception as e:                  # noqa: BLE001
+                self.log_debug(f"OpenCC 初始化失败: {type(e).__name__}: {e}")
+                cc = False
+            self._cc_t2s = cc
+        if cc:
+            for box in detected_boxes:
+                box.name = cc.convert(box.name)
+
+    def fix_texts(self, detected_boxes):
+        """OCR 文本后处理：先走 ok 的 auto_simplify/词表，再统一繁转简。"""
+        super().fix_texts(detected_boxes)
+        self._simplify_texts(detected_boxes)
+
     # 大厅子菜单页（强化 / 招募 / 卡池…）：玩家自己点进去的界面，**任务不该动它们**。
     # 2026-10-28 用户反馈：跑着任务时在大厅点进「强化」，脚本一直替他点升级卡；
     # 招募页被 handle_story_arrow 当成剧情页点了一下。
@@ -433,6 +459,119 @@ class BaseGirlsTask(AttemptSupport, BaseTask):
                                           step=getattr(self, "_steps", 0))
         if base:
             self.log_info(f"存证 {base}.jpg")
+
+    # ---------- 识别失败兜底（2026-12-08 用户口径） ----------
+
+    def ui_note(self, event, detail, result=""):
+        """往监控页「最近事件」写一条（不参与业务逻辑，写失败不影响流程）。"""
+        try:
+            info = getattr(self, "info", None)
+            if not isinstance(info, dict):
+                return
+            events = info.get("timeline")
+            if not isinstance(events, list):
+                events = []
+            events.insert(0, {
+                "time": time.strftime("%H:%M:%S"),
+                "event": event,
+                "detail": detail,
+                "result": result,
+                "step": getattr(self, "_steps", 0),
+                "handler": "fallback",
+            })
+            del events[UI_EVENT_LIMIT:]
+            info["timeline"] = events
+        except Exception as e:                      # noqa: BLE001
+            self.log_debug(f"写监控记录失败: {type(e).__name__}: {e}")
+
+    def dump_debug_once(self, texts, tag):
+        """每个 tag 每局只存一次 debug 包（固定坐标兜底 / 兜底取证用）。"""
+        sink = getattr(self, "_evidence", None)     # 没开局（直接调 handler 的测试）不落盘
+        if sink is None:
+            return None
+        done = getattr(self, "_debug_dumped", None)
+        if done is None:
+            done = self._debug_dumped = set()
+        if tag in done:
+            return None
+        done.add(tag)
+        # 不能用 `a or b`：`_tick_frame` 是 numpy 数组，布尔判断会抛
+        # "truth value of an array is ambiguous"（2026-12-08 实跑，
+        # 让 blind_fallback 的存证直接崩掉，任务停在这一步）。
+        frame = getattr(self, "_tick_frame", None)
+        if frame is None:
+            frame = getattr(self, "frame", None)
+        path = sink.dump_debug(
+            texts, tag, frame, summary=tag,
+            actions=list(getattr(self, "_recent_actions", None) or []))
+        if path:
+            self.log_info(f"存证 {path}")
+        return path
+
+    def blind_fallback(self, texts, tag, finder=None):
+        """识别失败时的唯一兜底：存证 → 重抓一帧重读 → 仍失败 → 二次存证 + 停任务。
+
+        finder(texts2) 返回 True 表示恢复（页面变了 / 找到控件并处理）。
+        找不到就抛 `TaskDisabledException`，由执行器 disable 任务。
+        """
+        from ok.task.exceptions import TaskDisabledException
+
+        self.ui_note("识别", f"{tag}：找不到目标，已存证，重抓重读", "重读")
+        self.dump_debug_once(texts, f"{tag}_miss")
+        try:
+            frame = self.next_frame()
+        except Exception as e:                      # noqa: BLE001
+            self.log_debug(f"{tag}: 抓新帧失败: {type(e).__name__}: {e}")
+            frame = getattr(self, "frame", None)
+        try:
+            again = self._ocr_region(frame=frame)
+        except Exception as e:                      # noqa: BLE001
+            self.log_debug(f"{tag}: 重读失败: {type(e).__name__}: {e}")
+            again = []
+        try:
+            recovered = bool(finder(again)) if finder is not None else False
+        except Exception as e:                      # noqa: BLE001
+            self.log_debug(f"{tag}: finder 异常: {type(e).__name__}: {e}")
+            recovered = False
+        if recovered:
+            self.ui_note("识别", f"{tag}：重读后恢复", "恢复")
+            return True
+        self.dump_debug_once(again, f"{tag}_miss2")
+        self.ui_note("识别", f"{tag}：重读仍失败，二次存证，任务停止", "停止")
+        raise TaskDisabledException(f"{tag}: 重读后仍找不到")
+
+    def click_continue_hint(self, hint, tag="点击屏幕继续", after_sleep=0.4):
+        """点「点击屏幕继续」文字本身。
+
+        2026-12-08 用户口径：提示文字就是可点区域。之前补点 0.975h 是误判
+        （目标达成页第一次点文字没推进，只是点击被吞；重试文字即可）。
+        """
+        self.click_box(hint, after_sleep=after_sleep)
+        self.log_info(f"{tag}：点提示文字")
+        return True
+
+    def tap_hint_advance(self, texts):
+        """点「点击屏幕继续」提示；同一页前两拍都点，第三拍才走兜底。
+
+        2026-12-08 实拍（目标达成）：这个游戏的点击偶尔会被吞，
+        第一拍没推进就放弃会直接停任务；多给一次机会。
+        """
+        hint = self.match_text(texts, labels.TAP_TO_CONTINUE)
+        if hint is None:
+            return False
+        sig = frozenset(t.name.strip() for t in texts)
+        if getattr(self, "_tap_sig", None) == sig:
+            self._tap_count = getattr(self, "_tap_count", 1) + 1
+        else:
+            self._tap_sig, self._tap_count = sig, 1
+        if self._tap_count <= 2:
+            self.click_continue_hint(hint)
+            return True
+        self._tap_count = 0
+        self.blind_fallback(
+            texts, "tap_no_advance",
+            finder=lambda t: self.match_text(t, labels.TAP_TO_CONTINUE) is None)
+        return True
 
     def dump_unmark(self, texts, tag, cards=None, picked=None, note=""):
         """把「还没登记成正式 handler、只能按品质色猜着选」的页面存成未标注样本。

@@ -33,4 +33,4 @@ Chinese only at the moment:
 
 ## License
 
-Code is [MIT](https://github.com/TieLaa/ok-hacking/blob/main/LICENSE). Third-party components (ok-script, PyAppify, PyQt-Fluent-Widgets) keep their own licenses; see the [README](https://github.com/TieLaa/ok-hacking/blob/main/README_en.md#license).
+Code is [MIT](https://github.com/TieLaa/ok-hacking/blob/main/LICENSE). Third-party components (ok-script, PyAppify, PySide6) keep their own licenses; see the [README](https://github.com/TieLaa/ok-hacking/blob/main/README_en.md#license).

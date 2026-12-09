@@ -6,6 +6,8 @@
 
 import time
 
+from ok.task.exceptions import TaskDisabledException
+
 from src.tasks.training import params, prep, results
 from src.tasks.training.handlers.match import new_match_flags
 from src.tasks.training.queue import CaptainQueue
@@ -59,10 +61,19 @@ UI_AREAS = {
     "fishing": "钓鱼",
 }
 
+# 时间线只记**一次性的节点**（下面这张表 / handler 自己带 detail 写的事件）。
+# 每拍都命中的页面（比赛、入口、训练日、科目页、弹窗、周末、天赋小游戏…）
+# 全部不记：详情就是整屏 OCR，几秒钟就把 8 行刷满，把有用信息挤掉
+# （2026-12-08 ~ 12-09 用户口径，逐类筛过之后定的总规则）。
+# 以前按模块列过一个 `TIMELINE_SKIP_MODULES`，现在收口成「没声明就不记」。
+TIMELINE_EVENT_NAMES = {
+    "handle_training_score": "评分",
+}
+
 # 监控页时间线保留的条数（UI 那边最多显示 8 条）。
 UI_EVENT_LIMIT = 12
 
-# 监控页「最近动作」详情列 = 本拍识别到的文字。
+# 监控页「最近事件」详情列 = 本拍识别到的文字。
 # 一帧 OCR 常有 20~40 条（专注、金币、按钮、顶栏都算），单行放不下，
 # 取前几条去重后截断；保留顺序（OCR 的检测顺序），不排序 —— 排序会让
 # 「第 N 周」「训练」这些关键界面词乱序，反而不像原界面。
@@ -101,6 +112,11 @@ class TrainingFlowMixin:
     # 无队长时是否拦开局（2026-10-31 用户口径：默认拦，2026-11-18 起不暴露成配置）。
     # 回归桩（FakeTask / DryRunTask）把它设成 False，否则空队长会触发「只跑已有局」闸门。
     NO_CAPTAIN_GUARD = True
+
+    # 未知页面连续多少拍没推进才停任务。2026-12-08 用户口径：3 拍太灵敏，
+    # 「购买了扭蛋」这类 2~3 秒自动消失的过场会被误判成卡死。
+    # 默认操作间隔 0.3 秒/拍 → 10 拍约 3 秒，够过场消失，又不至于卡太久。
+    UNKNOWN_STOP_TICKS = 10
 
     def input_blocked(self):
         """输入层每一下动作前会问一次：现在该不该动手（True = 别动）。
@@ -305,8 +321,7 @@ class TrainingFlowMixin:
         # 见 flow.stuck_takeover。
         self.reset_day_home()
         self._sig_changed_at = time.time()
-        last_sig = None                # 只用于 unknown 存证限流 + 上面那 3 秒判据
-        self._last_dump = 0.0
+        last_sig = None                # 只用于上面那 3 秒判据
 
         while max_steps is None or self._steps < max_steps:
             # 业务侧主动喊停（例如指定队长不在池子里）：下一拍就退出，不再往下点。
@@ -377,7 +392,7 @@ class TrainingFlowMixin:
             # 同一天计数器：读到新日期就归零（用户口径：「日期更新以后计数器重置」）
             self.day_counter_step(texts)
 
-            # 界面指纹：同一页面每拍都一样；用于 ①「3 秒无响应」判据 ② unknown 存证限流
+            # 界面指纹：用于「点击后没变化」和「点了多久没响应」两条看门狗
             sig = self._signature(texts)
             changed = sig != last_sig
             if changed:
@@ -415,13 +430,14 @@ class TrainingFlowMixin:
                 self.dump_debug(texts, f"nochange{self._no_change}", frame)
                 self.log_warning(
                     f"连续 {self._no_change} 次点击界面没变化（上次动作：{self._last_state}）"
-                    f"→ 已存证（本局 debug/），点击屏幕中央重试")
+                    f"→ 已存证（本局 debug/），等待重读")
                 if self._stuck_rounds >= 3:
                     self.log_error("已经 3 轮「点不动」→ 停止任务，避免一直卡在同一界面")
+                    self.ui_note("识别", "点击后界面 3 轮没变化，二次存证，任务停止", "停止")
                     return False
-                self.click(int(self.width * 0.5), int(self.height * 0.5), after_sleep=interval)
+                # 不再点屏幕中央重试：只等下一拍重读，3 轮仍不动就停。
                 self._no_change = 0
-                self._sig_after_click = sig
+                self.sleep(interval)
                 continue
 
             # ---- 队长/流派还没定 → 先专心认队长，不做别的 ----
@@ -460,22 +476,36 @@ class TrainingFlowMixin:
                 continue
 
             if self._handle_any(texts, frame):
+                self._unknown_key = None
+                self._unknown_count = 0
                 self.sleep(interval)
                 continue
 
-            # ---- 兜底：不认识的界面也**让流程继续走**，不要卡死 ----
-            # 存证限流：同一段时间最多 5 秒存一张，避免动画期间刷出几十张图
-            if changed and time.monotonic() - self._last_dump > 5:
+            # ---- 兜底：不认识的界面（2026-12-08 用户口径）----
+            # 不点屏幕中央、也不立刻写 unknown：
+            #   ① 先点「最大的非按钮文字」（标题）试一下推进；
+            #   ② 页面变了 = 只是过场（结算/奖励页），计数归零，不留证据；
+            #   ③ 同一个锚点连续 UNKNOWN_STOP_TICKS 拍还在：写 unknown + 停任务。
+            # 计数只看锚点文字，不看整页指纹——顶栏数字每拍都在闪，指纹停不下来。
+            # 2026-12-08 实跑：「购买了扭蛋」提示 3 拍（约 0.9 秒）内没消失就误停，
+            # 改成 10 拍（约 3 秒）。
+            anchor = self._unknown_anchor(texts)
+            key = anchor.name.strip() if anchor is not None else ""
+            if key != getattr(self, "_unknown_key", None):
+                self._unknown_key = key
+                self._unknown_count = 0
+            self._unknown_count = getattr(self, "_unknown_count", 0) + 1
+            if self._unknown_count >= self.UNKNOWN_STOP_TICKS:
                 self.dump_unknown(texts, "unknown")
-                self._last_dump = time.monotonic()
-                self.log_warning("没见过这个界面 → 已存证，点一下继续")
-
-            # 兜底点击也要参与「点 3 次没变化」检测，否则不认识的界面
-            # 会一直静默点中央，既不 debug 也不停（2026-10-26 公园详情页踩过）。
-            self._sig_after_click = sig
-            self._last_state = "unknown"
-            # 点画面中央：对话页能推进、空白处能关弹窗、大部分过场也吃这一下
-            self.click(int(self.width * 0.5), int(self.height * 0.5), after_sleep=interval)
+                self.ui_note("识别", f"未知页面连续 {self.UNKNOWN_STOP_TICKS} 拍没有推进，"
+                                    "已存证，任务停止", "停止")
+                self.log_error(f"未知页面连续 {self.UNKNOWN_STOP_TICKS} 拍没推进"
+                               " → 存证并停止任务")
+                return False
+            if anchor is not None:
+                self.click_box(anchor, after_sleep=interval)
+            else:
+                self.sleep(interval)
 
         self.log_warning(f"达到最大操作数 {max_steps}，停止")
         return False
@@ -503,6 +533,10 @@ class TrainingFlowMixin:
         self._no_change = 0
         self._sig_after_click = None
         self._stuck_rounds = 0
+        # 兜底存证的去重集合（每局清）：识别失败的 debug 包每局每 tag 只留一份
+        self._debug_dumped = set()
+        self._unknown_key = None
+        self._unknown_count = 0
         # 卡住判据的计数器（同一天在休息室/校门口点了几下）：换局必须清，
         # 否则上一局攒到 90 多次的计数会带进新的一局，开局就误判「卡住」
         self.reset_day_home()
@@ -801,11 +835,31 @@ class TrainingFlowMixin:
         坑（2026-10-26）：之前把坐标也算进指纹，动画/滚动时文字位置抖动 20px 就变，
         结果每一拍都被当成"新界面"。
 
-        现在它**只用于 unknown 存证限流**（同一页面 5 秒最多存一张）。
-        卡住判据已经改成「同一天攒了多少」（`day_stuck_step`）：顶栏数字/星标每拍都在闪，
+        现在它用于两处：①「点击后没变化」判据（`_sig_after_click`）；
+        ② 卡住看门狗的「界面有没有变」（`_sig_changed_at`）。
+        卡住另有一条「同一天攒了多少」（`day_stuck_step`）：顶栏数字/星标每拍都在闪，
         指纹一直在变，靠它判卡死只会永远判不出来。
         """
         return hash("|".join(sorted(t.name for t in texts)))
+
+    #: 未知页面「试一下推进」时排除的按钮词——只点标题/正文，不点可能是按钮的文字
+    UNKNOWN_BUTTON_WORDS = ("下一步", "关闭", "确定", "继续", "领取", "返回",
+                            "开始", "购买", "取消", "跳过", "前往", "进入",
+                            "退出", "放弃", "领取奖励")
+
+    def _unknown_anchor(self, texts):
+        """未知页面上用于「试一下推进」的文字：最大的非按钮文本。
+
+        顶栏的日期/专注/零用钱不是推进控件（2026-12-08 买扭蛋提示页
+        把 `44/130` 当锚点连点了两下），按 y 坐标排除顶栏。
+        """
+        cands = [t for t in texts
+                 if len(t.name.strip()) >= 2
+                 and (t.y + t.height / 2) / self.height >= 0.12
+                 and not any(w in t.name for w in self.UNKNOWN_BUTTON_WORDS)]
+        if not cands:
+            return None
+        return max(cands, key=lambda t: len(t.name.strip()))
 
     # ---------- 点击流水 ----------
 
@@ -1170,6 +1224,9 @@ class TrainingFlowMixin:
         try:
             if not handler(self, texts):
                 return False
+        except TaskDisabledException:
+            # 识别失败兜底要求停任务：必须穿透，不能被这里的 catch-all 吃掉
+            raise
         except Exception as e:
             self.log_error(f"{handler.__name__} 异常: {type(e).__name__}: {e}")
             return True  # 吞掉这一拍，避免同一异常反复刷屏
@@ -1230,15 +1287,18 @@ class TrainingFlowMixin:
             notify=True)
         return True
 
-    def _ui_event(self, handler, texts=None):
+    def _ui_event(self, handler, texts=None, detail=None, event=None):
         """把本拍命中的 handler 写进 info，供「监控」页显示。
 
-        只写三个键：action（当前动作）、style（流派）、timeline（最近动作）。
+        只写三个键：action（当前动作）、style（流派）、timeline（最近事件）。
         不参与业务逻辑，写失败也不影响流程。
 
         时间线的 `detail` 是**本拍识别到的文字**（`summary_texts`），
         看得到「当时屏幕上有什么」，比只写 handler 名好复盘；
         步数/全名另存 `step` / `handler`（UI 暂不显示，排障时用）。
+
+        `detail` / `event` 传了就用传的（handler 自己算好评分再写一条）；
+        不传时只有 `TIMELINE_EVENT_NAMES` 里声明过的一次性节点才记。
         """
         try:
             info = getattr(self, "info", None)
@@ -1252,13 +1312,17 @@ class TrainingFlowMixin:
             # 这才是脚本实际在跑的流派（旧版写「未定」，监控页就看不到真实值）
             info["style"] = self.style
             info["style_known"] = self.style_known
+            # 只记一次性节点：没声明 event 名的每拍页面一律不写（只更新「当前动作」）
+            if detail is None and handler.__name__ not in TIMELINE_EVENT_NAMES:
+                return
+            area = event or TIMELINE_EVENT_NAMES.get(handler.__name__, area)
             events = info.get("timeline")
             if not isinstance(events, list):
                 events = []
             events.insert(0, {
                 "time": time.strftime("%H:%M:%S"),
                 "event": area,
-                "detail": summary_texts(texts),
+                "detail": detail if detail is not None else summary_texts(texts),
                 "result": "成功",
                 "step": self._steps,
                 "handler": name,

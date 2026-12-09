@@ -334,7 +334,7 @@ runtime，reload_tasks 只刷新已注册任务模块。
      流派被写成训练流；
   2. 取消勾选时 `set_captain("")` 因为「配置本来就是空」被当成「没变化」而跳过，
      变量没被清、旧流派一直留着。
-- 修法（`src/ui/monitor_view.py` / `src/ui/MonitorTab.py`）：
+- 修法（`src/ui/monitor_kit_view.py` / `src/ui/MonitorTab.py`）：
   - 勾选框建出来就 `setChecked(False)`，状态**只由配置里的队长名决定**
     （`_sync_captain` 回填）；
   - 取消勾选 → 清 config **和** 运行期 `_style`（`reset_style()`），

@@ -20,6 +20,9 @@
 
 MIN_SCORE = 0.5
 
+# live 与离线共用同一个缩放上限（见 src/ocr_tuning.py 的对比数据）。
+from src.ocr_tuning import DET_LIMIT_SIDE_LEN  # noqa: E402
+
 _ENGINE = None
 
 
@@ -29,7 +32,9 @@ def engine():
     if _ENGINE is None:
         from onnxocr.onnx_paddleocr import ONNXPaddleOcr
 
-        _ENGINE = ONNXPaddleOcr(use_angle_cls=False, use_openvino=True, show_log=False)
+        _ENGINE = ONNXPaddleOcr(use_angle_cls=False, use_openvino=True,
+                                show_log=False,
+                                det_limit_side_len=DET_LIMIT_SIDE_LEN)
     return _ENGINE
 
 

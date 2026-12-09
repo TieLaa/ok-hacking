@@ -4,6 +4,7 @@
 禁止在这里 import TrainingTask（循环依赖），需要类时用 handler.__name__ 判断。
 """
 
+import time
 
 from src.tasks.ui import labels
 
@@ -67,33 +68,18 @@ class PopupHandlers:
 
         「点击屏幕继续」类过场交给 handle_tap_to_continue（点那行字）。
         """
-        # 「点击屏幕继续」：**点那行字本身**（用户 2026-10-28：MVP 页点屏幕正中
-        # 没反应）。同一画面第二拍还是这页，才退回点屏幕中央（训练日开场的
-        # 「新目标」弹窗是整屏可点，点文字可能被下面的按钮挡住）。
-        hint = self.match_text(texts, labels.TAP_TO_CONTINUE)
-        if hint is not None:
-            sig = frozenset(t.name.strip() for t in texts)
-            if getattr(self, "_tap_sig", None) == sig:
-                self._tap_count = getattr(self, "_tap_count", 1) + 1
-            else:
-                self._tap_sig, self._tap_count = sig, 1
-            if self._tap_count <= 1:
-                self.click_box(hint, after_sleep=0.4)
-                self.log_info(f"弹窗：点击屏幕继续（点文字 "
-                              f"@{hint.x + hint.width // 2},{hint.y + hint.height // 2}）")
-            else:
-                self._tap_count = 0
-                self.click(int(self.width * 0.5), int(self.height * 0.4), after_sleep=0.4)
-                self.log_info("弹窗：点击屏幕继续（文字没反应，改点中央）")
+        # 「点击屏幕继续」：点那行字本身；同一画面第二拍走统一兜底
+        # （存证 → 重读 → 停），不再点屏幕中央。
+        if self.tap_hint_advance(texts):
             return True
         # 训练后的过场动画（2026-10-27 用户截图）：「球队经理的帮助！」+ 经理立绘，
         # 点屏幕任意位置继续。以前没人认领 → 走 unknown 兜底 + 每 3 秒存证一张。
         # **必须排除加强训练页**：那页左上角也写着「球队经理的帮助」，
         # 而它有真正的二选一卡（handle_boost_training 处理），不能被这里点掉。
-        if (self.match_text(texts, "球队经理的帮助") is not None
-                and self.match_text(texts, "加强训练") is None):
-            self.click(int(self.width * 0.5), int(self.height * 0.5), after_sleep=0.5)
-            self.log_info("过场：球队经理的帮助")
+        if (title := self.match_text(texts, "球队经理的帮助")) is not None \
+                and self.match_text(texts, "加强训练") is None:
+            self.click_box(title, after_sleep=0.5)
+            self.log_info("过场：点「球队经理的帮助」文字")
             return True
         target = self.match_text(texts, ("今日不再提示", "关闭"))
         if target:
@@ -138,15 +124,34 @@ class PopupHandlers:
         self.log_info(f"公告页：点右上角关闭 @({x},{y})")
         return True
 
+    def _spin_if_visible(self, texts):
+        """看到「转一转」就点；返回是否点到了（兜底重读也用这一份）。"""
+        target = self.match_text(texts, "转一转")
+        if target is None:
+            return False
+        self.click_box(target, after_sleep=1.2)
+        self.log_info("抽奖：转一转")
+        return True
+
     def handle_draw(self, texts):
         """大厅「幸运大抽奖」转盘：点「转一转」抽一次，结果交给弹窗处理。"""
         if self.match_text(texts, ("幸运大抽奖", "普通技能", "强力技能")) is None:
             return False
-        target = self.match_text(texts, "转一转")
-        if target is not None:
-            self.click_box(target, after_sleep=1.2)
-            self.log_info("抽奖：转一转")
-        else:
-            self.click(int(self.width * 0.5), int(self.height * 0.8), after_sleep=1.0)
-            self.log_info("抽奖：点结果继续")
+        if self._spin_if_visible(texts):
+            self._draw_wait_since = 0.0
+            return True
+        # 找不到按钮：多半转盘还在转。不点猜测位置；5 秒还没有就存证 + 停。
+        now = time.monotonic()
+        since = getattr(self, "_draw_wait_since", 0.0)
+        if not since:
+            self._draw_wait_since = since = now
+        if now - since >= 5.0:
+            self._draw_wait_since = 0.0
+            self.blind_fallback(
+                texts, "draw_no_spin",
+                finder=lambda t: (self._spin_if_visible(t)
+                                  or self.match_text(
+                                      t, ("幸运大抽奖", "普通技能", "强力技能")) is None))
+            return True
+        self.sleep(0.5)
         return True

@@ -1,0 +1,942 @@
+"""监控页渲染层（kit 版）：同一份 layout + data，用 `ok.ui.qt.kit` 画。
+
+分工：
+- 数据、定时器、动作全在 `MonitorTab`（本文件只接收 `update_data(data)`）；
+- 布局仍读 `configs/monitor_layout.json` 的 `sections`；
+- 不实现旧页的拖动分隔条（kit 版用固定比例）。
+
+区块、控件、更新逻辑和旧 qfluentwidgets 页一一对位，只换成 kit/native Qt；
+旧页已于 2026-12-08 删除。
+"""
+
+from __future__ import annotations
+
+import os
+
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QIntValidator
+from PySide6.QtWidgets import (
+    QButtonGroup,
+    QCheckBox,
+    QFrame,
+    QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QProgressBar,
+    QPushButton,
+    QRadioButton,
+    QSizePolicy,
+    QVBoxLayout,
+    QWidget,
+)
+
+from ok.ui.qt.kit import Button, Card, ComboBox, Label, Switch
+from ok.util.file import get_relative_path
+
+from src.ui.MonitorTab import (
+    ATTR_ICON_DIR,
+    ATTR_PANEL_ORDER,
+    GROUP,
+    MISSING,
+    MonitorActions,
+    _render,
+)
+
+# 旧页的 mRole → kit Label 的 role（只影响字号/颜色层级）
+ROLE = {
+    "kicker": "caption",
+    "heroText": "title",
+    "statKey": "caption",
+    "statValue": "display",
+    "statSuffix": "caption",
+    "scoreValue": "display",
+    "skillTag": "caption",
+    "skillValue": "body",
+    "skillGain": "caption",
+    "attrName": "secondary",
+    "attrValue": "strong",
+    "cardTitle": "section",
+    "rowLeft": "body",
+    "rowRight": "strong",
+    "hintText": "caption",
+    "connName": "strong",
+    "connMeta": "secondary",
+    "tlTime": "caption",
+    "tlEvent": "body",
+    "tlDetail": "secondary",
+    "tlResult": "strong",
+}
+
+STATE_COLOR = {
+    "running": "#4ecb8d",
+    "queued": "#f0a44a",
+    "paused": "#f0a44a",
+    "idle": "#6f6f6f",
+}
+
+
+class MonitorKitView(QWidget):
+    """按 layout 描述生成卡片树，并在 `update_data(data)` 时刷新。"""
+
+    def __init__(self, layout: dict, actions: MonitorActions | None = None,
+                 captains: dict | None = None,
+                 style_options: list[str] | None = None,
+                 parent: QWidget | None = None):
+        super().__init__(parent)
+        self.layout_spec = layout or {}
+        self.actions = actions or MonitorActions()
+        self.captains = captains or {}
+        self.style_options = list(style_options or [])
+
+        self._captain_check: QCheckBox | None = None
+        self._captain_combo: ComboBox | None = None
+        self._style_combo: ComboBox | None = None
+        self._btn_capture: QPushButton | None = None
+        self._btn_conn: QPushButton | None = None
+        self._conn_text: tuple[str, str] = ("开始", "暂停")
+        self._conn_state: str | None = None
+        self._switch_auto_save: Switch | None = None
+        self._btn_train: QPushButton | None = None
+        self._action_buttons: dict[str, tuple[QPushButton, str]] = {}
+        self._action_active: dict[str, bool] = {}
+        self._btn_stop: QPushButton | None = None
+        self._stop_visible: bool | None = None
+        self._check_score_stop: QCheckBox | None = None
+        self._edit_target: QLineEdit | None = None
+        self._check_stamina: QCheckBox | None = None
+        self._prep_radios: dict[str, QRadioButton] | None = None
+        self._prep_wait: QLabel | None = None
+        self._syncing_prep = False
+        self._syncing_extras = False
+        self._train_text: tuple[str, str] = ("开始", "暂停")
+        self._train_state: str | None = None
+        self._score_value: QLabel | None = None
+        self._skill_labels: dict = {}
+        self._skill_gain: QLabel | None = None
+        self._attr_labels: dict = {}
+        self._last_captain = ""
+        self._last_valid_index = 0
+        self._syncing_captain = False
+        self._syncing_style = False
+        self._last_valid_style_index = 0
+        self._callbacks: list = []
+        self._bindings: list[tuple[QLabel, str, str | None]] = []
+        self._timeline_box: QVBoxLayout | None = None
+        self._timeline_spec: dict = {}
+        self._stat_bars: dict[str, QProgressBar] = {}
+        self._dot: QLabel | None = None
+
+        self.setObjectName("monitorKitRoot")
+        self.vBox = QVBoxLayout(self)
+        self.vBox.setContentsMargins(0, 0, 0, 0)
+        self.vBox.setSpacing(12)
+        self.vBox.setAlignment(Qt.AlignmentFlag.AlignTop)
+
+        # 目标分输入防抖：打字停 0.5 秒落盘（与旧页一致）
+        self._target_timer = QTimer(self)
+        self._target_timer.setSingleShot(True)
+        self._target_timer.setInterval(500)
+        self._target_timer.timeout.connect(self._on_target_edited)
+
+        self._build()
+
+    # ---------- 构建 ----------
+
+    def _build(self):
+        for section in self.layout_spec.get("sections", []):
+            if section.get("_hidden"):
+                continue
+            kind = section.get("type")
+            if kind == "connection":
+                self._build_connection(section)
+            elif kind == "hero":
+                self._build_hero(section)
+            elif kind == "cards":
+                self._build_cards(section)
+            elif kind == "captain":
+                self._build_captain(section)
+            elif kind == "timeline":
+                self._build_timeline(section)
+
+    def _card(self, height: int | None = None) -> Card:
+        card = Card()
+        if height:
+            card.setFixedHeight(int(height))
+        return card
+
+    def _label(self, text: str = "", role: str = "") -> QLabel:
+        return Label(text, ROLE.get(role, "body"))
+
+    def _bind(self, label: QLabel, template: str, fallback: str | None = None):
+        self._bindings.append((label, template, fallback))
+        return label
+
+    def _keep(self, callback):
+        """保住槽的强引用（PySide6 对 lambda 只持弱引用）。"""
+        self._callbacks.append(callback)
+        return callback
+
+    def _button(self, text, handler, height=28, tooltip=None, min_width=None):
+        btn = Button(text, variant="secondary", size="small")
+        btn.setFixedHeight(height)
+        if min_width:
+            btn.setMinimumWidth(min_width)
+        if tooltip:
+            btn.setToolTip(tooltip)
+        btn.clicked.connect(self._keep(lambda _checked=False, h=handler: h()))
+        return btn
+
+    def _make_primary(self, text, handler, height=30, icon_name=None):
+        btn = Button(text, icon=icon_name, variant="primary", size="small")
+        btn.setFixedHeight(height)
+        btn.clicked.connect(self._keep(lambda _checked=False, h=handler: h()))
+        return btn
+
+    def _make_icon_button(self, icon_name, handler, size=30, tooltip=None):
+        btn = Button("", icon=icon_name, variant="primary", size="small")
+        btn.setFixedSize(int(size), int(size))
+        if tooltip:
+            btn.setToolTip(tooltip)
+        btn.clicked.connect(self._keep(lambda _checked=False, h=handler: h()))
+        return btn
+
+    def _attr_icon(self, name: str, width: int = 18):
+        path = get_relative_path(os.path.join(ATTR_ICON_DIR, f"{name}.png"))
+        if not os.path.exists(path):
+            return None
+        from PySide6.QtGui import QPixmap
+        pix = QPixmap(path)
+        if pix.isNull():
+            return None
+        height = max(1, round(width * pix.height() / max(1, pix.width())))
+        label = QLabel()
+        label.setPixmap(pix.scaled(width, height, Qt.AspectRatioMode.KeepAspectRatio,
+                                   Qt.TransformationMode.SmoothTransformation))
+        label.setFixedSize(width, height)
+        return label
+
+    # ---------- 各区块 ----------
+
+    def _build_connection(self, spec: dict):
+        card = self._card(spec.get("height", 54))
+        lay = QHBoxLayout(card)
+        lay.setContentsMargins(16, 0, 16, 0)
+        lay.setSpacing(10)
+
+        self._dot = QLabel("●")
+        self._dot.setFixedWidth(16)
+        self._dot.setStyleSheet(f"color:{STATE_COLOR['idle']};")
+        lay.addWidget(self._dot)
+
+        lay.addWidget(self._bind(self._label("", "connName"),
+                                 spec.get("title", "{device_title}")))
+        lay.addWidget(self._bind(self._label("", "connMeta"),
+                                 spec.get("meta", "{device_meta}")))
+        lay.addStretch(1)
+
+        if spec.get("show_capture", False):
+            self._btn_capture = self._button(
+                spec.get("capture_text", "开始截图"), self._slot_capture,
+                tooltip="等同「截图方式」页的截图按钮")
+            lay.addWidget(self._btn_capture)
+
+        if spec.get("show_run", True):
+            self._conn_text = (spec.get("run_text", "启动"),
+                               spec.get("stop_text", "停止"))
+            self._btn_conn = self._make_primary(
+                self._conn_text[0], self._slot_run, icon_name="play")
+            self._btn_conn.setToolTip(
+                "执行器总开关（等价起始页的【开始(F9)】）：开始 = 连接并启动执行器；暂停 = 暂停执行器")
+            lay.addWidget(self._btn_conn)
+
+        lay.addWidget(self._button("重新检测", self._slot_refresh))
+        self.vBox.addWidget(card)
+
+    def _build_hero(self, spec: dict):
+        card = self._card(spec.get("height", 176))
+        lay = QHBoxLayout(card)
+        lay.setContentsMargins(16, 16, 16, 16)
+        lay.setSpacing(20)
+
+        left = QVBoxLayout()
+        left.setSpacing(6)
+        head_row = QHBoxLayout()
+        head_row.setSpacing(10)
+        head_row.addWidget(self._label(spec.get("kicker", "当前进度"), "kicker"))
+        head_row.addWidget(self._bind(
+            self._label("", "heroText"),
+            spec.get("title", "第 {week} 周 {day}"), spec.get("fallback")))
+        head_row.addStretch(1)
+        left.addLayout(head_row)
+
+        stats = QHBoxLayout()
+        stats.setSpacing(28)
+        for stat in spec.get("stats", []):
+            box = QVBoxLayout()
+            box.setSpacing(3)
+            box.addWidget(self._label(stat.get("label", ""), "statKey"))
+            value_row = QHBoxLayout()
+            value_row.setSpacing(2)
+            value = self._label("", "statValue")
+            value_row.addWidget(self._bind(value, stat.get("value", "")))
+            if stat.get("suffix"):
+                value_row.addWidget(self._bind(
+                    self._label("", "statSuffix"), stat["suffix"]), 0,
+                    Qt.AlignmentFlag.AlignBottom)
+            box.addLayout(value_row)
+            if stat.get("bar"):
+                bar = QProgressBar()
+                bar.setRange(0, 100)
+                bar.setValue(0)
+                bar.setTextVisible(False)
+                bar.setFixedHeight(6)
+                bar.setFixedWidth(int(stat.get("bar_width", 150)))
+                self._stat_bars[stat.get("bar_key", stat.get("label", "bar"))] = bar
+                box.addWidget(bar)
+            box.addStretch(1)
+            stats.addLayout(box)
+        stats.addStretch(1)
+        left.addLayout(stats)
+        left.addStretch(1)
+
+        left_box = QWidget()
+        left_box.setLayout(left)
+        left_box.setMinimumWidth(int(spec.get("left_min_width", 280)))
+
+        right = QVBoxLayout()
+        right.setSpacing(8)
+        head = QHBoxLayout()
+        head.setSpacing(10)
+        head.addWidget(self._label(spec.get("score_label", "分数预测"), "kicker"))
+        self._score_value = self._label("", "scoreValue")
+        head.addWidget(self._score_value)
+        head.addSpacing(16)
+        for key, text in (("color", "彩"), ("gold", "金"), ("white", "白")):
+            head.addWidget(self._label(text, "skillTag"))
+            value = self._label("", "skillValue")
+            head.addWidget(value)
+            self._skill_labels[key] = value
+            head.addSpacing(4)
+        self._skill_gain = self._label("", "skillGain")
+        head.addWidget(self._skill_gain)
+        head.addStretch(1)
+        right.addLayout(head)
+
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(22)
+        grid.setVerticalSpacing(4)
+        for idx, name in enumerate(spec.get("attrs") or ATTR_PANEL_ORDER):
+            cell = QHBoxLayout()
+            cell.setSpacing(6)
+            attr_icon = self._attr_icon(name)
+            if attr_icon is not None:
+                cell.addWidget(attr_icon, 0, Qt.AlignmentFlag.AlignVCenter)
+            cell.addWidget(self._label(name, "attrName"))
+            cell.addStretch(1)
+            value = self._label("", "attrValue")
+            cell.addWidget(value)
+            self._attr_labels[name] = value
+            holder = QWidget()
+            holder.setLayout(cell)
+            grid.addWidget(holder, idx % 3, idx // 3)
+        right.addLayout(grid)
+        right.addStretch(1)
+
+        right_box = QWidget()
+        right_box.setLayout(right)
+        # 旧页是 setFixedWidth(232)：qfluentwidgets 字号小，正好塞得下；
+        # kit 的字宽一点，固定宽度会把 4 位属性值/分数截断。
+        # 用最小宽度 + 让布局按内容撑开，不改 layout JSON 里的 right_width。
+        right_box.setMinimumWidth(int(spec.get("right_width", 232)))
+
+        lay.addWidget(left_box, 1)
+        lay.addWidget(right_box)
+        self.vBox.addWidget(card)
+
+    def _build_captain(self, spec: dict):
+        card = self._card(spec.get("height", 54))
+        lay = QHBoxLayout(card)
+        lay.setContentsMargins(16, 0, 16, 0)
+        lay.setSpacing(10)
+
+        self._captain_check = QCheckBox(spec.get("label", "指定队长"))
+        self._captain_check.setChecked(False)
+        lay.addWidget(self._captain_check)
+
+        combo = ComboBox()
+        combo.setMinimumWidth(int(spec.get("combo_width", 220)))
+        for style, names in self.captains.items():
+            combo.addItem(f"── {style} ──", GROUP)
+            for name in names:
+                combo.addItem(name, name)
+        combo.setEnabled(False)
+        self._captain_combo = combo
+        lay.addWidget(combo)
+
+        if self.style_options:
+            lay.addWidget(self._label(spec.get("style_label", "指定流派"), "rowLeft"))
+            style_combo = ComboBox()
+            style_combo.setMinimumWidth(int(spec.get("style_width", 104)))
+            style_combo.addItem("── 未选择 ──", GROUP)
+            for option in self.style_options:
+                style_combo.addItem(option, option)
+            style_combo.setToolTip(
+                "训练逻辑按哪个流派跑。选队长时会自动带出该队长的流派；想换就改这里（立即生效）")
+            self._style_combo = style_combo
+            lay.addWidget(style_combo)
+
+        self._captain_check.setToolTip(
+            spec.get("hint", "取消勾选 = 不接开局，只跑已有局"))
+
+        if spec.get("show_auto_training", True):
+            self._train_text = (spec.get("start_text", "开始"),
+                                spec.get("pause_text", "暂停"))
+            self._btn_train = self._make_primary(
+                self._train_text[0], self._slot_train, icon_name="play")
+            self._btn_train.setToolTip(
+                "自动训练脚本开关：开始 / 暂停（没接上游戏时按【开始】会自动接入，"
+                "接入进度显示在第一栏【启动】按钮上）")
+            lay.addWidget(self._btn_train)
+
+            if spec.get("show_stop", True):
+                self._btn_stop = self._make_icon_button(
+                    "stop", self._slot_stop,
+                    size=int(spec.get("stop_size", 30)),
+                    tooltip="停止自动训练（＝任务卡的【停止】：停脚本，不断开游戏）")
+                self._btn_stop.setVisible(False)
+                self._stop_visible = False
+                lay.addWidget(self._btn_stop)
+
+        if spec.get("show_score_stop", True):
+            self._check_score_stop = QCheckBox("刷到目标分")
+            self._check_score_stop.setToolTip(
+                "勾上后反复练同一队长，直到一局结束的「训练评分」≥ 目标分才停"
+                "（复用多角色队列的提前终止；取消勾选 = 跑完一局就结束）")
+            self._check_score_stop.toggled.connect(self._on_score_stop)
+            lay.addWidget(self._check_score_stop)
+
+            self._edit_target = QLineEdit()
+            self._edit_target.setPlaceholderText("目标分")
+            self._edit_target.setFixedWidth(int(spec.get("target_width", 96)))
+            self._edit_target.setClearButtonEnabled(True)
+            self._edit_target.setValidator(QIntValidator(0, 99999))
+            self._edit_target.setToolTip("训练评分达到这个数就停止（勾选「刷到目标分」后生效）")
+            self._edit_target.textEdited.connect(self._on_target_typed)
+            self._edit_target.editingFinished.connect(self._on_target_edited)
+            lay.addWidget(self._edit_target)
+
+        if spec.get("show_stamina_toggle", True):
+            self._check_stamina = QCheckBox("允许吃专注药")
+            self._check_stamina.setToolTip(
+                "勾上：专注低于开一局所需 30 时自动喝饮料（+30/+60，绝不花钻石）；\n"
+                "取消勾选：专注不足时点「取消」并停止自动训练，绝不喝药/钻石")
+            self._check_stamina.toggled.connect(self._on_stamina_toggle)
+            lay.addWidget(self._check_stamina)
+
+        lay.addStretch(1)
+
+        combo.currentIndexChanged.connect(self._on_captain_index)
+        self._captain_check.toggled.connect(self._on_captain_check)
+        if self._style_combo is not None:
+            self._style_combo.currentIndexChanged.connect(self._on_style_index)
+
+        if not self.captains:
+            combo.setEnabled(False)
+            self._captain_check.setEnabled(False)
+
+        self.vBox.addWidget(card)
+
+    def _build_cards(self, spec: dict):
+        row = QHBoxLayout()
+        row.setSpacing(12)
+        for item in spec.get("items", []):
+            if item.get("_hidden"):
+                continue
+            if item.get("id") == "prep":
+                row.addWidget(self._build_prep(spec, item), 1)
+                continue
+            card = self._card(spec.get("height", 126))
+            lay = QVBoxLayout(card)
+            lay.setContentsMargins(16, 14, 16, 10)
+            lay.setSpacing(0)
+            if item.get("title"):
+                lay.addWidget(self._label(item["title"], "cardTitle"))
+                lay.addSpacing(4)
+            for row_spec in item.get("rows", []):
+                row_frame = QFrame()
+                row_lay = QHBoxLayout(row_frame)
+                row_lay.setContentsMargins(0, 5, 0, 5)
+                row_lay.setSpacing(8)
+                row_lay.addWidget(self._label(row_spec[0], "rowLeft"))
+                row_lay.addStretch(1)
+                right = self._label("", "rowRight")
+                if len(row_spec) > 1:
+                    row_lay.addWidget(self._bind(right, row_spec[1]))
+                else:
+                    row_lay.addWidget(right)
+                lay.addWidget(row_frame)
+            for ctrl in item.get("controls", []):
+                row_frame = QFrame()
+                row_lay = QHBoxLayout(row_frame)
+                row_lay.setContentsMargins(0, 5, 0, 5)
+                row_lay.setSpacing(8)
+                row_lay.addWidget(self._label(ctrl.get("label", ""), "rowLeft"))
+                row_lay.addStretch(1)
+                kind = ctrl.get("type")
+                if kind == "switch":
+                    holder = QHBoxLayout()
+                    holder.setSpacing(6)
+                    hint = self._label("关", "hintText")
+                    switch = Switch()
+                    switch.toggled.connect(
+                        lambda checked, lb=hint: lb.setText("开" if checked else "关"))
+                    if ctrl.get("tooltip"):
+                        switch.setToolTip(ctrl["tooltip"])
+                    if ctrl.get("action") == "auto_save":
+                        self._switch_auto_save = switch
+                        switch.toggled.connect(self._slot_auto_save)
+                    holder.addWidget(hint)
+                    holder.addWidget(switch)
+                    row_lay.addLayout(holder)
+                elif kind == "button":
+                    action = ctrl.get("action") or ""
+                    text = ctrl.get("text", "开始")
+                    btn = self._make_primary(text, self._handler_for(action), height=28)
+                    if ctrl.get("tooltip"):
+                        btn.setToolTip(ctrl["tooltip"])
+                    if action:
+                        self._action_buttons[action] = (btn, text)
+                    row_lay.addWidget(btn)
+                lay.addWidget(row_frame)
+            row.addWidget(card, 1)
+        self.vBox.addLayout(row)
+
+    def _build_prep(self, spec: dict, item: dict):
+        card = self._card(spec.get("height", 160))
+        lay = QVBoxLayout(card)
+        lay.setContentsMargins(14, 12, 14, 10)
+        lay.setSpacing(0)
+
+        head = QHBoxLayout()
+        head.addWidget(self._label(item.get("title", "准备页模式"), "cardTitle"))
+        head.addStretch(1)
+        head.addWidget(self._label("队友/笔记/器材", "hintText"))
+        lay.addLayout(head)
+        lay.addSpacing(4)
+
+        self._prep_radios = {}
+        group = QButtonGroup(card)
+        group.setExclusive(True)
+        tags = {"自动选择": "默认", "半自动": "等人", "预配置": "阶段1占位"}
+        for mode in item.get("options", ["自动选择", "半自动", "预配置"]):
+            row = QHBoxLayout()
+            row.setContentsMargins(0, 5, 0, 5)
+            row.setSpacing(6)
+            radio = QRadioButton(mode)
+            radio.setToolTip(self._prep_tooltip(mode))
+            if mode == "预配置":
+                radio.setEnabled(False)
+            group.addButton(radio)
+            self._prep_radios[mode] = radio
+            radio.toggled.connect(
+                lambda checked, m=mode: self._on_prep_mode(m, checked))
+            row.addWidget(radio)
+            row.addStretch(1)
+            row.addWidget(self._label(tags.get(mode, ""), "hintText"))
+            if mode == "预配置":
+                btn = self._button("配置", lambda: None, height=22,
+                                   tooltip="阶段 1 暂未实现（先留接口）")
+                btn.setEnabled(False)
+                row.addWidget(btn)
+            lay.addLayout(row)
+
+        wait = self._label("", "hintText")
+        wait.setStyleSheet("color:#f0a44a;")
+        wait.setVisible(False)
+        self._prep_wait = wait
+        lay.addWidget(wait)
+        lay.addStretch(1)
+        return card
+
+    @staticmethod
+    def _prep_tooltip(mode):
+        return {
+            "自动选择": "进页面直接点「自动选择」",
+            "半自动": "有空位停下来等你选，填满后自动下一步",
+            "预配置": "按队伍表选人（阶段 1 暂未实现，等同自动选择）",
+        }.get(mode, "")
+
+    def _build_timeline(self, spec: dict):
+        card = self._card()
+        card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        lay = QVBoxLayout(card)
+        lay.setContentsMargins(16, 14, 16, 12)
+        lay.setSpacing(0)
+        lay.addWidget(self._label(spec.get("title", "最近事件"), "cardTitle"))
+        lay.addSpacing(6)
+        box = QVBoxLayout()
+        box.setSpacing(7)
+        lay.addLayout(box)
+        lay.addStretch(1)
+        self._timeline_box = box
+        self._timeline_spec = spec
+        self.vBox.addWidget(card, 1)
+
+    # ---------- 槽 ----------
+
+    def _slot_capture(self):
+        self.actions.toggle_capture()
+
+    def _slot_run(self):
+        self.actions.toggle_connection()
+
+    def _slot_refresh(self):
+        self.actions.refresh_connection()
+
+    def _slot_trial(self):
+        self.actions.toggle_trial()
+
+    def _slot_national_cup(self):
+        self.actions.toggle_national_cup()
+
+    def _slot_train(self):
+        self.actions.toggle_auto_training()
+
+    def _slot_stop(self):
+        self.actions.stop_auto_training()
+
+    def _slot_auto_save(self, checked):
+        self.actions.set_auto_save(bool(checked))
+
+    def _handler_for(self, action):
+        return {"national_cup": self._slot_national_cup,
+                "trial": self._slot_trial}.get(action, lambda: None)
+
+    def _on_score_stop(self, checked: bool):
+        if self._syncing_extras:
+            return
+        self.actions.set_score_stop(checked)
+
+    def _on_target_typed(self, _text: str):
+        if self._syncing_extras:
+            return
+        self._target_timer.start()
+
+    def _on_target_edited(self):
+        if self._target_timer.isActive():
+            self._target_timer.stop()
+        if self._syncing_extras or self._edit_target is None:
+            return
+        text = self._edit_target.text().strip()
+        self.actions.set_score_target(int(text) if text.isdigit() else 0)
+
+    def _on_stamina_toggle(self, checked: bool):
+        if self._syncing_extras:
+            return
+        self.actions.set_stamina_allowed(checked)
+
+    def _on_prep_mode(self, mode: str, checked: bool):
+        if self._syncing_prep or not checked:
+            return
+        self.actions.set_prep_mode(mode)
+
+    # ---------- 队长 / 流派 ----------
+
+    def _first_captain(self) -> str:
+        for names in self.captains.values():
+            if names:
+                return names[0]
+        return ""
+
+    def _index_of(self, name: str) -> int:
+        combo = self._captain_combo
+        if combo is None or not name:
+            return -1
+        for i in range(combo.count()):
+            if combo.itemData(i) == name:
+                return i
+        try:
+            from src.tasks.ui.labels import name_matches
+        except Exception:  # noqa: BLE001
+            return -1
+        for i in range(combo.count()):
+            data = combo.itemData(i)
+            if isinstance(data, str) and data != GROUP and name_matches(name, data):
+                return i
+        return -1
+
+    def _select_index(self, index: int):
+        if self._captain_combo is None or index < 0:
+            return
+        self._syncing_captain = True
+        try:
+            self._captain_combo.setCurrentIndex(index)
+        finally:
+            self._syncing_captain = False
+
+    def _combo_name(self) -> str:
+        combo = self._captain_combo
+        if combo is None:
+            return ""
+        data = combo.itemData(combo.currentIndex())
+        return str(data) if isinstance(data, str) and data != GROUP else ""
+
+    def _on_captain_check(self, checked: bool):
+        if self._syncing_captain:
+            return
+        combo = self._captain_combo
+        if not checked:
+            if combo is not None:
+                combo.setEnabled(False)
+            self.actions.set_captain("", memory=self._last_captain or self._combo_name())
+            return
+        if combo is not None:
+            combo.setEnabled(True)
+        name = self._combo_name() or self._last_captain or self._first_captain()
+        if name:
+            index = self._index_of(name)
+            if index >= 0:
+                self._last_valid_index = index
+                self._select_index(index)
+            self.actions.set_captain(name)
+
+    def _on_captain_index(self, index: int):
+        combo = self._captain_combo
+        if self._syncing_captain or combo is None:
+            return
+        data = combo.itemData(index)
+        if data == GROUP:
+            self._select_index(self._last_valid_index)
+            return
+        if data:
+            self._last_captain = str(data)
+            self._last_valid_index = index
+            self.actions.set_captain(str(data))
+
+    def _on_style_index(self, index: int):
+        combo = self._style_combo
+        if self._syncing_style or combo is None:
+            return
+        data = combo.itemData(index)
+        if data == GROUP:
+            self._select_style_index(self._last_valid_style_index)
+            return
+        if data:
+            self._last_valid_style_index = index
+            self.actions.set_style(str(data))
+
+    def _select_style_index(self, index: int):
+        combo = self._style_combo
+        if combo is None:
+            return
+        self._syncing_style = True
+        try:
+            combo.setCurrentIndex(max(0, index))
+        finally:
+            self._syncing_style = False
+
+    def _sync_style(self, choice: str):
+        combo = self._style_combo
+        if combo is None:
+            return
+        if combo.view().isVisible():
+            return
+        index = combo.findData(choice) if choice else -1
+        if index < 0:
+            index = 0
+        if index > 0:
+            self._last_valid_style_index = index
+        if combo.currentIndex() != index:
+            self._select_style_index(index)
+
+    def _sync_captain(self, name: str, memory: str = ""):
+        combo, check = self._captain_combo, self._captain_check
+        if combo is None or check is None:
+            return
+        if combo.view().isVisible():
+            return
+        checked = bool(name)
+        shown = name or memory
+        self._syncing_captain = True
+        try:
+            if check.isChecked() != checked:
+                check.setChecked(checked)
+            index = self._index_of(shown)
+            if index >= 0:
+                self._last_captain = shown
+                self._last_valid_index = index
+                if combo.currentIndex() != index:
+                    combo.setCurrentIndex(index)
+            elif not checked:
+                self._last_captain = ""
+            combo.setEnabled(checked)
+        finally:
+            self._syncing_captain = False
+
+    # ---------- 刷新 ----------
+
+    def update_data(self, data: dict):
+        for label, template, fallback in self._bindings:
+            text, complete = _render(template, data)
+            label.setText(text if complete or fallback is None else fallback)
+
+        for key, bar in self._stat_bars.items():
+            raw = data.get(key)
+            try:
+                bar.setValue(max(0, min(100, int(round(float(raw))))))
+            except (TypeError, ValueError):
+                bar.setValue(0)
+
+        state = data.get("state", "idle")
+        if self._dot is not None:
+            self._dot.setStyleSheet(f"color:{STATE_COLOR.get(state, STATE_COLOR['idle'])};")
+
+        if self._timeline_box is not None:
+            self._fill_timeline(data.get("timeline") or [])
+
+        if self._captain_check is not None:
+            self._sync_captain(data.get("captain") or "",
+                               data.get("captain_memory") or "")
+        self._sync_style(data.get("style_choice") or "")
+        self._sync_run_button(data)
+        self._sync_switches(data)
+        self._sync_action_buttons(data)
+        self._sync_score(data)
+        self._sync_prep(data)
+
+    def _sync_prep(self, data: dict):
+        if self._prep_radios:
+            current = data.get("prep_mode") or "自动选择"
+            self._syncing_prep = True
+            try:
+                for mode, radio in self._prep_radios.items():
+                    radio.setChecked(mode == current)
+            finally:
+                self._syncing_prep = False
+        if self._prep_wait is not None:
+            page = data.get("prep_wait") or ""
+            self._prep_wait.setText(f"等待用户：{page}" if page else "")
+            self._prep_wait.setVisible(bool(page))
+
+    def _sync_score(self, data: dict):
+        if self._score_value is not None:
+            score = data.get("score")
+            self._score_value.setText(str(score) if score is not None else MISSING)
+        attrs = data.get("attrs") or {}
+        for name, label in self._attr_labels.items():
+            value = attrs.get(name)
+            label.setText(str(value) if value is not None else MISSING)
+        for key, label in self._skill_labels.items():
+            value = data.get(f"skill_{key}")
+            label.setText(str(value) if value is not None else MISSING)
+        if self._skill_gain is not None:
+            gained = int(data.get("skill_gained") or 0)
+            self._skill_gain.setText(f"本局 +{gained}" if gained else "")
+            self._skill_gain.setToolTip(
+                f"本局三选一拿到的技能数；上一次：{data.get('skill_last') or '—'}")
+
+    def _sync_run_button(self, data: dict):
+        if self._btn_conn is None:
+            return
+        if data.get("paused"):
+            state, text, icon_name = "idle", self._conn_text[0], "play"
+        else:
+            state, text, icon_name = "running", self._conn_text[1], "pause"
+        if self._btn_conn.text() != text:
+            self._btn_conn.setText(text)
+        if self._conn_state != state:
+            self._btn_conn.set_icon(icon_name)
+            self._conn_state = state
+
+    def _sync_switches(self, data: dict):
+        if self._btn_train is not None and "training_active" in data:
+            if data.get("training_paused"):
+                state, text, icon_name = "paused", self._train_text[0], "play"
+            elif data.get("training_active"):
+                state, text, icon_name = "running", self._train_text[1], "pause"
+            else:
+                state, text, icon_name = "idle", self._train_text[0], "play"
+            if self._btn_train.text() != text:
+                self._btn_train.setText(text)
+            if self._train_state != state:
+                self._btn_train.set_icon(icon_name)
+                self._train_state = state
+            self._sync_stop_button(data)
+        for key, switch in (("auto_save", self._switch_auto_save),):
+            if switch is None or key not in data:
+                continue
+            value = bool(data.get(key))
+            if switch.isChecked() != value:
+                switch.blockSignals(True)
+                switch.setChecked(value)
+                switch.blockSignals(False)
+        self._sync_extras(data)
+
+    def _sync_stop_button(self, data: dict):
+        if self._btn_stop is None:
+            return
+        if "training_enabled" in data:
+            visible = bool(data.get("training_enabled"))
+        else:
+            visible = bool(data.get("training_active") or data.get("training_paused"))
+        if self._stop_visible != visible:
+            self._btn_stop.setVisible(visible)
+            self._stop_visible = visible
+
+    def _sync_action_buttons(self, data: dict):
+        for action, (btn, text) in self._action_buttons.items():
+            key = f"{action}_active"
+            if key not in data:
+                continue
+            active = bool(data.get(key))
+            want = "停止" if active else text
+            if btn.text() != want:
+                btn.setText(want)
+            if self._action_active.get(action) != active:
+                btn.set_icon("stop" if active else "play")
+                self._action_active[action] = active
+
+    def _sync_extras(self, data: dict):
+        if self._syncing_extras:
+            return
+        self._syncing_extras = True
+        try:
+            if self._check_score_stop is not None and "score_stop" in data:
+                checked = bool(data.get("score_stop"))
+                if self._check_score_stop.isChecked() != checked:
+                    self._check_score_stop.setChecked(checked)
+            if (self._edit_target is not None and "score_target" in data
+                    and not self._edit_target.hasFocus()):
+                text = str(data.get("score_target") or "")
+                if self._edit_target.text() != text:
+                    self._edit_target.setText(text)
+            if self._check_stamina is not None and "stamina_allowed" in data:
+                allowed = bool(data.get("stamina_allowed"))
+                if self._check_stamina.isChecked() != allowed:
+                    self._check_stamina.setChecked(allowed)
+        finally:
+            self._syncing_extras = False
+
+    def _fill_timeline(self, events: list):
+        box = self._timeline_box
+        while box.count():
+            item = box.takeAt(0)
+            widget = item.widget()
+            if widget:
+                widget.deleteLater()
+        limit = int(self._timeline_spec.get("max_rows", 8))
+        for ev in events[:limit]:
+            row = QWidget()
+            lay = QHBoxLayout(row)
+            lay.setContentsMargins(0, 0, 0, 0)
+            lay.setSpacing(12)
+            time_lb = self._label(str(ev.get("time", "")), "tlTime")
+            time_lb.setFixedWidth(int(self._timeline_spec.get("time_width", 62)))
+            lay.addWidget(time_lb)
+            ev_lb = self._label(str(ev.get("event", "")), "tlEvent")
+            ev_lb.setFixedWidth(int(self._timeline_spec.get("event_width", 80)))
+            lay.addWidget(ev_lb)
+            lay.addWidget(self._label(str(ev.get("detail", "")), "tlDetail"), 1)
+            lay.addWidget(self._label(str(ev.get("result", "")), "tlResult"))
+            box.addWidget(row)

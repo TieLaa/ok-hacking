@@ -229,5 +229,5 @@ python -m piptools compile --extra qt --strip-extras --no-header --output-file r
 python -m piptools compile --extra docs --strip-extras --no-header --output-file requirements-docs.txt pyproject.toml
 ```
 
-Qt 锁定文件用 `--no-deps` 安装。编译完成后删掉生成的 `pyside6` / `pyside6-addons` 条目，
-但保留 `pyside6-essentials`，避免 Fluent Widgets 把整个 PySide6 metapackage 拖回来。
+Qt 锁定文件用 `--no-deps` 安装。`pyproject.toml` 直接声明 `pyside6-essentials`，
+锁文件里不会出现完整的 `pyside6` metapackage（2026-12-08 删掉 qfluentwidgets 后无需再手工删条目）。

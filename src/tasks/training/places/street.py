@@ -391,16 +391,17 @@ class StreetPlace:
                 c["reject"] = f"要留 {probe_reserve} 给笔记继承/球员位置"
                 continue
             c["score"] = score(c)
-            # 属性子档（参考商店 `shop.pick_shop_item` 的 attr_sub）：
-            # 全属性 > 需求专项 > 推荐属性 > 其他专项 > **随机效果**。
+            # 属性子档：需求专项 > 推荐属性 > 其他专项 > **全属性** > 随机效果。
+            # 2026-12-09 用户口径：扭蛋里全属性排在其他专项之后
+            # （商店的档位不变，仍是全属性最前，见 `shop.pick_shop_item`）。
             # 「推荐属性」不再落进「其他」，否则同品质同价时会被卡片顺序
             # 决定胜负（2026-11-13 实跑：金弹跳升级包赢了金推荐属性++）。
             # 2026-11-14：随机效果（偶然饮料 = 随机一个属性+N）降到最后一档，
             # 期望值只有 N/6，还可能加到不需要的属性上。
             c["attr_rank"] = (4 if random_effect
-                              else 0 if target == "ALL"
-                              else 1 if target in required
-                              else 2 if target == "PREFERRED" else 3)
+                              else 3 if target == "ALL"
+                              else 0 if target in required
+                              else 1 if target == "PREFERRED" else 2)
             # 2026-11-24 用户口径：零用钱卡是**刚需**，所有流派都优先
             # （分类板 essential：额外零用钱 / 超前消费）。超前消费另受
             # `LATE_CASH_WEEK`（第 4 周，2026-12-07 放宽）门槛。

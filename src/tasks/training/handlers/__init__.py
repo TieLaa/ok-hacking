@@ -96,9 +96,8 @@ HANDLERS = (
     # 之前——旧版没人认领，连点 3 次灰「跳过」后看门狗停任务
     # （logs/debug/1107-182236_nochange3）。固定选第一个「继续倾听和泉的问题」。
     TalentHandlers.handle_izumi_question,
-    # 天赋「占卜」（先斗月绮）的结果页：「占卜时间 / 中吉 / 确定」。
-    # handle_popup 有「确定」时故意不点（留给具体 handler），旧版落到 unknown
-    # 点屏幕中央，点不中底部「确定」→ 接管 3 次停任务（2026-11-13 16:45 实跑）。
+    # 天赋「占卜」（卧云真昼）：选牌页「占卜时间」+ 6 张背面牌，结果页「占卜时间 / 中吉 / 确定」。
+    # 选牌页没有「确定」，旧版落到 unknown 点屏幕中央 → 接管 3 次停任务（2026-11-13 16:45 实跑）。
     TalentHandlers.handle_divination,
     # 「选择憋气难度」页（2026-11-04 实跑）：标题 + 底部「确定」，没有别的判据。
     # 必须排在通用「确定/下一步」类 handler 之前，否则会被 popup 的「关闭/取消」抢走。
@@ -201,6 +200,10 @@ LEAVE_RESETS = {
     "handle_live_stream": {"_live_confirmed_at": 0.0},
     # 「和泉的问题」二选一：已点选第一个的时间戳（离开这页就清）
     "handle_izumi_question": {"_izumi_confirmed_at": 0.0},
+    # 占卜选牌的点击锁：离开这页就清（翻牌动画期间不重复换牌）
+    "handle_divination": {"_divination_picked_at": 0.0},
+    # 目标达成/胜利转场页的等待时间戳：离开这页就清（奖励弹层出现后不再等）
+    "handle_match_result": {"_result_wait_since": 0.0},
     # 转盘的点击锁：离开这一页就清（下次遇到重新计时）
     "handle_spin_wheel": {"_wheel_clicked_at": 0.0},
     # 未登记品质卡页面的存证限流 / 确定锁：换界面就清

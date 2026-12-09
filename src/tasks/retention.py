@@ -20,8 +20,11 @@
     daily       ok-script.YYYY-MM-DD.log 整天文件
     connection  logs/mcp/connections/<pid>-<port>.json（进程已死的）
     legacy      2026-11-10 之前的平铺目录 logs/{events,unknown,unmark,debug}/
-    mcp_run     logs/mcp/<run_id>/ 里第三次以后的 run.log / status.json
     cap         总量上限兜底（最老的截图先删）
+
+`logs/mcp/<run_id>/` 整个 run 目录不在这里管：ok-script 3.0 起由框架按
+`mcp.retention_days`（默认 7 天，仅终态 run）自行清理；本模块只负责它里面的
+`<局ID>/` 存证目录（`round`）。
 
 安全阀写在各函数里，共同原则：
     1. 局目录必须「名字像局ID + 里面有 events|unknown|unmark|debug 之一」；
@@ -56,7 +59,7 @@ LEGACY = (("unknown", 3, True), ("unmark", 3, True),
           ("events", 2, False), ("debug", 3, True))
 
 RUNTIME = ("round", "clicks", "daily", "connection")
-ALL = RUNTIME + ("legacy", "mcp_run", "cap")
+ALL = RUNTIME + ("legacy", "cap")
 
 
 # ---------- 通用 ----------
@@ -315,22 +318,6 @@ def legacy_actions(legacy_days, log_dir):
     return out
 
 
-# ---------- mcp_run：旧 run 的 run.log / status.json ----------
-
-def mcp_run_actions(keep_runs, log_dir):
-    runs = sorted(glob.glob(os.path.join(log_dir, "mcp", "*", "status.json")),
-                  key=_ages, reverse=True)
-    out = []
-    for status in runs[max(int(keep_runs or 0), 1):]:
-        run_dir = os.path.dirname(status)
-        for name in ("run.log", "status.json"):
-            path = os.path.join(run_dir, name)
-            if os.path.isfile(path):
-                out.append(_act("mcp_run", path, _size_of(path),
-                                f"mcp: 第 {keep_runs + 1} 次以后的旧 run", "remove"))
-    return out
-
-
 # ---------- cap：总量上限兜底 ----------
 
 def cap_actions(planned, max_bytes, log_dir):
@@ -363,7 +350,7 @@ def cap_actions(planned, max_bytes, log_dir):
 
 # ---------- 入口 ----------
 
-def plan(keep_days=3, log_dir=None, *, kinds=ALL, mcp_keep_runs=10,
+def plan(keep_days=3, log_dir=None, *, kinds=ALL,
          legacy_days=None, max_bytes=None):
     """算出「哪些该删」。只读，不改文件。"""
     keep_days = int(keep_days or 0)
@@ -382,8 +369,6 @@ def plan(keep_days=3, log_dir=None, *, kinds=ALL, mcp_keep_runs=10,
         actions += connection_actions(keep_days, log_dir)
     if "legacy" in kinds:
         actions += legacy_actions(legacy_days or {}, log_dir)
-    if "mcp_run" in kinds:
-        actions += mcp_run_actions(mcp_keep_runs, log_dir)
     if "cap" in kinds:
         actions += cap_actions(actions, max_bytes, log_dir)
     return actions

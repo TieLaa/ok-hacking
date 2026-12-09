@@ -117,7 +117,7 @@ class TrialTask(MatchHandlers, TrainingParsersMixin, TrainingScoringMixin,
             self.log_warning(
                 f"{handler_name} 连续 {self._repeat_count} 拍同一画面仍在点，"
                 f"存证后停手 {REPEAT_RETRY_TICKS} 拍")
-            self.dump_unknown(texts, "repeat")
+            self.dump_debug_once(texts, "repeat")
             self._mute_sig, self._mute_ticks = sig, 0
 
     # ---------- MCP 契约 ----------

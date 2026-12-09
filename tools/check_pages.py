@@ -171,6 +171,9 @@ SHOTS_PAGES = {
 #   handle_activity_go 在公园详情页上是 park_detail，在餐厅详情页上是 restaurant。
 SHOTS_OVERRIDE = {
     "2026-10-26-park-confirm.png": "park_detail",
+    # 同一 handler 的新形态：比赛结算弹层 / 目标达成奖励页都归 match_result
+    "2026-12-08-match-settlement.png": "match_result",
+    "2026-12-08-goal-achieved.png": "match_result",
 }
 
 

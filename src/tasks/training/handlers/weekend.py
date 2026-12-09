@@ -687,6 +687,7 @@ class WeekendHandlers:
                 self.log_info(f"扭蛋：目标卡「{key}」已到手"
                               f"（{len(self.top_gacha_got())}/{len(street.TOP_GACHA_NAMES)}）")
         else:
+            self.dump_debug_once(texts, "fixed_click_gacha_confirm")
             self.click(int(self.width * 0.5), int(self.height * 0.93), after_sleep=0.8)
             self.log_warning("扭蛋：没认出「确定」，按底部中间兜底")
         return True

@@ -39,6 +39,7 @@ PAGE_HANDLERS = {
     "manuscript_submit": "handle_manuscript_submit",
     "ingredient_select": "handle_ingredient_select",
     "izumi_question": "handle_izumi_question",
+    "divination": "handle_divination",
     "stock_pick": "handle_stock_pick",
     "construction": "handle_construction",
     "event_choice": "handle_event_choice",

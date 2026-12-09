@@ -1,9 +1,8 @@
-"""监控页：把训练任务的实时状态放到一屏里。
+"""监控页基类：取数据 + 定时刷新 + 热重载 + 按钮回调。
 
 职责边界：
-- 本文件只做「取数据 + 定时刷新 + 热重载」，界面结构全在 monitor_view.py；
-- 布局来自 configs/monitor_layout.json，样式来自 assets/ui/monitor.*.qss，
-  两者都在运行时监听 mtime，改完存盘即生效，不用重启；
+- 本文件不画界面：渲染层见 `monitor_kit_view.py`（`MonitorKitTab` 装配）；
+- 布局来自 configs/monitor_layout.json，运行时监听 mtime，改完存盘即生效；
 - 不启动/不干扰任务逻辑，只在用户点按钮时调用框架已有的 executor 接口。
 """
 
@@ -12,10 +11,10 @@ from __future__ import annotations
 import copy
 import json
 import os
+import re
 import time
 
 from PySide6.QtCore import QTimer
-from qfluentwidgets import FluentIcon, isDarkTheme
 
 from ok import Logger, og
 from ok.core.events import communicate
@@ -24,12 +23,10 @@ from ok.util.file import get_relative_path
 
 from src.tasks.training import prep
 from src.tasks.training.strategy import styles
-from src.ui.monitor_view import MISSING, MonitorActions, MonitorView
 
 logger = Logger.get_logger(__name__)
 
 LAYOUT_PATH = "configs/monitor_layout.json"
-QSS_DIR = os.path.join("assets", "ui")
 # 启动后自动切到「监控」页（想回到「截图方式」页就改成 False）
 START_ON_MONITOR = True
 START_RETRY_MS = 100
@@ -42,12 +39,99 @@ SKILL_KEYS = {"color": "技能-彩色", "gold": "技能-金色", "white": "技�
 # 用户看到的就是「分数自己乱跳」——宁可不显示，也不显示错的。
 ATTR_KEYS = 6
 
+# ---------- 渲染层共用的常量和工具（kit 版从本文件导入） ----------
+PLACEHOLDER = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}")
+MISSING = "—"
+GROUP = "__group__"
+ATTR_ICON_DIR = os.path.join("assets", "ui", "attrs")
+# 和游戏底部属性面板一致：三行两列，顺序不能改。
+# 注意：这是**显示布局**，不是训练科目按钮的读字顺序（labels.TRAINING_SUBJECTS）。
+# 两套顺序不同，别合并 —— 合并会让监控页的格子错位。
+ATTR_PANEL_ORDER = ("投射", "弹跳", "运控", "体能", "防守", "意识")
+
+
+class MonitorActions:
+    """页面按钮 + 布局编辑的回调容器。MonitorTab 会把自己的方法挂进来。"""
+
+    def refresh_connection(self):
+        pass
+
+    def open_logs(self):
+        pass
+
+    def set_captain(self, name, memory=""):
+        pass
+
+    def set_style(self, name):
+        """流派下拉：训练流 / 商店流 / 扭蛋流 / 小游戏流（立即生效）。"""
+        pass
+
+    def toggle_capture(self):
+        pass
+
+    def toggle_connection(self):
+        pass
+
+    def set_skill(self, key, value):
+        pass
+
+    def toggle_trial(self):
+        """赛事卡【试炼赛】：未启动 → 开始连刷；已启动 → 停止。"""
+        pass
+
+    def set_auto_save(self, enabled):
+        """赛事卡「自动存图」开关：训练倍率破纪录时是否存图（落盘配置）。"""
+        pass
+
+    def toggle_national_cup(self):
+        """赛事卡【全国大赛】：未启动 → 开始；已启动 → 停止。"""
+        pass
+
+    def set_score_stop(self, enabled):
+        """「刷到目标分」勾选框：开着就反复练到目标分（复用多角色队列的提前终止）。"""
+        pass
+
+    def set_score_target(self, target):
+        """「目标分」输入框：达标判据 = 一局结束的训练评分 ≥ 目标。"""
+        pass
+
+    def set_stamina_allowed(self, allowed):
+        """「允许吃专注药」勾选框：关掉后专注不够就休息，绝不喝饮料/钻石。"""
+        pass
+
+    def set_prep_mode(self, mode):
+        """准备页模式：自动选择 / 半自动 / 预配置。"""
+        pass
+
+    def toggle_auto_training(self):
+        """第二栏的【开始/继续/暂停】：与框架任务卡同源（start/pause/unpause）。"""
+        pass
+
+    def stop_auto_training(self):
+        """第二栏的【■ 停止】：与框架任务卡同源（`TaskCard.stop_clicked`）。"""
+        pass
+
+
+def _render(template: str, data: dict) -> tuple[str, bool]:
+    """把 `{key}` 换成值；返回 (文本, 是否全部有值)。"""
+    if not template:
+        return "", True
+    complete = True
+
+    def sub(m):
+        nonlocal complete
+        value = data.get(m.group(1))
+        if value in (None, ""):
+            complete = False
+            return MISSING
+        return str(value)
+
+    return PLACEHOLDER.sub(sub, template), complete
+
+
 DEFAULT_LAYOUT = {
-    "version": 3,
+    "version": 5,
     "sections": [
-        {"type": "connection", "height": 54,
-         "title": "{device_title}", "meta": "{device_meta}",
-         "show_run": True, "run_text": "开始", "stop_text": "暂停"},
         {"type": "captain", "height": 54,
          "label": "指定队长",
          "hint": "取消勾选 = 不接开局，只跑已有局",
@@ -80,7 +164,6 @@ DEFAULT_LAYOUT = {
          "kicker": "当前进度",
          "title": "第 {week} 周 {day}",
          "fallback": "等待开始",
-         "right_ratio": 0.5,
          "stats": [
              {"label": "精力", "value": "{stamina}", "suffix": "/{stamina_max}",
               "bar": True, "bar_key": "stamina_pct", "bar_width": 150},
@@ -88,7 +171,7 @@ DEFAULT_LAYOUT = {
              {"label": "流派", "value": "{style}"},
              {"label": "已运行", "value": "{uptime}"},
          ]},
-        {"type": "timeline", "title": "最近动作", "max_rows": 8,
+        {"type": "timeline", "title": "最近事件", "max_rows": 8,
          "time_width": 62, "event_width": 80},
     ],
 }
@@ -148,7 +231,7 @@ class _Actions(MonitorActions):
 
 
 class MonitorTab(CustomTab):
-    """左侧导航的「监控」页。"""
+    """监控页基类：取数据 + 动作 + 布局迁移；界面由 `MonitorKitTab` 装配。"""
 
     @property
     def name(self):
@@ -161,12 +244,11 @@ class MonitorTab(CustomTab):
 
     def __init__(self):
         super().__init__()
-        self.icon = FluentIcon.SPEED_HIGH
+        self.icon = "monitor"
         self.setObjectName("MonitorTabView")
         self._layout_data = self._load_layout()
         self._layout_mtime = self._mtime(self._layout_path())
-        self._qss_mtime = 0.0
-        self._view: MonitorView | None = None
+        self._view = None
         # 监控页「最后一次读到的值」缓存（只用于展示，见 `_sticky`）：
         # 某一拍 OCR 没抓到 → 保持上一拍，不闪成「—」。
         self._last_seen: dict = {}
@@ -201,21 +283,18 @@ class MonitorTab(CustomTab):
             return
         self._started_selected = True
         try:
-            win.switchTo(self)
+            # 3.0 的 MainWindow 方法是 snake_case；旧版叫 switchTo，升级后调用一直
+            # 抛 AttributeError 被这里吞掉，启动页实际停在框架默认的「任务」页。
+            win.switch_to(self)
             logger.info("启动默认页：监控")
         except Exception as e:  # noqa: BLE001
             logger.error(f"切换到监控页失败: {e}")
 
-    # ---------- 布局 / 样式文件 ----------
+    # ---------- 布局文件 ----------
 
     @staticmethod
     def _layout_path() -> str:
         return get_relative_path(LAYOUT_PATH)
-
-    @staticmethod
-    def _qss_path(dark: bool) -> str:
-        name = "monitor.dark.qss" if dark else "monitor.light.qss"
-        return get_relative_path(os.path.join(QSS_DIR, name))
 
     @staticmethod
     def _mtime(path: str) -> float:
@@ -248,6 +327,10 @@ class MonitorTab(CustomTab):
         v1 → v2：风险卡换成准备页模式（最左），hero 移到 cards 下面。
         v2 → v3：cards 换成当前默认（「商店」卡已被赛事卡取代），队长栏去掉
                  已经不渲染的 `show_quick_match`。
+        v3 → v4：删掉「连接」第一栏 —— 3.0 的顶栏 run bar 已经有状态点、
+                 游戏名/分辨率、执行器启动/暂停，页内再放一张卡完全重复
+                 （2026-12-08 用户口径）。
+        v4 → v5：时间线标题「最近动作」改名「最近事件」（比赛信息不再写入）。
         其它 section 和手工加的卡片项保留；用户对默认卡片自身的改动会被覆盖。
         """
         if not isinstance(data, dict):
@@ -284,6 +367,17 @@ class MonitorTab(CustomTab):
         captain = next((s for s in sections if s.get("type") == "captain"), None)
         if version < 3 and captain is not None:
             captain.pop("show_quick_match", None)
+        if version < 4:
+            sections = [s for s in sections if s.get("type") != "connection"]
+            # kit 版 hero 不用拖动分隔条，right_ratio 已废弃（2026-12-08）
+            for s in sections:
+                if s.get("type") == "hero":
+                    s.pop("right_ratio", None)
+            data["sections"] = sections
+        if version < 5:
+            for s in data.get("sections") or []:
+                if s.get("type") == "timeline" and s.get("title") == "最近动作":
+                    s["title"] = "最近事件"
         data["version"] = DEFAULT_LAYOUT["version"]
         return data, True
 
@@ -298,35 +392,14 @@ class MonitorTab(CustomTab):
             logger.error(f"写监控页布局失败 {path}: {e}")
 
     def _build_view(self):
-        if self._view is not None:
-            self.vBoxLayout.removeWidget(self._view)
-            self._view.deleteLater()
-        task = self._task()
-        config = dict(getattr(task, "config", {}) or {}) if task else {}
-        # 当前队长要传进去：它的流派就算被 `CAPTAIN_DROPDOWN_STYLES` 隐藏了，
-        # 下拉里也得留着这个人，否则回填不到 / 一勾就被换成训练流。
-        # 下拉记忆（`队长下拉选择`）同理：没勾选时显示的是它。
-        captain = (config.get("指定队长") or "").strip()
-        memory = (config.get("队长下拉选择") or "").strip()
-        self._view = MonitorView(self._layout_data, _Actions(self),
-                                  captains=self._captains(captain or memory),
-                                  style_options=list(styles.STYLE_OPTIONS))
-        self.add_widget(self._view)
-        self._apply_style()
-        self._update_data()
+        """界面由渲染层子类实现（见 `MonitorKitTab`）。"""
+        raise NotImplementedError("MonitorTab 是数据/动作基类，界面见 MonitorKitTab")
 
     def _apply_style(self):
-        path = self._qss_path(isDarkTheme())
-        try:
-            with open(path, "r", encoding="utf-8") as f:
-                self.setStyleSheet(f.read())
-            self._qss_mtime = self._mtime(path)
-        except OSError:
-            logger.warning(f"样式文件不存在，使用框架默认样式: {path}")
+        """渲染层子类按需实现；kit 版用框架主题，不需要 QSS。"""
 
     def _bind_theme(self):
-        from qfluentwidgets import qconfig
-        qconfig.themeChanged.connect(lambda *_: self._apply_style())
+        """渲染层子类按需实现；kit 版跟随框架主题。"""
 
     # ---------- 刷新 ----------
 
@@ -335,11 +408,7 @@ class MonitorTab(CustomTab):
             self._layout_data = self._load_layout()
             self._layout_mtime = self._mtime(self._layout_path())
             self._build_view()
-            self._apply_style()
             logger.info("检测到布局文件变更，已重建监控页")
-        elif self._mtime(self._qss_path(isDarkTheme())) != self._qss_mtime:
-            self._apply_style()
-            logger.info("检测到样式文件变更，已重新加载")
         self._update_data()
 
     def _layout_path_changed(self) -> bool:

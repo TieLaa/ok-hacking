@@ -57,6 +57,25 @@ class TalentHandlers:
     # 紧接着的「确定」也白点（用户 2026-11-16 反馈）。
     STOCK_SETTLE_TICKS = 1
 
+    def _stock_pairs(self, texts):
+        """认出三张卡的（类型文字框, 下方价格文字框）；认不出返回空列表。
+
+        三张卡的类型名**可能重复**（实拍 1102-234130：风险型 / 风险型 / 稳健型），
+        旧写法「按名字各取一个」会漏掉中间那张 —— 按 x 收集、同列去重。
+        名字用**包含**匹配（OCR 偶尔多带一个字符），只认这三种 3 字词。
+        """
+        pairs, seen = [], []
+        for t in texts:
+            if not any(k in t.name for k in self.STOCK_TYPES):
+                continue
+            cx = t.x + t.width / 2
+            if any(abs(cx - (b.x + b.width / 2)) < self.width * 0.05 for b in seen):
+                continue
+            seen.append(t)
+        for card_box in seen:
+            pairs.append((card_box, self.card_price_below(texts, card_box)))
+        return pairs
+
     def handle_stock_pick(self, texts):
         """天赋「股神!」的模拟炒股：在**买得起**的卡里选**队友最多**的那张，再点确定。
 
@@ -87,23 +106,13 @@ class TalentHandlers:
         money = self.read_money(texts)
         if money is None:
             money = self.stock_money(texts)
-        pairs = []
-        seen = []
-        for t in texts:
-            # 三张卡的类型名**可能重复**（实拍 1102-234130：风险型 / 风险型 / 稳健型），
-            # 旧写法「按名字各取一个」会漏掉中间那张 —— 按 x 收集、同列去重。
-            # 名字用**包含**匹配（OCR 偶尔多带一个字符），只认这三种 3 字词。
-            if not any(k in t.name for k in self.STOCK_TYPES):
-                continue
-            cx = t.x + t.width / 2
-            if any(abs(cx - (b.x + b.width / 2)) < self.width * 0.05 for b in seen):
-                continue
-            seen.append(t)
-        for card_box in seen:
-            pairs.append((card_box, self.card_price_below(texts, card_box)))
+        pairs = self._stock_pairs(texts)
         if not pairs:
-            self.log_warning("炒股：认不出三张卡片，点第一个类型附近兜底")
-            self.click(int(self.width * 0.25), int(self.height * 0.55), after_sleep=0.6)
+            self.log_warning("炒股：认不出三张卡片 → 存证并停止（不盲买）")
+            self.blind_fallback(
+                texts, "stock_no_cards",
+                finder=lambda t: (self.match_text(t, self.STOCK_TITLE) is None
+                                  or bool(self._stock_pairs(t))))
             return True
         pairs.sort(key=lambda pair: pair[0].x)
         mates = self.stock_teammate_counts([b for b, _p in pairs])
@@ -216,6 +225,7 @@ class TalentHandlers:
             # 2026-10-30 实机：面板上的「卖出」是白字黄底，OCR 经常读不到 →
             # 落到 handle_dialog_continue 去点右上角「跳过」（快进图标，不推进），
             # 连续 3 轮点不动后任务直接停。这里按位置兜底点底部黄色大按钮。
+            self.dump_debug_once(texts, "fixed_click_sell")
             self.click(int(self.width * 0.5), int(self.height * 0.925), after_sleep=0.7)
             self.log_info("炒股：没认出「卖出」→ 点底部黄色按钮兜底")
             return True
@@ -308,6 +318,7 @@ class TalentHandlers:
                       + (f"（{price} 币）" if price is not None else "")
                       + "（买不起最贵就降档）")
         if not self.click_button("confirm", after_sleep=0.9, must=False):
+            self.dump_debug_once(texts, "fixed_click_confirm")
             self.click(int(self.width * 0.5), int(self.height * 0.885),
                        after_sleep=0.9)
         self.log_info("钓鱼场：确定")
@@ -412,6 +423,7 @@ class TalentHandlers:
             self.click_button("submit", after_sleep=0.9, must=False)
             if not self.match_text(cur, "交稿") and not self.match_text(self._ocr_region(), "交稿"):
                 # 还是没认出来：最后兜底按实测相对坐标点右下角黄色按钮
+                self.dump_debug_once(texts, "fixed_click_submit")
                 self.click(int(self.width * 0.787), int(self.height * 0.812),
                            after_sleep=0.9)
                 self.log_warning("WARD文档：滚动后仍没认出「交稿」，按固定坐标点右下角按钮")
@@ -802,23 +814,34 @@ class TalentHandlers:
     # ==================== 占卜（天赋「占卜」：卧云真昼） ====================
 
     def handle_divination(self, texts):
-        """天赋「占卜」的结果页：点「确定」拿奖励。
+        """天赋「占卜」：选牌页点中上那张，结果页点「确定」。
 
         用户 2026-11-13 口径：这是**卧云真昼**的天赋事件【占卜】
         （天赋→角色表原来写成先斗月绮，已按实跑更正）。
-        实拍（2026-11-13 16:45，第 1 周星期四，1548x871）：
+        结果页实拍（2026-11-13 16:45，第 1 周星期四，1548x871）：
             「占卜时间 / 中吉 / 训练基础值+2 / 确定」——整页只有「确定」一个按钮。
         旧版没人认领：`handle_popup` 有「确定」时故意不点（留给具体 handler），
         unknown 兜底点屏幕中央 (774,435) 点不中 (737,731) 的「确定」，
         接管 3 次后任务自停。
+
+        2026-12-08 实拍选牌页：标题 + 6 张背面牌（3 列 × 2 行，牌面没有文字），
+        用户口径：默认点**中上那张卡片的正中间**（labels.DIVINATION_CARD_POINT）。
+        点完到结果页前有翻牌动画，用 `_divination_picked_at` 锁住，别连点换牌。
         """
-        if self.match_text(texts, "占卜时间") is None:
+        if self.match_text(texts, labels.DIVINATION_TITLE) is None:
             return False
         confirm = self.exact_text(texts, labels.BUTTONS["confirm"])
-        if confirm is None:
-            return False
-        self.click_box(confirm, after_sleep=0.5)
-        self.log_info("占卜：点「确定」")
+        if confirm is not None:
+            self.click_box(confirm, after_sleep=0.5)
+            self.log_info("占卜：点「确定」")
+            return True
+        if time.monotonic() - getattr(self, "_divination_picked_at", 0.0) < 2.5:
+            return True
+        x = int(self.width * labels.DIVINATION_CARD_POINT[0])
+        y = int(self.height * labels.DIVINATION_CARD_POINT[1])
+        self.click(x, y, after_sleep=0.8)
+        self._divination_picked_at = time.monotonic()
+        self.log_info("占卜：选牌页 → 点中上那张卡片")
         return True
 
     # ==================== 占卜结束 ====================

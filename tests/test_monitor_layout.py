@@ -40,7 +40,8 @@ class MonitorLayoutMigration(unittest.TestCase):
         self.assertEqual(DEFAULT_LAYOUT, snapshot)
 
     def test_v1_gets_prep_card_and_hero_move(self):
-        """v1 → v3：准备页卡插到最左、hero 移到 cards 下面，旧风险/商店卡不残留。"""
+        """v1 → v5：准备页卡插到最左、hero 移到 cards 下面，旧风险/商店卡不残留，
+        「连接」第一栏按 2026-12-08 口径删除，时间线改名「最近事件」。"""
         layout = {
             "version": 1,
             "sections": [
@@ -59,9 +60,10 @@ class MonitorLayoutMigration(unittest.TestCase):
         self.assertTrue(changed)
         self.assertEqual(data["version"], DEFAULT_LAYOUT["version"])
         self.assertEqual([s["type"] for s in data["sections"]],
-                         ["connection", "cards", "hero", "timeline"])
+                         ["cards", "hero", "timeline"])
         self.assertEqual([i["id"] for i in _section(data, "cards")["items"]],
                          ["prep", "today", "race"])
+        self.assertEqual(_section(data, "timeline")["title"], "最近事件")
 
     def test_current_version_untouched(self):
         """已经是当前版本：原样返回，不重写文件。"""

@@ -5,7 +5,10 @@
 `retention.plan()`，只是管的类别不同：
 
     运行时（每局开头）  kinds = retention.RUNTIME（局目录、clicks、按天日志、连接记录）
-    本脚本（手动）      kinds = retention.ALL（再加平铺老目录、mcp 旧 run、总量兜底）
+    本脚本（手动）      kinds = retention.ALL（再加平铺老目录、总量兜底）
+
+`logs/mcp/<run_id>/` 整个 run 目录由 ok-script 3.0 框架按 `mcp.retention_days`
+（默认 7 天）清理，这里不再管；本脚本只清 run 目录里的 `<局ID>/` 存证。
 
 用法：
     .venv\\Scripts\\python.exe tools\\prune_logs.py                    # 看能回收多少
@@ -65,7 +68,6 @@ def main():
     ap.add_argument("--apply", action="store_true", help="真的删（默认只 dry-run）")
     ap.add_argument("--days", type=int, default=3,
                     help="保留天数（默认 3，与配置项「日志保留天数」一致）")
-    ap.add_argument("--keep-runs", type=int, default=10, help="logs/mcp 保留最近几次 run")
     ap.add_argument("--max-gb", type=float, default=1.5, help="logs/ 总量上限")
     ap.add_argument("--no-rounds", action="store_true",
                     help="不清理新结构的整局目录（只清老的平铺目录等）")
@@ -79,7 +81,6 @@ def main():
     kinds = tuple(k for k in retention.ALL if not (args.no_rounds and k == "round"))
     actions = retention.plan(
         args.days, retention.LOG_ROOT, kinds=kinds,
-        mcp_keep_runs=args.keep_runs,
         legacy_days={name: args.days for name, _d, _t in retention.LEGACY},
         max_bytes=int(args.max_gb * 1024 ** 3),
     )

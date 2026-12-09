@@ -104,7 +104,7 @@ class EntryHandlers:
         # （用户看到「3选1选了第2个、恢复30精力」就是这个盲点，三局全中）。
         # 现在找到了选项组就直接点第一个，不再隔空点▼。
         vchoices = self._vertical_choice(texts)
-        if (self.match_text(texts, "训练事件") is not None
+        if (self.match_text(texts, ("训练事件", "球星卡生效")) is not None
                 or self.has_story_arrow()
                 or vchoices is not None):
             if vchoices is not None and not self.has_story_arrow():
@@ -618,6 +618,11 @@ class EntryHandlers:
         return True
 
     def handle_equipment(self, texts):
+        # 确认编队弹窗盖在器材页上时，底层「选择器材」仍然读得到：PP-OCRv6 起这个
+        # 标签不再乱码，于是本 handler 会抢在 handle_confirm_team 前面（2026-12-07
+        # check_handlers 实测）。弹窗页必须让给确认编队，否则点「自动选择」点在弹窗外面。
+        if self.match_text(texts, "确认编队") is not None:
+            return False
         if self.match_text(texts, "选择器材") is None:
             return False
         if self.no_captain_mode:

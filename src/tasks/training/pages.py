@@ -62,6 +62,7 @@ PRIORITY = {
     "theme_select": 51,
     "ingredient_select": 52,
     "izumi_question": 53,
+    "divination": 53.5,
     "stock_pick": 54,
     "spin_wheel": 56,
     "arcade": 57,
@@ -264,6 +265,15 @@ def _is_izumi_question(task, texts):
     return task.match_text(texts, "继续倾听和泉的问题") is not None
 
 
+def _is_divination(task, texts):
+    """占卜页：标题「占卜时间」（选牌页和结果页共用这一句）。
+
+    选牌页 6 张背面牌没有文字，OCR 只能读到标题；结果页有「中吉 / 确定」。
+    两种形态都归 `handle_divination`（用户 2026-12-08 口径）。
+    """
+    return task.match_text(texts, labels.DIVINATION_TITLE) is not None
+
+
 def _is_stock_pick(task, texts):
     """选股页（天赋「股神!」）：标题「请选择你要投资的股票」。"""
     return task.match_text(texts, labels.STOCK_PICK_TITLE) is not None
@@ -456,6 +466,31 @@ def _is_training_subject(task, texts):
 BOX_STATS = ("得分", "篮板", "助攻", "盖帽", "抢断")
 
 
+def bottom_advance_button(task):
+    """底部居中的黄色大按钮（结算/奖励页的「下一步」），返回 (x, y, w, h) 或 None。
+
+    2026-12-08 实拍：结算弹层的「下一步」是白字黄底，OCR 偶尔读不出来；
+    「结算」标题也会被读成「十」。按像素找按钮，页面分类和 handler 共用这一处。
+    """
+    for bx, by, bw, bh in task._yellow_buttons():
+        cx = (bx + bw / 2) / task.width
+        cy = (by + bh / 2) / task.height
+        if 0.35 <= cx <= 0.65 and cy >= 0.75 and bw >= task.width * 0.15:
+            return bx, by, bw, bh
+    return None
+
+
+def settlement_reward(task, texts):
+    """结算奖励行：「获得 + 零用钱N」+ 底部居中的黄色推进按钮。
+
+    2026-12-08 实拍：这页的「结算」标题会被读成「十」，白字黄底的「下一步」
+    也偶尔漏读；这两样失败时仍靠奖励行认出页面并点按钮。
+    """
+    return (task.exact_text(texts, ("获得",)) is not None
+            and task.match_text(texts, "零用钱") is not None
+            and bottom_advance_button(task) is not None)
+
+
 def _is_match_result(task, texts):
     """比赛结算页：比分大字 + 统计表头 + 奖励弹层。
 
@@ -479,6 +514,11 @@ def _is_match_result(task, texts):
     """
     if task.match_text(texts, "失败率") is not None:
         return False
+    # 2026-12-08 实拍：结算弹层的「结算」会被读成「十」、「下一步」也偶尔漏读，
+    # 但「获得 + 零用钱N」奖励行和底部黄色按钮是稳定的。只认这种组合，
+    # 避免商店/正文里的「获得…零用钱」把别的页面抢走。
+    if settlement_reward(task, texts):
+        return True
     if task.match_text(texts, ("胜利", "失败", "平局", "结算", "目标达成")) is not None:
         return True
     if task.match_text(texts, "获得奖励") is not None:
@@ -695,6 +735,10 @@ def _is_event_choice(task, texts):
         return False
     if task.match_text(texts, "下一步") is not None:
         return False
+    # 「点击屏幕继续」类过场（训练日弹窗 / 结算）：不是选项页。
+    # 2026-12-08 1536 OCR 读到更多正文后，训练日弹窗被 event_choice 抢走。
+    if task.match_text(texts, labels.TAP_TO_CONTINUE) is not None:
+        return False
     if task.match_text(texts, "出行") is not None:
         return False
     if task.match_text(texts, ("继续匹配", "暂时退出")) is not None:
@@ -832,6 +876,12 @@ def _is_story_arrow(task, texts):
         return False
     if task.match_text(texts, "训练剧本") is not None:
         return False
+    # 2026-12-08 实拍：剧本事件「球星卡生效 / 训练等级提升 /
+    # 运控训练的等级增加至2」——台词带数字且不足 12 字，下面的长台词判据
+    # 会漏掉；「球星卡生效」是这页独有的标签，直接认（右下 ▼ 有时发灰、
+    # 像素判据读不到，实测只有 1 个白像素）。
+    if task.match_text(texts, "球星卡生效") is not None:
+        return True
     if not task.has_story_arrow():
         return False
     x1, y1, x2, y2 = Defs.region("dialog_text")
@@ -889,6 +939,7 @@ _ANCHORS = {
     "ingredient_select": _is_ingredient_select,
     "spin_wheel": _is_spin_wheel,
     "izumi_question": _is_izumi_question,
+    "divination": _is_divination,
     "stock_pick": _is_stock_pick,
     "rest_confirm": _is_rest_confirm,
     "manuscript_submit": _is_manuscript_submit,

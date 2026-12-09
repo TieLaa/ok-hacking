@@ -11,7 +11,9 @@ import os
 import cv2
 import numpy as np
 
-from src.tasks.training import page_signatures, results
+from ok.feature.Box import Box
+
+from src.tasks.training import page_signatures, pages, results
 from src.tasks.ui import Defs
 from src.tasks.ui import labels
 
@@ -159,7 +161,7 @@ class MatchHandlers:
         return True
 
     def handle_match_result(self, texts):
-        """比赛结算 / 赛程页 / 目标达成：一路点「下一步」或屏幕。
+        """比赛结算 / 赛程页 / 目标达成：一路点「下一步」或「点击屏幕继续」。
 
         判定必须**整词**：「失败率 0%」里也有「失败」，科目页会被误判成结算页。
 
@@ -171,7 +173,7 @@ class MatchHandlers:
         限时比赛活动（2026-11-03 用户截图，活动赛赛程页）：页面上是
         「第1轮进行中 / 已晋级A组 / 胜利·失败 / 暂时退出 / 继续匹配」，
         **没有「下一步」**。但它有单独的「胜利」「失败」大字，会被下面的
-        RESULT_TITLE_RE 认成结算页，然后掉进「点屏幕中央」的兜底 —— 点不动。
+        RESULT_TITLE_RE 认成结算页，然后掉进兜底 —— 点不动。
         所以「继续匹配」必须在这条兜底之前认领，且优先级最高。
         """
         # 活动赛：只有一个可靠的推进按钮。放在最前，别让任何其它判据抢先。
@@ -202,6 +204,12 @@ class MatchHandlers:
             self.click_box(nxt_match, after_sleep=0.6)
             self.log_info("赛程：下一场")
             return True
+        # 2026-12-08 实拍：「结算」标题被读成「十」、「下一步」也漏读时，
+        # 靠奖励行 + 底部黄色按钮认领这一页并点掉（判据与 pages 同源）。
+        if pages.settlement_reward(self, texts):
+            self._skip_tries = 0
+            self._click_advance_button("结算")
+            return True
         if self.match_text(texts, (labels.RESULT_TITLE_RE,)) is None:
             return False
         self._skip_tries = 0                # 下一场赛前准备重新尝试跳过
@@ -217,12 +225,67 @@ class MatchHandlers:
             self.click_box(nxt, after_sleep=0.5)
             self.log_info("结算：下一步")
             return True
-        if self.match_text(texts, labels.TAP_TO_CONTINUE) is not None:
-            self.click(int(self.width_of_screen(0.5)), int(self.height_of_screen(0.9)), after_sleep=0.5)
-            self.log_info("结算：点击继续")
+        hint = self.match_text(texts, labels.TAP_TO_CONTINUE)
+        if hint is not None:
+            self._result_wait_since = 0.0
+            self.click_continue_hint(hint, tag="结算")
             return True
-        self.click(int(self.width_of_screen(0.5)), int(self.height_of_screen(0.5)), after_sleep=0.45)
+        # OCR 漏读推进文字时，按底部居中的黄色按钮兜底（2026-12-08 实拍：
+        # 「结算 / 获得 / 零用钱70 / 下一步」，白字黄底的「下一步」没被读出）。
+        if self._click_advance_button("结算"):
+            self._result_wait_since = 0.0
+            return True
+        # 2026-12-08 实跑：结算/胜利/目标达成的转场页先出现比分或标题，
+        # 「下一步 / 点击屏幕继续 / 奖励弹层」晚 1~2 秒才出来。没有控件时先等
+        # 最多 3 秒，不要立刻 blind_fallback（那会把任务直接停掉）。
+        since = getattr(self, "_result_wait_since", 0.0)
+        if not since:
+            self._result_wait_since = time.monotonic()
+            self.log_info("结算转场：等推进控件出现")
+            return True
+        if time.monotonic() - since < 3.0:
+            return True
+        self._result_wait_since = 0.0
+        # 找不到任何推进控件：不点屏幕中央，交给统一兜底（存证→重读→停）
+        self.blind_fallback(texts, "result_no_next", finder=self._result_recovered)
         return True
+
+    def _click_advance_button(self, tag):
+        """OCR 没读出「下一步」时，点底部居中的黄色按钮。
+
+        只认「底部 + 居中 + 足够宽」的黄色按钮 —— 结算页的推进按钮是那颗
+        大按钮；页面上别的小黄块（图标、价格）不会被点到。
+        """
+        box = pages.bottom_advance_button(self)
+        if box is None:
+            return False
+        bx, by, bw, bh = box
+        self.click(int(bx + bw / 2), int(by + bh / 2), after_sleep=0.6)
+        self.log_info(f"{tag}：OCR 没读出文字 → 点底部黄色按钮")
+        return True
+
+    def _result_recovered(self, texts):
+        """重读后：结算页已经翻走，或又找到了推进控件，都算恢复。"""
+        if self.match_text(texts, (labels.RESULT_TITLE_RE,)) is None:
+            return True
+        return self._advance_result(texts)
+
+    def _advance_result(self, texts):
+        """重读后的结算页再找一次推进控件；找到就点，返回是否恢复。"""
+        if (skip := self.exact_text(texts, ("跳过",))) is not None:
+            self.click_box(skip, after_sleep=0.6)
+            self.log_info("结算：重读后点「跳过」")
+            return True
+        if (nxt := self.match_text(texts, "下一步")) is not None:
+            self.click_box(nxt, after_sleep=0.5)
+            self.log_info("结算：重读后点「下一步」")
+            return True
+        if (hint := self.match_text(texts, labels.TAP_TO_CONTINUE)) is not None:
+            self.click_continue_hint(hint, tag="结算重读")
+            return True
+        if self._click_advance_button("结算重读"):
+            return True
+        return False
 
     def handle_first_clear_reward(self, texts):
         """首通奖励遮罩：只点底部的「点击任意区域关闭」，**不要点屏幕中央**。
@@ -496,13 +559,20 @@ class MatchHandlers:
             # （训练评分 5245→9016 / 注册球员 9016），所以判分回到这里：
             # `note_run_score` 看到 `_run_score` 已有值就不再覆盖。
         self._score_click_at = time.time()
-        # 推进这一页：优先点「点击屏幕继续」的文字框，认不出点屏幕中央（这页点哪都走）
+        # 推进这一页：点「点击屏幕继续」的文字框；认不出走统一兜底（存证→重读→停）
         target_box = self.match_text(texts, labels.TAP_TO_CONTINUE_TEXTS)
         if target_box is not None:
             self.click_box(target_box, after_sleep=0.6)
-        else:
-            self.click(int(self.width * 0.5), int(self.height * 0.5), after_sleep=0.6)
+            return True
+        self.blind_fallback(texts, "training_score_no_advance",
+                            finder=self._score_recovered)
         return True
+
+    def _score_recovered(self, texts):
+        """重读后：评分页已经翻走，或又找到了推进控件，都算恢复。"""
+        if self.read_training_score(texts)[0] is None:
+            return True
+        return self._advance_result(texts)
 
     def handle_register_player(self, texts):
         """一局打完的**注册球员**收尾流程（用户 2026-10-27 提供 6 屏截图）。
@@ -540,7 +610,7 @@ class MatchHandlers:
             else:
                 self._reg_tick_stage, self._reg_ticks, ticks = stage, 1, 1
             if ticks > 20:
-                self.dump_unknown(texts, "register_stuck")
+                self.dump_debug_once(texts, "register_stuck")
                 self.log_error(f"注册球员流程连续 {ticks} 拍没推进（stage={stage}）"
                                "→ 存证到本局 debug/ 后放弃")
                 self._reg_ticks = 0
@@ -595,6 +665,17 @@ class MatchHandlers:
                 target = next((t for t in texts
                                if t.name.strip().startswith("下一")
                                and len(t.name.strip()) <= 4), None)
+            if target is None:
+                # 2026-12-07 PP-OCRv6：这一页的黄色 CTA 带闪光特效，整块可能一个框都不出
+                # （v5 也常只读到「下一」）。按钮固定在同一行的「记录笔记」右侧，
+                # 用它的框当锚点算出位置，再交给下面的重试/存证逻辑统一处理。
+                # 偏移量量自 docs/shots/2026-10-27-register-1.png：记录笔记右边缘到
+                # 「下一步」中心 274px，占屏宽 0.21。锚点也没有就不猜，交给下一拍。
+                note = self.exact_text(texts, ("记录笔记",))
+                if note is not None:
+                    center_x = note.x + note.width + self.width * 0.21
+                    target = Box(int(center_x - note.width / 2), note.y,
+                                 note.width, note.height, name="下一步")
             # 右下角那颗「下一步」是上一页（比赛结算）的残留：注册球员页的在 0.66w。
             # 2026-11-10 / 11-12 三局实测第一次都点 (1333,780) 不动，第二次重新 OCR
             # 读到 (1019,759) 才推进（s858/s840 存证）。先排除，让结算页的 handler 去点。
@@ -616,13 +697,13 @@ class MatchHandlers:
                 self._register_click_at = now
                 self._reg_step1_tries = tries
                 if tries > 6:
-                    self.dump_unknown(texts, "register_step1_stuck")
+                    self.dump_debug_once(texts, "register_step1_stuck")
                     self.log_error("注册球员第 1 步点了 6 次都没推进 → 存证到本局 debug/ 后放弃")
                     self._reg_step1_tries = 0
                     return False
                 if tries == 2:
                     # 第一次没推进就存一帧，方便事后核对按钮真实位置
-                    self.dump_unknown(texts, "register_step1_fail")
+                    self.dump_debug_once(texts, "register_step1_fail")
                 if stage is None:
                     self.sleep(0.45)
                 x = int(target.x + target.width / 2)
@@ -704,7 +785,7 @@ class MatchHandlers:
         return False
 
     def handle_tap_to_continue(self, texts):
-        """「点击屏幕继续」类过场：MVP 结算、胜负动画 —— 点屏幕中央推进。
+        """「点击屏幕继续」类过场：MVP 结算、胜负动画 —— 点提示文字推进。
 
         2026-10-28 用户实测：比赛打赢后的 MVP 页只有一行「点击屏幕继续」，
         没有任何按钮，训练流程和快速比赛的 handler 都不认领，于是卡在那儿。
@@ -712,28 +793,9 @@ class MatchHandlers:
         排在专属 handler 之后（顺序见 handlers/__init__.py）：
         带「下一步 / 确定 / 跳过 / 放弃 / 继续」按钮的页面不抢，交给对应 handler。
         """
-        hint = self.match_text(texts, labels.TAP_TO_CONTINUE)
-        if hint is None:
-            return False
         if self.exact_text(texts, ("下一步", "确定", "跳过", "继续", "放弃")) is not None:
             return False
-        # **先点这行字自身**（用户 2026-10-28：MVP 页点屏幕正中没反应）。
-        # 但训练日开场的「新目标」弹窗是整屏可点、点文字可能被底下的按钮挡住，
-        # 所以同一画面第二拍还没变化时退回点屏幕中央。
-        sig = frozenset(t.name.strip() for t in texts)
-        if getattr(self, "_tap_sig", None) == sig:
-            self._tap_count = getattr(self, "_tap_count", 1) + 1
-        else:
-            self._tap_sig, self._tap_count = sig, 1
-        if self._tap_count <= 1:
-            self.click_box(hint, after_sleep=0.5)
-            self.log_info("点击屏幕继续（点文字 "
-                          f"@{hint.x + hint.width // 2},{hint.y + hint.height // 2}）")
-        else:
-            self._tap_count = 0
-            self.click(int(self.width * 0.5), int(self.height * 0.4), after_sleep=0.5)
-            self.log_info("点击屏幕继续（文字没反应，改点屏幕中央）")
-        return True
+        return self.tap_hint_advance(texts)
 
     def handle_result(self, texts):
         """比赛/训练结算页：确认、继续、领取、下一步。
@@ -780,7 +842,7 @@ class MatchHandlers:
                           "（选中后的退场帧），本拍不选也不计数")
             return True
         if os.environ.get("OK_DUMP_CHOICES"):
-            self.dump_unknown(texts, "choice_skill")
+            self.dump_debug_once(texts, "choice_skill")
 
         pref = list(self.config.get("技能标签优先"))
         frame = self.frame
@@ -1229,7 +1291,7 @@ class MatchHandlers:
                 pick = min(non_stamina or group, key=lambda t: t.y)
                 why = ""
             if os.environ.get("OK_DUMP_CHOICES"):
-                self.dump_unknown(texts, "choice_vertical")
+                self.dump_debug_once(texts, "choice_vertical")
             self.log_info("事件选项（竖向）：" + "、".join(t.name.strip() for t in group)
                           + f" → 选第一个「{pick.name.strip()}」"
                           + (f"（{why}）" if why else ""))
@@ -1283,7 +1345,7 @@ class MatchHandlers:
             f"{'·回精力' if i['flat'] else ''})" for i in infos)
         self.log_info(f"事件选项：{detail} → 选「{pick['name']}」（{why}）")
         if os.environ.get("OK_DUMP_CHOICES"):
-            self.dump_unknown(texts, "choice_yellow")
+            self.dump_debug_once(texts, "choice_yellow")
         # 点文字框中心，不点黄色外框中心：外框可能横跨两卡，
         # 中心落在中间空白上（用户 2026-10-26 反馈）。
         self.click_box(pick["name_box"], after_sleep=0.45)

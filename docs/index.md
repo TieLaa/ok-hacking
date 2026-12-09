@@ -36,4 +36,4 @@
 
 ## 许可
 
-代码 [MIT](https://github.com/TieLaa/ok-hacking/blob/main/LICENSE)；用到的第三方组件（ok-script、PyAppify、PyQt-Fluent-Widgets）各自遵循其许可，详见 [README](https://github.com/TieLaa/ok-hacking#readme)。
+代码 [MIT](https://github.com/TieLaa/ok-hacking/blob/main/LICENSE)；用到的第三方组件（ok-script、PyAppify、PySide6）各自遵循其许可，详见 [README](https://github.com/TieLaa/ok-hacking#readme)。

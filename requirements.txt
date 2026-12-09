@@ -26,14 +26,12 @@ comtypes==1.4.16
     #   pycaw
 cryptography==50.0.2
     # via pyjwt
-darkdetect==0.8.0
-    # via
-    #   ok-script
-    #   pyside6-fluent-widgets
 decorator==5.3.1
     # via retry2
 deprecation==2.1.0
     # via adbutils
+dulwich==1.2.22
+    # via pyappify
 h11==0.16.0
     # via
     #   httpcore2
@@ -65,9 +63,9 @@ numpy==2.5.2
     #   shapely
 ok-d3dshot==0.1.5
     # via ok-script
-ok-script==2.0.20
+ok-script==3.0.19
     # via ok-hacking (pyproject.toml)
-onnxocr-ppocrv5==0.0.20
+onnxocr-ppocrv6==0.0.1
     # via ok-script
 opencc==1.2.0
     # via ok-script
@@ -86,17 +84,17 @@ pillow==12.3.0
     #   adbutils
     #   ok-d3dshot
     #   ok-script
-    #   onnxocr-ppocrv5
+    #   onnxocr-ppocrv6
 psutil==7.2.2
     # via
     #   ok-script
     #   pycaw
-pyappify==1.0.10
+pyappify==1.0.23
     # via ok-script
 pycaw==20240210
     # via ok-script
 pyclipper==1.4.0
-    # via onnxocr-ppocrv5
+    # via onnxocr-ppocrv6
 pycparser==3.12
     # via cffi
 pydantic==2.14.2
@@ -112,22 +110,13 @@ pyjwt==2.15.1
 pynput==1.8.2
     # via ok-script
 pyside6-essentials==6.11.1
-    # via
-    #   ok-script
-    #   pyside6-fluent-widgets
-pyside6-fluent-widgets==1.11.3
-    # via ok-script
-pysidesix-frameless-window==0.8.2
-    # via
-    #   ok-script
-    #   pyside6-fluent-widgets
+    # via ok-hacking (pyproject.toml)
 python-multipart==0.0.32
     # via mcp
 pywin32==311
     # via
     #   mcp
     #   ok-script
-    #   pysidesix-frameless-window
 referencing==0.37.0
     # via
     #   jsonschema
@@ -143,7 +132,7 @@ rpds-py==2026.9.1
     #   jsonschema
     #   referencing
 shapely==2.1.2
-    # via onnxocr-ppocrv5
+    # via onnxocr-ppocrv6
 shiboken6==6.11.1
     # via pyside6-essentials
 six==1.17.0
@@ -176,6 +165,8 @@ typing-inspection==0.4.4
     #   mcp
     #   pydantic
 urllib3==2.7.0
-    # via requests
+    # via
+    #   dulwich
+    #   requests
 uvicorn==0.54.0
     # via mcp

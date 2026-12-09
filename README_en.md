@@ -108,7 +108,7 @@ Third-party components:
 
 - [ok-script](https://github.com/ok-oldking/ok-script) — Apache License 2.0 + Commons Clause and additional terms; the automation framework ([site](https://ok-script.com/))
 - [PyAppify](https://github.com/ok-oldking/pyappify) — GPL-3.0; launcher and updater embedded in the installer
-- [PyQt-Fluent-Widgets](https://github.com/zhiyiYo/PyQt-Fluent-Widgets) / PySide6 — GUI components
+- [PySide6](https://doc.qt.io/qtforpython-6/) — LGPL-3.0; GUI runtime
 
 ## Disclaimer
 

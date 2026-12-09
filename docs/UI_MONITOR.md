@@ -5,20 +5,38 @@
 
 | 文件 | 作用 |
 | --- | --- |
-| `src/ui/MonitorTab.py` | 取数据（`_collect`）、动作（`toggle_connection` / `toggle_auto_training`）、热重载 |
-| `src/ui/monitor_view.py` | 纯渲染层：只认 layout 字典 + data 字典，不碰业务对象 |
+| `src/ui/MonitorTab.py` | 基类：取数据（`_collect`）、动作、布局迁移、热重载 |
+| `src/ui/MonitorKitTab.py` | 监控页（唯一）：继承 `MonitorTab`，装配 kit 渲染层 |
+| `src/ui/monitor_kit_view.py` | 纯渲染层（ok kit 控件）：只认 layout 字典 + data 字典 |
 | `configs/monitor_layout.json` | 布局（区块顺序、高度、文案、宽度比例）；改完存盘 0.5 秒内生效 |
-| `assets/ui/monitor.{dark,light}.qss` | 样式；改完存盘即生效，跟随应用主题切换 |
+
+> 2026-12-08：旧 `monitor_view.py`（qfluentwidgets 渲染）与 `assets/ui/monitor.*.qss`、
+> `stop.svg` 已删除；kit 版是唯一监控页。
 
 ## 界面结构
 
 ```
-┌ 第一栏（connection）  ● PC端 已连接：xxx 1548x871      [开始/暂停] [截图] [重新检测]
-├ 第二栏（captain）      ☐ 指定队长 [▼ 真崎辉世] [开始/暂停] [■]  ☐ 刷到目标分 [目标分] ☐ 允许吃专注药
+┌ 队长栏（captain）      ☐ 指定队长 [▼ 真崎辉世] [开始/暂停] [■]  ☐ 刷到目标分 [目标分] ☐ 允许吃专注药
 ├ 主状态卡（hero）      当前进度 第N周 星期X | 精力 120/130 | 六维 | 分数预测 | 技能
 ├ 卡片（cards）         比赛倒计时 / 周末计划 / 今日商店 / 失败率 …
-└ 最近动作（timeline）  时间 | 事件 | 详情 | 结果
+└ 最近事件（timeline）  时间 | 事件 | 详情 | 结果
 ```
+
+> 默认布局 v4 已删掉「连接」第一栏（3.0 顶栏 run bar 已有状态点/分辨率/执行器开关）；
+> 旧自定义布局里的 `connection` 区块仍能渲染，但不再出现在默认界面。
+
+> 「最近事件」只记**一次性节点**（2026-12-09 用户口径：每拍的都去掉）：
+>
+> - 评分 / 选科是唯一来源；event 列显示「评分」「选科」。
+> - 每拍都命中的页面（比赛、入口、训练日、科目页、弹窗、周末、天赋小游戏…）
+>   一律不写，只更新「当前动作」——那些页面的详情就是整屏 OCR，几秒就刷满 8 行。
+> - 选科时**每个识别到的科目各写一条**，格式：
+>   `★[基数归一化] -> 主属性 +N & 副 +N | [加成归一化] -> 队友…=权重合计`
+>   （`★` = 实际选中的；两个括号分别是基数、加成的归一化分，二者相乘才是总分；
+>   没有基数的科目写 `—`；没入候选 / 没探测到的科目写成 `[—] -> 未入候选（原因）`）。
+>   顺序从低分到高分，最优的排在最上面。
+> - 新增一次性节点：往 `flow.TIMELINE_EVENT_NAMES` 加一行，或让 handler 调
+>   `_ui_event(..., event=..., detail=...)` 自己写。
 
 ## 改布局
 
@@ -29,7 +47,8 @@
   `_migrate_layout` 补一段迁移；不写迁移的话，老用户手里的这份文件永远不会更新
   （v0.2.12 商店卡 → 赛事卡就是这么漏的）；
 - 布局里的 `_hidden: true` 仍然被尊重（可以手工藏掉一个区块），但界面里没有对应开关；
-- 区块顺序＝`sections` 数组顺序，`height` 是固定像素高，hero 的 `right_ratio` 是左右比例。
+- 区块顺序＝`sections` 数组顺序，`height` 是固定像素高；hero 里左状态/右属性按内容自适应
+  （旧版的 `right_ratio` 拖动比例已随旧页删除）。
 
 各区块支持的键：
 
@@ -37,14 +56,17 @@
 | --- | --- |
 | `connection` | `height` `title` `meta` `show_run` `run_text` `stop_text`（`starting_text` 已是遗留键，不再使用） |
 | `captain` | `height` `label` `hint` `show_auto_training` `start_text` `pause_text` `show_stop` `stop_size` `show_score_stop` `show_stamina_toggle` `target_width` `combo_width` |
-| `hero` | `height` `kicker` `title` `fallback` `right_ratio` `stats[]`（`label`/`value`/`suffix`/`bar`/`bar_key`/`bar_width`） |
+| `hero` | `height` `kicker` `title` `fallback` `stats[]`（`label`/`value`/`suffix`/`bar`/`bar_key`/`bar_width`） |
 | `cards` | `height` `items[]`（`id`/`title`（可省略，省略则不占表头行）/`rows[]`，每行 `[标签, 模板]`/`controls[]`） |
 | `timeline` | `title` `max_rows` `time_width` `event_width` |
 
 文案里的 `{key}` 是数据占位符（见下方「可用字段」）；`fallback` 是整句兜底，
 数据不全时优先显示它。
 
-## 第一栏【开始 / 暂停】＝ 起始页的【开始(F9)】
+## 第一栏【开始 / 暂停】＝ 起始页的【开始(F9)】（自定义布局的可选 `connection` 区块）
+
+> 默认布局已不含这一栏（2026-12-08）；下面保留的是 `toggle_connection` 的语义，
+> 只有手工在布局文件里加回 `connection` 区块时才会用到。
 
 ```python
 def toggle_connection(self):
@@ -59,7 +81,7 @@ def toggle_connection(self):
 | 项 | 口径 |
 | --- | --- |
 | 判据 | 只有 `og.executor.paused`（`⇄ 开始 ▶ / 暂停 ‖`） |
-| 任务 | **不 enable 任何任务** —— 执行器跑起来，任务由第二栏负责 |
+| 任务 | **不 enable 任何任务** —— 执行器跑起来，任务由队长栏负责 |
 | 连接/截图会话 | 归 `start_controller` 自己管，这里不判断、不抢前台 |
 | 切页 | 不切。框架的「跳到任务页」只在 `stackedWidget.currentIndex()==0`（起始页）时触发，监控页索引必然 >0 |
 | 防连点 | 无（与 F9 一致）。接入期间框架会弹 `StartLoadingDialog`：**铺满主窗口的 30% 灰遮罩 + 倒计时卡片**，按钮既看不到也点不到 |
@@ -70,7 +92,7 @@ def toggle_connection(self):
 「停止＝断开游戏」（停任务 + 暂停执行器 + 关截图会话）、抢前台、`_connected()` 相关的
 测试。现在第一栏只剩上面三行。
 
-## 第二栏【开始 / 继续 / 暂停】＋【■】＝ 任务卡的【开始】与【停止】
+## 队长栏【开始 / 继续 / 暂停】＋【■】＝ 任务卡的【开始】与【停止】
 
 ```python
 # 开始/继续/暂停（同一颗，两种文案）
@@ -97,10 +119,10 @@ task._paused = False     # 只清暂停标志：不能调 task.unpause()，它�
 | 抢前台 | 不做（删掉了；真抢前台在执行器线程里由 `GirlsInteraction` 每次点击前做） |
 | 停止 | 【■】只停这一个任务：执行器/截图会话/快速比赛都不碰，**配置与注入的队列参数也不清**（任务卡的 Stop 同样不清） |
 
-**副作用（框架设计，不是 bug）**：点第二栏【开始】→ `start_controller.start(task)`
-→ `executor.start()` → `communicate.executor_paused.emit(False)` → **第一栏跟着显示【暂停】**。
-启动任何任务都必然启动执行器，所以第一栏跟着变是事实。反方向不成立：第一栏【开始】
-不 enable 任务，第二栏保持【开始】。
+**副作用（框架设计，不是 bug）**：点队长栏【开始】→ `start_controller.start(task)`
+→ `executor.start()` → `communicate.executor_paused.emit(False)` → **可选的连接区块跟着显示【暂停】**。
+启动任何任务都必然启动执行器，所以它跟着变是事实。反方向不成立：连接区块【开始】
+不 enable 任务，队长栏保持【开始】。
 
 **已知边界**：接入游戏那 5~30 秒里点【■】不会拦住接入 —— 框架的 `start_controller`
 没有取消接口，接入走完还会把任务重新 enable。这是框架 `TaskCard` 也有的行为，
@@ -110,9 +132,9 @@ task._paused = False     # 只清暂停标志：不能调 task.unpause()，它�
 
 | 监控页 | 框架里的原型 | 语义 |
 | --- | --- | --- |
-| 第一栏【开始/暂停】 | 起始页【开始(F9)】`StartCard.clicked` | 执行器总开关 |
-| 第二栏【开始/继续/暂停】 | 任务卡【开始】`TaskCard.start_clicked` | 这一个任务的开关 |
-| 第二栏【■】 | 任务卡【停止】`TaskCard.stop_clicked` | 停这一个任务（只 disable，不唤醒执行器） |
+| 连接区块【开始/暂停】（可选） | 起始页【开始(F9)】`StartCard.clicked` | 执行器总开关 |
+| 队长栏【开始/继续/暂停】 | 任务卡【开始】`TaskCard.start_clicked` | 这一个任务的开关 |
+| 队长栏【■】 | 任务卡【停止】`TaskCard.stop_clicked` | 停这一个任务（只 disable，不唤醒执行器） |
 
 ## 队长 / 流派选择
 
@@ -166,14 +188,14 @@ task._paused = False     # 只清暂停标志：不能调 task.unpause()，它�
 | `state` | `idle` / `queued` / `paused` / `running` |
 | `week` `day` `stamina` `stamina_max` `stamina_pct` `coin` | 顶栏读数 |
 | `captain` `captain_memory` `style` | 勾选/下拉记忆/当前流派 |
-| `paused` | **执行器**是否暂停（第一栏判据） |
-| `training_running` `training_active` `training_paused` `training_enabled` | 任务状态（第二栏判据；`training_enabled` 管【■】显隐） |
+| `paused` | **执行器**是否暂停（可选连接区块的判据） |
+| `training_running` `training_active` `training_paused` `training_enabled` | 任务状态（队长栏判据；`training_enabled` 管【■】显隐） |
 | `auto_save` | 卡片区「自动存图」开关的勾选状态（配置键 `自动存图`） |
 | `national_cup_active` `trial_active` | 赛事卡动作按钮状态（只看 `enabled`，含排队）：决定显示【开始】还是【停止】；停止后立即回【开始】，任务线程随后退出 |
 | `attrs` `score` | 六维 / 分数预测（六维不齐时 `score` 为 `None`） |
 | `skill_color` `skill_gold` `skill_white` `skill_gained` `skill_last` | 技能数（配置里是开局自带，`gained` 是本局三选一累加） |
-| `score_stop` `score_target` `stamina_allowed` | 第二栏设置的回填值 |
-| `action` `uptime` `task_hint` `timeline` | 最近动作 / 运行时长 / 任务名 / 时间线 |
+| `score_stop` `score_target` `stamina_allowed` | 队长栏设置的回填值 |
+| `action` `uptime` `task_hint` `timeline` | 当前动作 / 运行时长 / 任务名 / 时间线 |
 | `match_countdown` `weekend_plan` `picnic_threshold` `buy_strategy` `shop_today` `fail_rate` `stuck` | 卡片里的派生信息 |
 | `device_title` `device_meta` | 第一栏的窗口与分辨率 |
 
@@ -193,16 +215,14 @@ task._paused = False     # 只清暂停标志：不能调 task.unpause()，它�
 
 | 变化 | 动作 |
 | --- | --- |
-| `configs/monitor_layout.json` 的 mtime 变了 | 重读布局 → 重建整页 → 重新套样式 |
-| 当前主题对应的 QSS mtime 变了 | 只重新 `setStyleSheet` |
-| 应用主题切换（`qconfig.themeChanged`） | 换成另一套 QSS |
+| `configs/monitor_layout.json` 的 mtime 变了 | 重读布局 → 重建整页 |
 
-轮询的每一拍同时刷新数据。第二栏点完按钮会**立刻**再刷一次（`_update_data()`）；
-第一栏不主动刷 —— 它只改执行器状态，界面靠下一拍（0.5 秒内）跟上。
+轮询的每一拍同时刷新数据；按钮点完会**立刻**再刷一次（`_update_data()`）。
+kit 版主题/强调色跟随框架 `ok.ui.qt.kit.theme`，不再加载 QSS。
 
 ## 已知边界
 
 1. **窗口必须可见**：完全遮挡/最小化时 WGC 零帧，页面上什么都不会变。
 2. **接入期间监控页被框架遮罩盖住**（见第一栏一节），这是预期行为。
 3. 数据来自 `task.info` 与顶栏 OCR：漏读会靠 `_sticky` 顶住，连续漏读就可能停在旧值。
-4. 改布局/样式只影响监控页；业务判据全部在 `src/tasks/training/`，与这里无关。
+4. 改布局只影响监控页；业务判据全部在 `src/tasks/training/`，与这里无关。

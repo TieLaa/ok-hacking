@@ -17,6 +17,25 @@ install_quiet_filters()
 # 必须在 OCR 初始化前关掉。同样靠本模块的 import 时机覆盖所有启动路径。
 disable_openvino_telemetry()
 
+# ok-script 3.0.19 的 onnxocr 初始化只传 use_npu/use_openvino，
+# `ocr.params.det_limit_side_len` 到不了引擎（引擎默认 960）。
+# 这里在导入时给 ONNXPaddleOcr 补默认值，让 live 和离线工具用同一个缩放上限；
+# 不改 ok-script 本体，换版本后这个补丁会自然失效（那时再看新版本是否已支持 params）。
+from src.ocr_tuning import DET_LIMIT_SIDE_LEN  # noqa: E402
+
+try:
+    from onnxocr.onnx_paddleocr import ONNXPaddleOcr as _ONNXPaddleOcr  # noqa: E402
+
+    _orig_ocr_init = _ONNXPaddleOcr.__init__
+
+    def _ocr_init_with_det_limit(self, *args, **kwargs):
+        kwargs.setdefault("det_limit_side_len", DET_LIMIT_SIDE_LEN)
+        _orig_ocr_init(self, *args, **kwargs)
+
+    _ONNXPaddleOcr.__init__ = _ocr_init_with_det_limit
+except ImportError:
+    pass
+
 version = "dev"
 #不需要修改version, Github Action打包会自动修改
 
@@ -75,22 +94,32 @@ config = {
     'custom_tasks':True, # enable creating and editing custom tasks
     'debug': False,  # Optional, default: False
     'gui': gui_config,
-    # 「监控」页：自定义 Tab，布局在 configs/monitor_layout.json，
-    # 样式在 assets/ui/monitor.*.qss，两者改完存盘即生效（不用重启）。
-    'custom_tabs': [["src.ui.MonitorTab", "MonitorTab"]],
+    # 「监控」页：自定义 Tab，布局在 configs/monitor_layout.json；
+    # 数据/动作在 MonitorTab，渲染层是 kit 版（2026-12-08 起唯一监控页）。
+    'custom_tabs': [["src.ui.MonitorKitTab", "MonitorKitTab"]],
     'mcp': {'enabled': False, 'port': 8765, 'artifact_directory': 'logs/mcp'}, # MCP 开发服务器, GUI 内默认关闭, 用 python -m ok mcp 单独起
     'config_folder': 'configs', #最好不要修改
     'global_configs': [key_config_option],
     # 'screenshot_processor': make_bottom_right_black, # 可选：截图时修改 frame（本游戏暂不需要）
     'gui_icon': 'icons/icon.png', #窗口图标, 最好不需要修改文件名
-    'wait_until_before_delay': 0,
-    'wait_until_check_delay': 0,
+    'wait_until_before_delay': 0,   # 框架不读（2.0.20 与 3.0.19 均无引用）；实际生效的是下面的 wait_until_settle_time
+    'wait_until_check_delay': 0,    # 框架不读（同上）
     'wait_until_settle_time': 0, #调用 wait_until时候, 在第一次满足条件的时候, 会等待再次检测, 以避免某些滑动动画没到预定位置就在动画路径中被检测到
     'ocr': { #可选, 使用的OCR库
         'lib': 'onnxocr',
-        'auto_simplify': True, #自动繁体转简体, 需要ppocrv5等可以识别繁体的库
+        'auto_simplify': True, #自动繁体转简体, 需要 ppocrv6 等可以识别繁体的库
         'params': {
             'use_openvino': True,
+            # ok-script 的 OCR 初始化只传 use_npu / use_openvino，这个键对本程序运行期无效。
+            # （改用 PP-OCRv6 后也不影响；若要真生效得在离线工具里显式传参，例如
+            #  ONNXPaddleOcr(det_limit_side_len=...)，不能靠这里。）
+            # 整帧 1463 宽默认会缩到 960，训练场景的小字名字（约 20px→13px）检测常漏。
+            # 2026-12-07 离线 72 帧实测（走离线工具手动传参）：名字命中 95.7% → 96.7%
+            # （1536 为 98.9%），见 logs/mate_ocr。
+            # ok-script 的 OCR 初始化只传 use_npu / use_openvino，这个键本身
+            # 到不了引擎；上面的 ONNXPaddleOcr 补丁会把它补成默认值。
+            # 离线工具 tools/_ocr.py 读同一个常量（src/ocr_tuning.py）。
+            'det_limit_side_len': DET_LIMIT_SIDE_LEN,
         }
     },
     'windows': {  # Windows游戏请填写此设置
@@ -104,9 +133,9 @@ config = {
         # 2026-10-29 收窄成只有 WGC 时误伤了这条回退，导致 Win10 用户报
         # `cant find a usable windows capture`。
         'capture_method': ['WGC', 'BitBlt_RenderFull'],
-        'check_hdr': False, #当用户开启AutoHDR时候提示用户, 但不禁止使用
-        'force_no_hdr': False, #True=当用户开启AutoHDR时候禁止使用
-        'require_bg': True # 要求使用后台截图
+        'check_hdr': False, # 框架不读（2.0.20 与 3.0.19 均无引用）
+        'force_no_hdr': False, # 框架不读（同上）
+        'require_bg': True # 框架不读（同上）；后台截图实际由上面的 capture_method 顺序保证
     },
     'adb': {  # 模拟器或Android设备请填写此设置, mumu模拟器使用原生截图和input,速度极快. 其他模拟器和真机使用adb,截图速度较慢
         # optional, if set, will start the pacakge and ensure installed

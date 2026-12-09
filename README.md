@@ -199,7 +199,7 @@ Get-ChildItem tests\*.py | ForEach-Object { .\.venv\Scripts\python.exe -m unitte
 
 - [ok-script](https://github.com/ok-oldking/ok-script) —— Apache License 2.0 + Commons Clause 及附加条款，自动化框架本体（[项目主页](https://ok-script.com/)）
 - [PyAppify](https://github.com/ok-oldking/pyappify) —— GPL-3.0，安装包里的启动器与更新器
-- [PyQt-Fluent-Widgets](https://github.com/zhiyiYo/PyQt-Fluent-Widgets) / PySide6 —— GUI 组件
+- [PySide6](https://doc.qt.io/qtforpython-6/) —— LGPL-3.0，GUI 运行时
 
 ## 免责声明
 

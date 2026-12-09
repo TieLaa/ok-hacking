@@ -122,7 +122,8 @@ async def main(args):
             return 0
 
         if args.exit_runtime:
-            await session.call_tool("exit_process", {})
+            await session.call_tool("exit_process",
+                                    {"reason": "client.py --exit"})
             print("已请求 runtime 退出")
             return 0
 

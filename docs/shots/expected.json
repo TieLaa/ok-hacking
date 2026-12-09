@@ -47,6 +47,10 @@
   "2026-11-13-talent-construction.png": "handle_construction",
   "2026-11-14-weekend-map.png": "handle_weekend",
   "2026-11-16-shop-detail-train-effect.png": "handle_shop",
+  "2026-12-08-divination-pick.png": "handle_divination",
+  "2026-12-08-goal-achieved.png": "handle_popup",
+  "2026-12-08-match-settlement.png": "handle_match_result",
+  "2026-12-08-story-card.png": "handle_story_arrow",
   "park_boat_mates.png": "handle_park",
   "restaurant_cards.png": "handle_restaurant",
   "restaurant_detail_blocked.png": "handle_activity_go"

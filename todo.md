@@ -414,6 +414,7 @@
 - 2026-11-21 · 初稿：记录用户需求、调查结果、讨论方案；标记未决问题。
 - 2026-11-21 · 阶段 1 实现：槽位检测 + prep 决策/等待 + 三 handler 接入 + 结果汇总 + 监控页模式卡；32 个新单测、880 个全量回归通过；布局文件迁移 v2。
 - 2026-11-22 · 实机 2 轮验证：半自动等待/继续正常；发现关窗口会丢第二轮内存结果 → 结果改为每局即时落盘；预配置选项 UI 置灰；全量 886 测试通过。
+- 2026-12-08 · 新增第 11 节：兜底统一（禁止点中央；存证→重读→二次存证+停任务）+ 监控页最近动作去噪。
 
 ---
 
@@ -453,4 +454,63 @@ handler 只负责「照流派说的做」，不再认识 `has_rest` 这种页面
 - 「点训练失败才出行」的兜底（`EXTRA_TRAIN_TRIES`）在插件化后是否保留。
 - 两个页面的「训练」按钮位置不同，分流后点击落点仍由页面形态决定（识别和策略要分开）。
 - 百目鬼分支点「出行」目前没有 `_outing_clicks` 限次，插件化时一并归口。
+
+---
+
+## 11. 待办：兜底逻辑重构 + 监控页「最近动作」去噪（2026-12-08）
+
+> 2026-12-08 记。不属于上面的准备页三模式，暂放同一份 todo。
+
+### 现状
+
+- 识别失败时的兜底散落在多个 handler：`handle_match_result`（点屏幕中央）、
+  `handle_training_score`（点中央）、`handle_popup`（点中央）、`flow` 的 unknown/循环兜底等；
+- 监控页「最近动作」由 `flow._ui_event` 每拍写入命中的 handler，比赛/流程类页面会连续刷屏
+  （一局 10+ 条，如 `handle_match_result`），信息价值低。
+
+### 目标（用户 2026-12-08 口径）
+
+- 兜底统一：**立即存证 → 重抓一帧重读 → 仍失败 → 二次存证 + 停任务**（`TaskDisabledException`）；
+- **禁止点屏幕中央 / 猜测坐标**；「点击任意区域继续」类提示要点提示文字的中间；
+- 监控页「最近动作」：兜底事件用 `event="识别"`，**发现缺失**和**最终结果**各留一条；
+- 去掉比赛/流程类高频刷屏记录（本次先记录，不改）。
+
+### 已确认的处理规则（2026-12-08 逐条过完）
+
+1. **统一兜底** `blind_fallback(texts, tag, finder)`：
+   存证（`debug/`）→ 强制抓新帧重读 → finder 再试 → 仍失败 → 二次存证 + `TaskDisabledException` 停任务。
+   每次兜底在监控页「最近动作」留两条：发现缺失、最终结果（`event="识别"`）。
+2. `handle_match_result`：`TAP_TO_CONTINUE` 点**文字框**；删除点中央；找不到推进控件 → `blind_fallback`。
+3. `handle_training_score`：同上（`TAP_TO_CONTINUE_TEXTS`）。
+4. `handle_popup`：
+   - 「点击屏幕继续」第二拍不点中央 → `blind_fallback`；
+   - 「球队经理的帮助」过场点**标题文字框**，不点中央；
+   - 抽奖页找不到「转一转」→ 不点，等 5 秒；仍没有 → 存证 + 停。
+5. `handle_tap_to_continue`：与 4 的「点击继续」**合并成一份逻辑**；第二拍走 `blind_fallback`。
+6. `handle_training_result`：训练结果浮层会自己收起 → **删掉点中央**，纯等待；连续 3 秒还在 → 存证 + 停。
+7. flow 未知页（4a）：
+   - 不立即写 `unknown/`、不点中央；
+   - 点**最大的非按钮文字**（标题）一下；
+   - 页面消失 = `nosign`（结算/奖励页），不留证据；
+   - 同一页连续 3 拍还在 → 写 `unknown/` + 停任务。
+8. flow 点击无变化（4b）：删掉「点中央重试」；保留 dump_debug，3 轮无变化 → 二次存证 + 停。
+9. `talent.py` 炒股选股认不出卡片（A 类，花钱决策）：删除盲点 → 存证 + 停。
+10. B 类固定坐标（股票卖出、钓鱼确定、WARD 交稿）：保留，但走到固定坐标时每 tag 存一次 debug。
+11. C 类设计上的固定安全点（剧情底部、`flow_point`、`click_main_action`）：保留不动。
+12. 存证桶：`unknown/` 只放真未知；handler 异常改用 `debug/`（现有 8 处 `dump_unknown` 迁移）。
+
+### 待办清单
+
+- [x] `BaseGirlsTask`：`blind_fallback` + `ui_note`（event=识别）
+- [x] `handle_match_result` / `handle_training_score` 改造
+- [x] `handle_popup` / `handle_tap_to_continue` 合并 + 改造
+- [x] `handle_training_result` 改纯等待
+- [x] `flow` 4a/4b 改造（nosign / unknown 按存活时间）
+- [x] `talent.py` A 类改停、B 类加存证（另补扭蛋「确定」固定坐标）
+- [x] 9 处 `dump_unknown` 异常迁到 `debug/`（含 `boost`）
+- [x] 监控页时间线改名「最近事件」；比赛流程不写入（评分/注册保留为独立事件）
+- [x] 更新相关单测 + `check_handlers` 回归
+
+> 2026-12-08 完成时补记：`flow._try_handler` 原来 catch-all 会吞掉
+> `TaskDisabledException`，已让它穿透，否则 handler 里的兜底停不了任务。
 

@@ -1,12 +1,14 @@
 """生成队友名字标注网页（本地单文件，图片内嵌）。
 
 用法：
-    python tools/mate_label.py
+    python tools/mate_label.py                    # 今天的所有局，每局抽 12 帧
+    python tools/mate_label.py --day 1203 --per-round 15
 
-输出 logs/mate_ocr/label.html：每帧一张选科名字区域裁图，OCR 框可勾选/改字，
+输出 logs/mate_ocr/label6.html：每帧一张选科名字区域裁图，OCR 框可勾选/改字，
 导出 JSON 给训练判据用。
 """
 import base64
+import datetime
 import glob
 import json
 import os
@@ -19,19 +21,18 @@ import numpy as np
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT_DIR = os.path.join(ROOT, "logs", "mate_ocr")
 _ap = argparse.ArgumentParser()
-_ap.add_argument("--out", default="label.html")
-_ap.add_argument("--exclude", default="mate_labels.json,mate_labels2.json,mate_labels3.json,mate_labels4.json")
+_ap.add_argument("--out", default="label6.html")
+_ap.add_argument("--day", default=datetime.datetime.now().strftime("%m%d"),
+                 help="日志目录前缀（MMDD），默认今天")
+_ap.add_argument("--per-round", type=int, default=12, help="每局抽多少帧")
+_ap.add_argument("--exclude", default="mate_labels.json,mate_labels2.json,mate_labels3.json,mate_labels4.json,mate_labels5.json")
 ARGS = _ap.parse_args()
 OUT_HTML = os.path.join(OUT_DIR, ARGS.out)
 
-# (日志目录, 抽帧数；None=全部)
-ROUNDS = [
-    ("1202-191009_第2局_野上泷", 15),
-    ("1130-185059_野上泷", 15),
-    ("1202-015138_第2局_野上泷", 10),
-    ("1202-020636_第3局_野上泷", 10),
-    ("1202-185409_野上泷", 10),
-]
+# 当天的每个局目录 = 一局；按目录名排序（时间顺序）
+ROUNDS = [(os.path.basename(d), ARGS.per_round)
+          for d in sorted(glob.glob(os.path.join(ROOT, "logs", ARGS.day + "-*")))
+          if os.path.isdir(d)]
 
 DONE = set()
 for _name in ARGS.exclude.split(","):
