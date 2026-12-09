@@ -1,0 +1,298 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>科目页 OCR 复核</title>
+<style>
+  :root {
+    --bg: #12151a; --panel: #1b2028; --panel2: #202631; --line: #303845;
+    --text: #e8edf4; --muted: #9aa6b5; --accent: #6cb6ff;
+    --ok: #55d187; --bad: #ff7a7a; --warn: #ffd479;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 14px/1.55 "Microsoft YaHei", "PingFang SC", sans-serif; }
+  .wrap { max-width: 1500px; margin: 0 auto; padding: 22px 20px 60px; }
+  h1 { font-size: 21px; margin: 0 0 4px; }
+  h2 { font-size: 16px; margin: 22px 0 10px; color: #cdd7e4; }
+  .muted { color: var(--muted); }
+  .small { font-size: 12px; }
+  .mono { font-family: Consolas, monospace; }
+  .summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr)); gap: 10px; }
+  .stat { background: var(--panel); border: 1px solid var(--line); border-radius: 9px; padding: 12px 14px; }
+  .stat .k { color: var(--muted); font-size: 12px; }
+  .stat .v { font-size: 22px; font-weight: 700; margin-top: 2px; }
+  .stat .s { color: var(--muted); font-size: 12px; margin-top: 2px; }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
+             background: var(--panel); border: 1px solid var(--line); border-radius: 9px;
+             padding: 10px 12px; margin: 14px 0; }
+  .toolbar input[type=text] { width: 240px; background: #0e1116; color: var(--text);
+             border: 1px solid var(--line); border-radius: 6px; padding: 7px 9px; }
+  button { background: var(--panel2); color: var(--text); border: 1px solid var(--line);
+           border-radius: 6px; padding: 7px 11px; cursor: pointer; font: inherit; }
+  button:hover { border-color: var(--accent); }
+  button.ok.on { background: #173326; border-color: var(--ok); color: var(--ok); }
+  button.bad.on { background: #351b1b; border-color: var(--bad); color: var(--bad); }
+  .flags { display: flex; flex-wrap: wrap; gap: 5px; margin: 6px 0 4px; }
+  .flag { font-size: 11px; padding: 1px 7px; border-radius: 20px;
+          background: #2a2230; color: var(--warn); border: 1px solid #4a3b2a; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(520px, 1fr)); gap: 16px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+          overflow: hidden; }
+  .card-head { display: flex; justify-content: space-between; gap: 10px; align-items: baseline;
+               padding: 11px 14px 7px; }
+  .card-head b { font-size: 15px; }
+  .card img { width: 100%; display: block; background: #000; cursor: zoom-in; }
+  .body { padding: 10px 14px 14px; }
+  .kv { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .box { background: #0e1116; border: 1px solid var(--line); border-radius: 7px; padding: 8px 10px; }
+  .box h3 { font-size: 12px; margin: 0 0 5px; color: var(--muted); font-weight: 600; }
+  .attr-line { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; }
+  .attr-line .name { color: #b8c6d8; }
+  .attr-line .val { font-variant-numeric: tabular-nums; }
+  .miss { color: var(--bad); }
+  .big { font-size: 28px; font-weight: 800; }
+  .big.bad { color: var(--bad); }
+  .chips { display: flex; flex-wrap: wrap; gap: 5px; }
+  .chip { font-size: 12px; padding: 1px 7px; border-radius: 6px;
+          background: #1a2230; border: 1px solid #334050; }
+  .chip.on { background: #352a14; border-color: #8a6a2a; color: #ffd479; }
+  .chip.off { opacity: .55; }
+  .chip.na { opacity: .35; }
+  .names { font-size: 14px; }
+  details { margin-top: 8px; }
+  summary { cursor: pointer; color: var(--muted); font-size: 12px; }
+  pre { max-height: 220px; overflow: auto; background: #0b0e13; border: 1px solid var(--line);
+        border-radius: 7px; padding: 9px; font-size: 12px; color: #c9d3df; white-space: pre-wrap; }
+  .marks { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 10px; }
+  .mark-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 5px 0; }
+  .mark-row .label { width: 76px; color: #b8c6d8; font-size: 13px; }
+  .mark-row button { padding: 3px 9px; font-size: 12px; }
+  .note { flex: 1; min-width: 160px; background: #0e1116; color: var(--text);
+          border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; font: inherit; }
+  .marks-sum { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+               gap: 8px; margin: 12px 0; }
+  .marks-sum .stat .v { font-size: 18px; }
+  .empty { color: var(--muted); padding: 30px; text-align: center; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>科目页 OCR 复核</h1>
+  <div class="muted small" id="meta"></div>
+
+  <h2>全量回归汇总</h2>
+  <div class="summary" id="summary"></div>
+  <div class="flags" id="flagSummary"></div>
+
+  <h2>人工复核 <span class="muted small" id="sampleMeta"></span></h2>
+  <div class="marks-sum" id="marksSummary"></div>
+  <div class="toolbar">
+    <input type="text" id="q" placeholder="搜索 帧 ID / 局 / 科目">
+    <label><input type="checkbox" id="bad"> 只看异常帧</label>
+    <button id="shuffle">重新随机排序</button>
+    <button id="export">导出标记 JSON</button>
+    <button id="clear">清空标记</button>
+    <span class="muted small">标记保存在本机浏览器；导出后发回即可。</span>
+  </div>
+  <div class="grid" id="cards"></div>
+</div>
+
+<script>
+const DATA = __DATA__;
+const AREAS = [["attrs","六维属性"],["fail","失败率"],["icons","队友小人"],["names","队友名字"],["equip","器材数量"]];
+const STORE = "ocr_review_marks_v1";
+const SUBJECTS = DATA.subjects || [];
+let marks = {};
+try { marks = JSON.parse(localStorage.getItem(STORE) || "{}"); } catch (e) { marks = {}; }
+let order = DATA.sample.map((_, i) => i);
+
+const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
+const pct = (a, b) => b ? (100 * a / b).toFixed(1) + "%" : "—";
+const save = () => { try { localStorage.setItem(STORE, JSON.stringify(marks)); } catch (e) {} };
+
+function meta() {
+  document.getElementById("meta").textContent =
+    "生成 " + DATA.generated_at + " · 随机种子 " + DATA.seed +
+    " · 全量 " + DATA.corpus.frames + " 帧 · 人工样本 " + DATA.sample.length + " 帧";
+  document.getElementById("sampleMeta").textContent = "（随机抽 " + DATA.sample.length + " 帧）";
+}
+
+function summary() {
+  const s = DATA.corpus.summary;
+  const equip0 = s.equip.dist["0"] || 0;
+  const equip1 = s.equip.dist["1"] || 0;
+  const equip23 = (s.equip.dist["2"] || 0) + (s.equip.dist["3"] || 0);
+  const stats = [
+    ["素材帧数", s.frames, s.runs + " 局"],
+    ["六维全读", s.attrs.six, pct(s.attrs.six, s.frames)],
+    ["失败率可读", s.fail.read, "未读 " + s.fail.unread + " · 文本冲突 " + (s.fail.conflict || 0)],
+    ["队友小人", s.icons.with_icons, pct(s.icons.with_icons, s.icons.subject_rows) + " · 全有 " + s.icons.frames_all + " 帧"],
+    ["队友名字有帧", s.names.frames, s.names.total + " 个名字"],
+    ["器材 0 张", equip0, "1 张 " + equip1 + " · 2-3 张 " + equip23 + " · 满经验 " + s.equip.full_total],
+    ["异常帧标记", Object.values(s.flags).reduce((a,b)=>a+b,0), "含重叠"],
+  ];
+  document.getElementById("summary").innerHTML = stats.map(([k,v,sub]) =>
+    `<div class="stat"><div class="k">${esc(k)}</div><div class="v">${esc(v)}</div><div class="s">${esc(sub)}</div></div>`).join("");
+  const flags = Object.entries(s.flags || {}).sort((a,b)=>b[1]-a[1]);
+  document.getElementById("flagSummary").innerHTML = flags.map(([k,v]) =>
+    `<span class="flag">${esc(k)} ${v}</span>`).join("");
+}
+
+function marksSummary() {
+  const rows = AREAS.map(([a, label]) => {
+    let ok = 0, bad = 0;
+    DATA.sample.forEach(f => {
+      const m = marks[f.id] || {};
+      if (m[a] === "ok") ok++;
+      if (m[a] === "bad") bad++;
+    });
+    return {label, ok, bad};
+  });
+  document.getElementById("marksSummary").innerHTML = rows.map(r =>
+    `<div class="stat"><div class="k">${esc(r.label)}</div><div class="v">${r.ok} <span class="muted" style="font-size:12px">对</span> / ${r.bad} <span class="muted" style="font-size:12px">错</span></div><div class="s">已标 ${r.ok + r.bad} / ${DATA.sample.length}</div></div>`).join("");
+}
+
+function view() {
+  const q = (document.getElementById("q").value || "").trim().toLowerCase();
+  const bad = document.getElementById("bad").checked;
+  return order.filter(i => {
+    const f = DATA.sample[i];
+    if (bad && !(f.flags || []).length) return false;
+    if (q && !((f.id + " " + f.run + " " + f.subject).toLowerCase().includes(q))) return false;
+    return true;
+  });
+}
+
+function attrsBox(f) {
+  const lines = SUBJECTS.map(name => {
+    const pair = (f.attrs || {})[name] || [null, null];
+    const v = pair[0], cap = pair[1];
+    const val = v == null ? `<span class="miss">—</span>` : `${v}${cap ? ` / ${cap}` : ""}`;
+    return `<div class="attr-line"><span class="name">${esc(name)}</span><span class="val">${esc(val)}</span></div>`;
+  }).join("");
+  const gain = f.gains ? `<div class="small muted" style="margin-top:4px">训练增量：主 +${esc(f.gains[0])} / 副 +${esc(f.gains[1])}</div>` : "";
+  return `<div class="box"><h3>六维属性</h3>${lines}${gain}</div>`;
+}
+
+function iconsBox(f) {
+  const chips = SUBJECTS.map(name => {
+    const v = (f.icons || {})[name];
+    const cls = v === true ? "on" : v === false ? "off" : "na";
+    const dot = v === true ? "●" : v === false ? "○" : "?";
+    return `<span class="chip ${cls}">${dot} ${esc(name)}</span>`;
+  }).join("");
+  const pts = (f.icon_points || []).length;
+  return `<div class="box"><h3>队友小人（右侧科目行）</h3><div class="chips">${chips}</div><div class="small muted" style="margin-top:4px">检测到 ${pts} 个头像</div></div>`;
+}
+
+function namesBox(f) {
+  const s = f.scene || {names:[], mates:0, manager:0};
+  const names = (s.names || []).join("、") || "—";
+  const extra = (f.scene_reread || []).filter(n => !(s.names || []).includes(n));
+  const extraHtml = extra.length ? `<div class="small muted" style="margin-top:4px">窄窗补：${esc(extra.join("、"))}</div>` : "";
+  return `<div class="box"><h3>队友名字</h3><div class="names">${esc(names)}</div><div class="small muted">队友 ${esc(s.mates)} · 经理 ${s.manager ? "在" : "不在"}</div>${extraHtml}</div>`;
+}
+
+function equipBox(f) {
+  return `<div class="box"><h3>器材数量</h3><div class="big">${esc(f.equip)} <span class="muted" style="font-size:13px">张</span></div><div class="small muted">满经验 ${esc(f.full)} 张</div></div>`;
+}
+
+function failBox(f) {
+  const bad = f.fail == null || f.fail > 20;
+  const text = f.fail == null ? "未读到" : f.fail + "%";
+  const conflict = f.fail_text != null && f.fail != null && f.fail !== f.fail_text;
+  const base = f.fail_text == null ? "OCR 文本：—" : `OCR 文本：${f.fail_text}%`;
+  return `<div class="box"><h3>失败率标签</h3><div class="big ${bad ? "bad" : ""}">${esc(text)}</div><div class="small muted">当前已选：${esc(f.subject || "—")}</div><div class="small ${conflict ? "miss" : "muted"}">${esc(base)}${conflict ? " · 与新读不一致" : ""}</div></div>`;
+}
+
+function markRow(f, area, label) {
+  const m = (marks[f.id] || {})[area];
+  return `<div class="mark-row"><span class="label">${esc(label)}</span>
+    <button class="mark ok ${m === "ok" ? "on" : ""}" data-id="${esc(f.id)}" data-area="${area}" data-mark="ok">✓ 对</button>
+    <button class="mark bad ${m === "bad" ? "on" : ""}" data-id="${esc(f.id)}" data-area="${area}" data-mark="bad">✗ 错</button>
+  </div>`;
+}
+
+function card(f, n) {
+  const m = marks[f.id] || {};
+  const flags = (f.flags || []).map(x => `<span class="flag">${esc(x)}</span>`).join("");
+  const detail = f.ocr_text ? `<details><summary>原始 OCR 文本</summary><pre>${esc(f.ocr_text)}</pre></details>` : "";
+  const note = `<input class="note" data-id="${esc(f.id)}" placeholder="备注（可选）" value="${esc(m.note || "")}">`;
+  return `<article class="card">
+    <div class="card-head"><span><b>#${n}</b> <span class="muted small">${esc(f.run)} · ${esc(f.subject || "—")}</span></span><span class="small muted">${esc(f.id)}</span></div>
+    <img src="${esc(f.image)}" loading="lazy" alt="">
+    <div class="flags">${flags}</div>
+    <div class="body">
+      <div class="kv">
+        ${attrsBox(f)}
+        ${failBox(f)}
+        ${iconsBox(f)}
+        ${namesBox(f)}
+        ${equipBox(f)}
+        <div class="box"><h3>原图</h3><div class="small muted">点上方图片看原尺寸；${f.icon_points && f.icon_points.length ? esc(f.icon_points.length) + " 个小人坐标已记录" : "没有小人坐标"}</div></div>
+      </div>
+      ${detail}
+      <div class="marks">
+        <div class="small muted" style="margin-bottom:4px">逐项标记</div>
+        ${AREAS.map(([a, label]) => markRow(f, a, label)).join("")}
+        <div class="mark-row"><span class="label">备注</span>${note}</div>
+      </div>
+    </div>
+  </article>`;
+}
+
+function render() {
+  const list = view();
+  document.getElementById("cards").innerHTML = list.length
+    ? list.map(i => card(DATA.sample[i], i + 1)).join("")
+    : `<div class="empty">没有符合筛选条件的帧</div>`;
+  marksSummary();
+}
+
+function setMark(id, area, value) {
+  const cur = marks[id] || {};
+  cur[area] = cur[area] === value ? "" : value;
+  marks[id] = cur;
+  save();
+  render();
+}
+
+document.getElementById("cards").addEventListener("click", e => {
+  const b = e.target.closest("button.mark");
+  if (b) { setMark(b.dataset.id, b.dataset.area, b.dataset.mark); return; }
+  const img = e.target.closest("img");
+  if (img) window.open(img.src, "_blank");
+});
+document.getElementById("cards").addEventListener("input", e => {
+  if (!e.target.classList.contains("note")) return;
+  const id = e.target.dataset.id;
+  marks[id] = marks[id] || {};
+  marks[id].note = e.target.value;
+  save();
+});
+document.getElementById("q").addEventListener("input", render);
+document.getElementById("bad").addEventListener("change", render);
+document.getElementById("shuffle").addEventListener("click", () => {
+  order = order.map(v => [Math.random(), v]).sort((a, b) => a[0] - b[0]).map(x => x[1]);
+  render();
+});
+document.getElementById("clear").addEventListener("click", () => {
+  if (!confirm("清空本机所有标记？")) return;
+  marks = {}; save(); render();
+});
+document.getElementById("export").addEventListener("click", () => {
+  const out = {exported_at: new Date().toISOString(), seed: DATA.seed,
+               sample: DATA.sample.map(f => f.id), marks};
+  const blob = new Blob([JSON.stringify(out, null, 1)], {type: "application/json"});
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "ocr_review_marks.json";
+  a.click();
+});
+
+meta(); summary(); render();
+</script>
+</body>
+</html>

@@ -1420,23 +1420,53 @@ class TrainingParsersMixin:
         value = int(m.group(1))
         return value if 0 <= value <= 100 else None
 
-    def fail_rate_from_banner(self, crop):
-        """蓝底白字的失败率：抠白字 → 反色 → OCR。
-
-        2026-12-09 实拍：`zoom_reread` 默认外扩 2% 会把蓝色药丸的边框带进来，
-        0 被读成 9（`logs/1209-115101_.../debug/1209-115133_subject00.jpg` 里
-        弹跳的失败率是 0%，日志却记 9%，直接触发了一次白休息）。
-        失败率的数字是**白字压在蓝底**上，按白色抠出来再 OCR，和边框无关；
-        手框的 `fail_boxes` 已经是完整药丸，不能再外扩。
-        """
-        if crop is None or not getattr(crop, "size", 0):
+    def _fail_rate_ocr(self, img):
+        """一张图 → 失败率数字；OCR 失败返回 None。"""
+        try:
+            texts = zoom_reread.run_ocr(self, zoom_reread.enlarge(img))
+        except Exception:                                  # noqa: BLE001
             return None
-        b, g, r = cv2.split(crop.astype(np.int16))
-        white = ((r > 170) & (g > 170) & (b > 170)).astype(np.uint8) * 255
-        img = cv2.cvtColor(255 - white, cv2.COLOR_GRAY2BGR)
-        texts = zoom_reread.run_ocr(self, zoom_reread.enlarge(img))
         joined = "".join(t[0] for t in texts).replace(" ", "")
         return self._fail_rate_number(joined)
+
+    @staticmethod
+    def _fail_rate_white(crop):
+        """蓝底白字 → 黑字白底；只留白色文字。"""
+        b, g, r = cv2.split(crop.astype(np.int16))
+        white = ((r > 170) & (g > 170) & (b > 170)).astype(np.uint8) * 255
+        return cv2.cvtColor(255 - white, cv2.COLOR_GRAY2BGR)
+
+    def _fail_rate_text_vote(self, texts):
+        """全帧 OCR 里直接带数字的「失败率N%」——独立于裁图 OCR 的一票。"""
+        for t in texts or []:
+            name = (t.name or "").replace(" ", "")
+            if "败率" in name:
+                value = self._fail_rate_number(name)
+                if value is not None:
+                    return value
+        return None
+
+    def fail_rate_from_banner(self, crop, text_vote=None):
+        """药丸失败率：原彩裁图 / 白字 mask / 全帧文本三票取多数。
+
+        2026-12-09 实拍：单独用白字 mask 会把 `0` 读成 `09`（
+        `logs/1206-193422_野上泷/debug/1206-193517_subject04.jpg` 的防守行
+        实际 0%，白字 mask 读 9；原彩裁图读 0，全帧文本也读 0）。所以不能
+        只信一种预处理：原彩、白字、全帧文本各自是一票，多数一致才采用。
+        没有多数时按「未处理的图 > 全帧文本 > 白字 mask」取，不做整页模糊搜索。
+        """
+        if crop is None or not getattr(crop, "size", 0):
+            return text_vote
+        raw = self._fail_rate_ocr(crop)
+        white = self._fail_rate_ocr(self._fail_rate_white(crop))
+        votes = [v for v in (raw, white, text_vote) if v is not None]
+        if not votes:
+            return None
+        for value in votes:
+            if votes.count(value) >= 2:
+                return value
+        return raw if raw is not None else (
+            text_vote if text_vote is not None else white)
 
     def _fail_rate_digit_crop(self, texts, box, frame):
         """用同一行「失败率」和「%」的框夹出数字缝。
@@ -1487,9 +1517,10 @@ class TrainingParsersMixin:
             box = self.fail_boxes().get(subject)
             frame = self.frame
             if box and frame is not None and getattr(frame, "any", lambda: True)():
+                text_vote = self._fail_rate_text_vote(texts)
                 gap = self._fail_rate_digit_crop(texts, box, frame)
                 if gap is not None:
-                    value = self.fail_rate_from_banner(gap)
+                    value = self.fail_rate_from_banner(gap, text_vote)
                     if value is not None:
                         return value
                 h, w = frame.shape[:2]
@@ -1497,7 +1528,7 @@ class TrainingParsersMixin:
                     frame, box["x"] * w, box["y"] * h,
                     (box["x"] + box["w"]) * w, (box["y"] + box["h"]) * h,
                     pad=0)
-                value = self.fail_rate_from_banner(crop)
+                value = self.fail_rate_from_banner(crop, text_vote)
                 if value is not None:
                     return value
                 # 手框就是完整药丸；读不到就返回 None（调用方按「读不到 → 休息」

@@ -6228,11 +6228,10 @@ class StylePlanRules(unittest.TestCase):
         task = FakeTask(texts)
         self.assertEqual(task.current_subject(texts), "投射")
 
-    def test_fail_rate_out_of_range_is_rejected(self):
-        """标注框读到越界值（999）→ 不采用，返回 None。
+    def test_fail_rate_uses_label_digit_when_crop_out_of_range(self):
+        """手框读到越界值（999）时，采用全帧「失败率92%」里的 92。
 
-        2026-12-09 用户口径：失败率以手框药丸为唯一来源，不再回退整页找数字
-        （整页的 near 范围会够到科目按钮的等级徽章）。读不到按「休息」处理。
+        2026-12-09：全帧文本是独立的一票；手框越界不代表整帧没有数字。
         """
         texts = [box(900, 120, "失败率92%", 200, 40)]
         task = FakeTask(texts)
@@ -6240,7 +6239,7 @@ class StylePlanRules(unittest.TestCase):
         task.fail_boxes = lambda: {"投射": {"x": 0.5, "y": 0.1,
                                             "w": 0.2, "h": 0.1}}
         task.ocr = lambda **kw: [box(0, 0, "999", 40, 40)]
-        self.assertIsNone(task.read_fail_rate(texts, subject="投射"))
+        self.assertEqual(task.read_fail_rate(texts, subject="投射"), 92)
 
     def test_fail_rate_split_number_near_label(self):
         """数字和百分号被拆成多个框时，取同一行右侧的数字（2026-12-08 `?`）。"""
@@ -7913,16 +7912,16 @@ class PurchaseRules(unittest.TestCase):
             self.assertTrue(task.handle_shop(texts))
             self.assertIn("买「弹跳秘籍++」", "".join(task.logs))
 
-    def test_shop_attribute_all_attr_beats_special(self):
-        """2026-11-13：属性类内部 全属性 > 需求专项 > 其他专项。"""
+    def test_shop_attribute_special_beats_all_attr(self):
+        """2026-12-09：属性类内部全属性排在其他专项之后。"""
         task, texts = self._shop(
-            [("全能饮料+", 110), ("弹跳秘籍+", 100), ("意识秘籍+", 100)],
+            [("全能饮料+", 110), ("意识秘籍+", 100)],
             money=500, quality="金")
         task.configured_captain = lambda: "佐久间雨乃"   # 大前 → 弹跳/防守
-        task.info["attrs"] = {"弹跳": 800, "防守": 800, "意识": 800}
-        task._attr_caps = {"弹跳": 1575, "防守": 1575, "意识": 1575}
+        task.info["attrs"] = {"意识": 800}
+        task._attr_caps = {"意识": 1575}
         self.assertTrue(task.handle_shop(texts))
-        self.assertIn("买「全能饮料+」", "".join(task.logs))
+        self.assertIn("买「意识秘籍+」", "".join(task.logs))
 
     def test_shop_same_color_kind_order(self):
         """2026-11-13：同品质内 教程/指导书 > 手册 > 教科书；教程与指导书同档按数值分。"""
