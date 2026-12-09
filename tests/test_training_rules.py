@@ -1716,6 +1716,24 @@ class PanelGainImage(unittest.TestCase):
         self.assertEqual(out.get("防守"), 9)
         self.assertEqual(out.get("运控"), 18)
 
+    def test_small_text_only_gain(self):
+        """+8 只有全帧文本带 `+`，mask/原彩都读不到时也要补回。"""
+        if cv2 is None:
+            self.skipTest("没有 cv2")
+        path = os.path.join(ROOT, "tests", "fixtures", "panel_gain_8.png")
+        crop = cv2.imdecode(np.fromfile(path, dtype=np.uint8), cv2.IMREAD_COLOR)
+        self.assertIsNotNone(crop)
+        frame = np.zeros((823, 1463, 3), dtype=np.uint8)
+        x, y = int(0.03 * 1463), int(0.66 * 823)
+        frame[y:y + crop.shape[0], x:x + crop.shape[1]] = crop
+        texts = [box(167, 634, "投射", 70, 42),
+                 box(360, 634, "/+80", 100, 42),
+                 box(599, 692, "防守", 71, 42),
+                 box(681, 691, "B+541/+16", 150, 42)]
+        out = image_task(frame).panel_gains_all(texts)
+        self.assertEqual(out.get("投射"), 8)
+        self.assertEqual(out.get("防守"), 16)
+
 
 class EquipmentCounting(unittest.TestCase):
     """器材卡按 x 聚类：MAX 卡的深色胶囊底不能再算一张。"""

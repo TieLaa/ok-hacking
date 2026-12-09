@@ -2525,6 +2525,7 @@ class TrainingParsersMixin:
         `row_center/row_tol`：只保留本行高度内的连通块，防止下一行的小号
         `+9` 落进上一行的宽行带（2026-12-09 人工复核：防守 +9 被记到投射）。
         """
+        raw_value = None
         mask = cv2.dilate(mask.astype(np.uint8) * 255,
                           np.ones((2, 2), np.uint8), iterations=1)
         n_lab, labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
@@ -2533,14 +2534,14 @@ class TrainingParsersMixin:
                 and 25 <= stats[i, cv2.CC_STAT_AREA]
                 and stats[i, cv2.CC_STAT_WIDTH] <= 60]
         if not keep:
-            return 0
+            return raw_value if raw_value is not None else 0
         if row_center is not None and row_tol is not None:
             keep = [i for i in keep
                     if abs(stats[i, cv2.CC_STAT_TOP]
                            + stats[i, cv2.CC_STAT_HEIGHT] / 2
                            - row_center) <= row_tol]
             if not keep:
-                return 0
+                return raw_value if raw_value is not None else 0
         # 颜色 mask 先定位增量；单字 `+9` 在纯 mask 上检测器经常直接丢，
         # 再裁**原彩图**带一点左侧数值做上下文 OCR 作为第二意见。
         raw_value = None
@@ -2561,6 +2562,9 @@ class TrainingParsersMixin:
                     raw_toks = []
                 raw_text = "".join(t.name for t in raw_toks)
                 m = re.search(r"\+\s*(\d{1,3})", raw_text)
+                if not m and plus_ok:
+                    # 全帧文本确认这一行有 `+N`，原彩只把 `+` 丢了的单个数字也收。
+                    m = re.search(r"(\d{1,3})", raw_text)
                 if m:
                     # 原彩裁图会把上限尾数一起读进来（+9 读成 +90）。用 mask
                     # 的宽度估位数：+ 约 15px、每个数字约 20px；只取前 N 位。
@@ -2629,12 +2633,18 @@ class TrainingParsersMixin:
         names = [(t.name.strip(), t) for t in panel_texts
                  if t.name.strip() in labels.TRAINING_SUBJECTS]
         text_plus = set()
+        text_gains = {}
         for t in panel_texts:
-            if not re.search(r"\+\s*\d", (t.name or "").replace(" ", "")):
+            # 用面板增量的专用正则：`B+ 564` 里的 `+` 是评级，不是增量。
+            m = PANEL_GAIN_RE.search((t.name or "").replace(" ", ""))
+            if not m:
                 continue
             attr = self.panel_attr_of(t, names) or self.panel_cell(t)
             if attr:
                 text_plus.add(attr)
+                # 小号二次增量是单字（+8），全帧文本常读成 +80（粘上限尾数）；
+                # 只取第一位，作为 mask/原彩都失败时的最后一道文本票。
+                text_gains[attr] = int(m.group(1)[0])
         out = {}
         for name, boxes in tpl.items():
             xs = [b["x"] for b in boxes]
@@ -2655,10 +2665,12 @@ class TrainingParsersMixin:
             # crop 本身已经限制在本行，不再做第二次「离行中心 0.030h」过滤。
             half = 0.06
             y1, y2 = yc - half, yc + half
-            # 右边界 = 数值框右缘 + 一点余量：`+34` 这种两位数要包住，但不能
-            # 一直放到 0.80 —— 右侧紧挨着科目列表，金色边框会被当成增量
-            # （实拍 005357_投射：防守行读出一个不存在的 `+7`）。
-            x2 = min(0.80, value_box["x"] + value_box["w"] + 0.06)
+            # 右边界 = 数值框右缘 + 一点余量：左列 `+45` 大号字要 0.06；
+            # 右列紧挨着失败率药丸，只能 0.02，否则 `37%` 的 0 会粘成 +90
+            # （2026-12-09 实拍体能 +9 读成 +90）。
+            right_col = value_box["x"] > 0.4
+            x2 = min(0.80, value_box["x"] + value_box["w"]
+                     + (0.02 if right_col else 0.06))
             crop = frame[int(y1 * h):int(y2 * h), int(x1 * w):int(x2 * w)]
             if crop.size == 0:
                 continue
@@ -2679,6 +2691,8 @@ class TrainingParsersMixin:
                                                    row_center, row_tol, crop)
                 if value is None:
                     return None
+            if not value:
+                value = text_gains.get(name, 0)
             out[name] = value
         return out
 
