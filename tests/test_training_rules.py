@@ -6385,6 +6385,38 @@ class StylePlanRules(unittest.TestCase):
                       "队友0×1+器材0×1+经理0×2.2+金框0×1.1+彩框0×1.3=0.00",
                       details)
 
+    def test_required_bonus_matches_the_path_actually_used(self):
+        """需求 +0.5 只属于兜底排序；有基数时算法是最终分 ×1.1（2026-12-09 排查）。"""
+        from unittest import mock
+        from src.tasks.training import attributes
+
+        base = {"names": [], "mates": 0, "manager": 0, "equip": 0, "full": 0,
+                "gold": 0, "crit": False, "color": 0, "manager_crit": 0}
+
+        def details(task):
+            return [e["detail"] for e in task.info["timeline"]
+                    if e["event"] == "选科"]
+
+        with mock.patch.object(attributes, "required_attrs", return_value={"投射"}):
+            # 有基数：不加 +0.5，末尾标 ×需求1.1
+            task = self._subject_page_task({"投射": 0, "意识": 0})
+            task.find_teammate_icons = lambda *a, **k: [(1820, 300), (1820, 420)]
+            task.analyze_preview = lambda t, subject=None: dict(base, mates=1)
+            task.read_panel_gains = lambda texts, subject=None: (20, 5)
+            self.assertTrue(task.handle_subject_select(task._texts))
+            line = next(d for d in details(task) if "投射 +20" in d)
+            self.assertIn("=1.00×需求1.1", line)
+            self.assertNotIn("+需求0.5", line)
+
+            # 兜底（没基数）：+0.5 加进权重分
+            task = self._subject_page_task({"投射": 0, "意识": 0})
+            task.find_teammate_icons = lambda *a, **k: [(1820, 300), (1820, 420)]
+            task.analyze_preview = lambda t, subject=None: dict(base, mates=1)
+            self.assertTrue(task.handle_subject_select(task._texts))
+            line = next(d for d in details(task) if "投射（增量未读到）" in d)
+            self.assertIn("+需求0.5", line)
+            self.assertIn("=1.50", line)
+
     def test_ring_only_subject_is_not_candidate(self):
         """2026-11-20：只有金框、没有队友的科目不能入选（队友才是倍率基数）。"""
         task = self._subject_page_task({"投射": 0, "意识": 0})

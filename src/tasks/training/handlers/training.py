@@ -748,8 +748,11 @@ class TrainingHandlers:
             ranked = {n: key for n, key in ranked.items() if key is not None}
         if not ranked:
             self.log_warning("六维都接近上限，没有可练的科目 → 按原顺序选")
+            plain_order = True
             ranked = {n: (self.subject_score(results.get(n)), 0, 0)
                       for n in pool}
+        else:
+            plain_order = False
         name = max(ranked, key=ranked.get)
         # 失败率只卡**第一名**（2026-11-17 用户口径）：分数最高的科目超限就休息，
         # 不再为了「不浪费一天」退而求其次去练低分科目。
@@ -787,10 +790,16 @@ class TrainingHandlers:
         value = attr_values.get(name)
         cap = caps.get(name)
         gap = cap - value if cap is not None and value is not None else None
+        # 得分按**实际参与排序**的口径打：有基数时用原始权重（需求在最终分上 ×1.1），
+        # 没基数走兜底排序时才把需求 +0.5 加进分数（2026-12-09 排查）。
+        by_base = name in base_n
+        score_shown = self.subject_score(
+            r, required=name in required and not by_base)
         self.log_info(
             f"选科目「{name}」（队友 {r['mates']}｜经理 {r['manager']}｜装备 {r['equip']}"
             f"｜满经验 {r['full']}｜金框 {r['gold']}｜彩虹 {int(r['crit'])}"
-            f"｜得分 {self.subject_score(r, required=name in required):.2f}"
+            f"｜得分 {score_shown:.2f}"
+            f"{'×需求' + str(self.REQUIRED_GAIN_FACTOR) if name in required and by_base else ''}"
             f"｜当前值 {value if value is not None else '?'}"
             f"/{cap if cap is not None else '?'}"
             f"（缺口 {gap if gap is not None else '?'}）"
@@ -824,7 +833,8 @@ class TrainingHandlers:
             star = "★" if n == name else ""
             # 两个括号：前面 = 基数归一化分，后面 = 加成归一化分（两者相乘才是总分）。
             base_v, bonus_v = base_n.get(n), bonus_n.get(n)
-            if base_v is not None:
+            has_base = base_v is not None
+            if has_base:
                 head, tail = f"{star}[{base_v:.2f}]", f"[{bonus_v:.2f}]"
             else:
                 head, tail = f"{star}[—]", "[—]"
@@ -847,9 +857,20 @@ class TrainingHandlers:
                     f"+经理{r['manager']}×{w['manager']:g}"
                     f"+金框{r['gold']}×{w['gold_ring']:g}"
                     f"+彩框{r['color']}×{w['color_ring']:g}")
-            if n in required:
+            # 需求 +0.5 只在兜底排序里生效；有基数时算法是最终分 ×1.1。
+            if n in required and not has_base:
                 calc += f"+需求{attributes.REQUIRED_BONUS:g}"
-            calc += f"={self.subject_score(r, required=n in required):.2f}"
+            calc += (f"={self.subject_score(r, required=n in required and not has_base):.2f}")
+            if n in required and has_base:
+                calc += f"×需求{self.REQUIRED_GAIN_FACTOR:g}"
+            elif not has_base and n in with_team and not plain_order:
+                # 兜底排序的额外规则（`attributes.subject_priority`）也标出来
+                cur_val, attr_cap = attr_values.get(n), caps.get(n)
+                if n not in ranked:
+                    calc += "（缺口不足，兜底排序排除）"
+                elif (cur_val is not None and attr_cap is not None
+                      and cur_val >= soft_cap):
+                    calc += "×0.5（过减半门槛）"
             rows.append((n, f"{head} -> {gains} | {tail} -> {calc}"))
         # _ui_event 每写一条就插到最前；从低分往高分写，最优的排最上面。
         def order(n):
