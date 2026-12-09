@@ -331,7 +331,8 @@ class ShopPlace:
         0 器材指导教程 / 器材指导书（同档，数值再分先后）
         1 器材手册
         2 教科书
-        3 属性（再按 `attr_sub`：全属性 → 需求属性 → 专属饮料 → 奇妙秘籍 → 其他）
+        3 属性（再按 `attr_sub`：需求属性 → 专属饮料 → 奇妙秘籍 → 其他
+          → 全属性 → 随机效果，2026-12-09）
         名字认不出时退回类别档：教科书 2、其余器材 1、属性 3。
         所有流派共用同一条顺序，商店里不按流派筛选。
         """
@@ -619,7 +620,8 @@ class ShopPlace:
             group = self.SHOP_GROUP.get(cat, 2)
             quality = (0 if group != 2
                        else self.SHOP_QUALITY_RANK.get(i.get("quality"), 9))
-            # 2026-11-13：属性类内部 全属性 > 需求属性 > 专属饮料 > 奇妙秘籍 > 其他；
+            # 2026-11-13：属性类内部 需求属性 > 专属饮料 > 奇妙秘籍 > 其他；
+            # 2026-12-09 用户口径：全属性排到其他专项之后、随机效果之前。
             # 缺口不足 `gap_limit` 的不买，过 `soft_cap` 的数值减半。
             # 2026-11-14：**随机效果商品降到最后**（偶然饮料 = 随机一个属性+N，
             # 期望值只有 N/6，还可能加到不需要的属性上）。
@@ -631,15 +633,15 @@ class ShopPlace:
                 if attributes.is_random_effect(i["name"]):
                     attr_sub = 5
                 elif target == "ALL":
-                    attr_sub = 0
-                elif target in required:
-                    attr_sub = 1
-                elif target == "PREFERRED" or "专属" in i["name"]:
-                    attr_sub = 2
-                elif "奇妙" in i["name"]:
-                    attr_sub = 3
-                else:
                     attr_sub = 4
+                elif target in required:
+                    attr_sub = 0
+                elif target == "PREFERRED" or "专属" in i["name"]:
+                    attr_sub = 1
+                elif "奇妙" in i["name"]:
+                    attr_sub = 2
+                else:
+                    attr_sub = 3
                 cur, cap = attrs.get(target), caps.get(target)
                 if (target and target not in ("ALL", "PREFERRED")
                         and cur is not None and cap is not None):
