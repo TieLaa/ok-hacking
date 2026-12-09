@@ -557,17 +557,20 @@ class BaseGirlsTask(AttemptSupport, BaseTask):
         第一拍没推进就放弃会直接停任务；多给一次机会。
         计数只看**提示词本身**：整页文字集每拍都在变（顶栏数字/粒子），
         旧写法每拍重置，2 拍上限形同虚设（2026-12-09 好感度升级弹层）。
+        但 key 必须带上页面分类：不同弹层会共用同一句提示词
+        （2026-12-10 实跑：目标详情 → 技能确认 → 新目标 连续三处
+        「点击屏幕继续」），只按提示词计数会让第三处一次没点就被判死。
         """
         hint = self.match_text(texts, labels.TAP_TO_CONTINUE_HINTS)
         if hint is None:
             return False
-        key = hint.name.strip()
+        key = (hint.name.strip(), getattr(self, "_page_id", None))
         if getattr(self, "_tap_sig", None) == key:
             self._tap_count = getattr(self, "_tap_count", 1) + 1
         else:
             self._tap_sig, self._tap_count = key, 1
         if self._tap_count <= 2:
-            self.click_continue_hint(hint, tag=key)
+            self.click_continue_hint(hint, tag=hint.name.strip())
             return True
         self._tap_count = 0
         self.blind_fallback(

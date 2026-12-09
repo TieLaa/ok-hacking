@@ -7480,6 +7480,25 @@ class AffectionUpCutsceneHint(unittest.TestCase):
         self.assertTrue(task.tap_hint_advance(task._texts))
         self.assertEqual(seen, ["tap_no_advance"])
 
+    def test_page_change_resets_count(self):
+        """换了弹层就重新给两次点击机会（2026-12-10 新目标弹层实跑）。
+
+        同一局连续三处「点击屏幕继续」：目标详情 → 技能三选一确认 → 新目标。
+        旧 key 只看提示词，第三处一次都没点就被 blind_fallback 停任务；
+        页面分类变了必须重置计数。
+        """
+        task = FakeTask(list(self.TEXTS))
+        seen = []
+        task.blind_fallback = lambda texts, tag, finder=None: seen.append(tag)
+        task._page_id = "match_result"
+        self.assertTrue(task.tap_hint_advance(task._texts))
+        self.assertTrue(task.tap_hint_advance(task._texts))
+        task._page_id = "popup"           # 新弹层，提示词相同
+        self.assertTrue(task.tap_hint_advance(task._texts))
+        self.assertEqual(seen, [])
+        self.assertEqual(task.actions[-1][0], "click_box")
+        self.assertEqual(task.actions[-1][1], "点击任意区域继续")
+
 
 class DumpDebugOnceArrayFrame(unittest.TestCase):
     """`_tick_frame` 是 numpy 数组，dump_debug_once 不能用 `or` 判真假。
