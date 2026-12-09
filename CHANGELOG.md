@@ -7,6 +7,18 @@ here, it falls back to that version's commit messages.
 Format: `## <version>` starts a version, `- ` starts one change. The About page
 lists the entries of **every** version between the installed one and the target.
 
+## v0.3.0
+
+- **Runtime foundation replaced**: ok-script 3.0.19 and PP-OCRv6. A clean reinstall is recommended; updating in place leaves old components behind.
+- Monitor page rebuilt on the new UI kit: one Monitor page only, and startup returns to it.
+- "Recent Actions" is now "Recent Events"; match flow no longer floods it (training score and player registration remain as separate events).
+- Recognition failures no longer tap the screen center: the frame is saved, re-read once, and the task stops with a second snapshot if the target is still missing.
+- OCR: failure-rate readings use a 3-way vote (0% no longer becomes 9%); training attribute increases, teammate names and equipment counts are read more reliably.
+- New pages handled: divination, settlement reward popups, goal-reached/scoreboard transitions, and card story pages.
+- "Tap screen to continue" prompts are clicked on the text itself, not the screen center.
+- Shop: all-attribute items now rank after specific-attribute items, matching the gacha ordering.
+- Subject-selection timeline shows the actual requirement bonus (×1.1 is marked only where it applies).
+
 ## v0.2.16
 
 - Gacha style now buys "advance payment" cards from week 4 (was week 5)
