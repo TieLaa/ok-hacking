@@ -1630,7 +1630,11 @@ class PanelGainParsing(unittest.TestCase):
         return texts
 
     def test_slash_gain_is_read(self):
-        """`551/+88` 读成 88；`C+354/±90` 里的评级和区间都不能抓。"""
+        """`551/+88` 读成 88；`C+354` 的评级 `+` 不算（纯文本兜底也不认 `±`）。
+
+        `±` 是红 `+` 的误读，但这里没有笔画宽度可估位数，`±90` 会读成 90；
+        还原 `±` 只在 `panel_gains_all` 里做，见下方 `test_plus_misread_as_pm`。
+        """
         texts = self._panel({"投射": "551/+88", "防守": "C+354/±90"})
         task = self._task(texts)
         self.assertEqual(task.read_panel_gains(texts, "投射"), (88, 0))
@@ -1730,6 +1734,50 @@ class PanelGainImage(unittest.TestCase):
                  box(360, 634, "/+80", 100, 42),
                  box(599, 692, "防守", 71, 42),
                  box(681, 691, "B+541/+16", 150, 42)]
+        out = image_task(frame).panel_gains_all(texts)
+        self.assertEqual(out.get("投射"), 8)
+        self.assertEqual(out.get("防守"), 16)
+
+    def test_plus_misread_as_pm(self):
+        """红 `+` 压在上限上被读成 `±`：`414/±80` 仍是 +8，不能整行丢成 0。
+
+        2026-12-09 18:32:24 实跑：防守预览时 投射 行读成 `414/±80`，
+        mask 对两笔画的红 `+8` 又认不出 → 副报 0，防守 18 分输给体能 26 分。
+        """
+        if cv2 is None:
+            self.skipTest("没有 cv2")
+        path = os.path.join(ROOT, "tests", "fixtures", "panel_gain_8.png")
+        crop = cv2.imdecode(np.fromfile(path, dtype=np.uint8), cv2.IMREAD_COLOR)
+        self.assertIsNotNone(crop)
+        frame = np.zeros((823, 1463, 3), dtype=np.uint8)
+        x, y = int(0.03 * 1463), int(0.66 * 823)
+        frame[y:y + crop.shape[0], x:x + crop.shape[1]] = crop
+        texts = [box(167, 634, "投射", 70, 42),
+                 box(360, 634, "/±80", 100, 42),
+                 box(599, 692, "防守", 71, 42),
+                 box(681, 691, "B+541/+16", 150, 42)]
+        out = image_task(frame).panel_gains_all(texts)
+        self.assertEqual(out.get("投射"), 8)
+
+    def test_grade_letter_widens_mask(self):
+        """左边红色评级 `B` 落在值框边缘：不能被当成本行增量，`+8` 也不能读成 80。
+
+        2026-12-09 实跑（1207-134902）：`489/+80` 是白字上限被红 +8 压住，
+        旧实现拿**整块红 mask** 定位原彩裁图 → 左边界吃到评级、位宽估成两位，
+        副报 80。几何范围只能取本行保留下来的连通块。
+        """
+        if cv2 is None:
+            self.skipTest("没有 cv2")
+        path = os.path.join(ROOT, "tests", "fixtures", "panel_grade_widens.png")
+        crop = cv2.imdecode(np.fromfile(path, dtype=np.uint8), cv2.IMREAD_COLOR)
+        self.assertIsNotNone(crop)
+        frame = np.zeros((823, 1463, 3), dtype=np.uint8)
+        x, y = int(0.03 * 1463), int(0.66 * 823)
+        frame[y:y + crop.shape[0], x:x + crop.shape[1]] = crop
+        texts = [box(166, 634, "投射", 72, 41),
+                 box(291, 631, "489/+80", 139, 45),
+                 box(597, 691, "防守", 72, 46),
+                 box(719, 690, "765/±16", 152, 43)]
         out = image_task(frame).panel_gains_all(texts)
         self.assertEqual(out.get("投射"), 8)
         self.assertEqual(out.get("防守"), 16)
@@ -6368,10 +6416,8 @@ class StylePlanRules(unittest.TestCase):
         details = [e["detail"] for e in task.info["timeline"]
                    if e["event"] == "选科"]
         self.assertEqual(len(details), 2)
-        self.assertIn("★[—] -> 意识（增量未读到） | [—] -> 队友1×1+器材0×1"
-                      "+经理0×2.2+金框0×1.1+彩框0×1.3=1.00", details)
-        self.assertIn("[—] -> 投射（增量未读到） | [—] -> 队友0×1+器材0×1"
-                      "+经理0×2.2+金框0×1.1+彩框0×1.3=0.00", details)
+        self.assertIn("★[—] -> 意识（增量未读到） | [—] -> 队友1=1.00", details)
+        self.assertIn("[—] -> 投射（增量未读到） | [—] -> 无加成=0.00", details)
 
     def test_timeline_shows_two_normalized_factors_of_total(self):
         """前面的括号 = 基数归一化分，后面的 = 加成归一化分（两者相乘才是总分）。"""
@@ -6381,8 +6427,7 @@ class StylePlanRules(unittest.TestCase):
         self.assertTrue(task.handle_subject_select(task._texts))
         details = [e["detail"] for e in task.info["timeline"]
                    if e["event"] == "选科"]
-        self.assertIn("★[1.00] -> 投射 +20 & 副 +5 | [1.00] -> "
-                      "队友0×1+器材0×1+经理0×2.2+金框0×1.1+彩框0×1.3=0.00",
+        self.assertIn("★[1.00] -> 投射 +20 & 副 +5 | [1.00] -> 无加成=0.00",
                       details)
 
     def test_required_bonus_matches_the_path_actually_used(self):
@@ -6405,7 +6450,7 @@ class StylePlanRules(unittest.TestCase):
             task.read_panel_gains = lambda texts, subject=None: (20, 5)
             self.assertTrue(task.handle_subject_select(task._texts))
             line = next(d for d in details(task) if "投射 +20" in d)
-            self.assertIn("=1.00×需求1.1", line)
+            self.assertIn("队友1=1.00×需求1.1", line)
             self.assertNotIn("+需求0.5", line)
 
             # 兜底（没基数）：+0.5 加进权重分

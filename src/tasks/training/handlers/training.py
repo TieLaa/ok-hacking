@@ -852,11 +852,19 @@ class TrainingHandlers:
             main, sub = r.get("base_main"), r.get("base_sub")
             gains = (f"{n} +{main} & 副 +{sub}"
                      if main is not None else f"{n}（增量未读到）")
-            calc = (f"队友{r['mates']}×{w['mate']:g}"
-                    f"+器材{r['equip']}×{w['equip']:g}"
-                    f"+经理{r['manager']}×{w['manager']:g}"
-                    f"+金框{r['gold']}×{w['gold_ring']:g}"
-                    f"+彩框{r['color']}×{w['color_ring']:g}")
+            # 只列**有的**加成分量（用户 2026-12-09：信息太多）；权重从 params 读。
+            parts = []
+            if r["mates"]:
+                parts.append(f"队友{r['mates']}")
+            if r["equip"]:
+                parts.append(f"器材{r['equip']}")
+            if r["manager"]:
+                parts.append(f"经理{w['manager']:g}")
+            if r["gold"]:
+                parts.append(f"金框{w['gold_ring']:g}")
+            if r["color"]:
+                parts.append(f"彩框{w['color_ring']:g}")
+            calc = "+".join(parts) or "无加成"
             # 需求 +0.5 只在兜底排序里生效；有基数时算法是最终分 ×1.1。
             if n in required and not has_base:
                 calc += f"+需求{attributes.REQUIRED_BONUS:g}"
