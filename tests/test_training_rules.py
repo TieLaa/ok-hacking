@@ -56,6 +56,35 @@ def box(x, y, name, w=240, h=60, conf=None):
     return Box(x=x, y=y, width=w, height=h, name=name, confidence=conf)
 
 
+def image_task(frame, ocr=None):
+    """只带帧/OCR 的解析器任务（图像回归用）。"""
+    from src.tasks.training.parsers import TrainingParsersMixin
+    from src.tasks.ui import Defs
+    from tools import _ocr
+
+    class Task(TrainingParsersMixin):
+        width = frame.shape[1]
+        height = frame.shape[0]
+
+        def __init__(self):
+            self.frame = frame
+
+        def ocr(self, box=None, frame=None, **kwargs):
+            return (ocr or _ocr.boxes)(frame)
+
+        def texts_in_region(self, texts, region_name):
+            x1, y1, x2, y2 = Defs.region(region_name)
+            picked = []
+            for t in texts or []:
+                cx = (t.x + t.width / 2) / self.width
+                cy = (t.y + t.height / 2) / self.height
+                if x1 <= cx <= x2 and y1 <= cy <= y2:
+                    picked.append(t)
+            return picked
+
+    return Task()
+
+
 def tick_boost(task, texts, ticks=2):
     """跑加强训练 handler 到「真正动手」的那一拍，清掉之前的观察拍动作。
 
@@ -434,7 +463,8 @@ class GachaRules(unittest.TestCase):
         2026-11-13 实跑（卧云真昼，分卫）：金「弹跳升级包++」赢了
         金「推荐属性++」。原因：item_attr_target 不认「推荐属性」，
         两者都归「其他专项」，最后按卡片顺序取了左边的弹跳。
-        现在按商店同一条属性档位：全属性 > 需求专项 > 推荐属性 > 其他。
+        现在按商店同一条属性档位：推荐属性排在其他专项之前
+        （全属性 2026-12-09 起在扭蛋里排到其他专项之后）。
         """
         task = FakeTask(gacha_texts([
             ("弹跳升级包++", "主力弹跳+48"),
@@ -452,11 +482,11 @@ class GachaRules(unittest.TestCase):
         self.assertIsNone(item_attr_target("专属饮料+"))
 
     def test_effect_all_attribute_card_ranks_as_all(self):
-        """2026-11-14：卡名认不出时，效果文本里的「全属性」按 0 号档。
+        """2026-11-14：卡名认不出时，效果文本里的「全属性」按 ALL 档。
 
         实跑：「延迟满足」（紫）效果是「5天后，全队成员获得全属性+13」，
-        实际是全属性卡（六项各 +13 = 78 点），卡名认不出 → 归「其他专项」
-        后同品质里输给需求专项卡。
+        实际是全属性卡（六项各 +13 = 78 点），卡名认不出 → 旧代码归
+        「其他专项」后同品质里输给需求专项卡。
         """
         from src.tasks.training.attributes import effect_attr_target
         self.assertEqual(
@@ -465,17 +495,16 @@ class GachaRules(unittest.TestCase):
             effect_attr_target("立刻恢复40精力，之后每天恢复10点"), None)
         self.assertIsNone(effect_attr_target(""))
 
-    def test_delay_satisfaction_beats_single_attribute(self):
-        """同品质时：「延迟满足」（全属性）赢过单属性卡。"""
+    def test_single_attribute_beats_all_attribute(self):
+        """同品质时：其他专项卡排在全属性之前（2026-12-09 用户口径）。"""
         task = FakeTask(gacha_texts([
             ("投射增加+", "主力投射+48，队友属性大幅提升"),
             ("延迟满足", "5天后，全队成员获得全属性+13"),
-            ("意识增加+", "主力意识+48，队友属性中幅提升"),
         ], stamina="128/130", money="344", price="80"),
-            qualities=["金", "金", "金"])
+            qualities=["金", "金"])
         task._style = "扭蛋流"
         self.assertTrue(task.handle_street(task._texts))
-        self.assertEqual(task.actions[0][1], 1100)      # 中间那张全属性卡
+        self.assertEqual(task.actions[0][1], 620)      # 左边那张投射卡
 
     def test_other_style_card_is_excluded(self):
         """别的流派的专属卡一律跳过（小游戏强化 / 必定成功）。"""
@@ -1419,7 +1448,8 @@ class EventRules(unittest.TestCase):
                  box(400, 120, "球队经理的帮助！", 600, 90)]
         task = FakeTask(texts)
         self.assertTrue(task.handle_popup(texts))
-        self.assertEqual(task.actions[-1][0], "click")
+        # 2026-12-08：过场点标题文字框（不点屏幕中央）
+        self.assertEqual(task.actions[-1][0], "click_box")
 
     def test_boost_training_not_stolen_by_manager_help(self):
         """加强训练页左上角也写着「球队经理的帮助」，不能被过场 handler 点掉。
@@ -1622,6 +1652,72 @@ class PanelGainParsing(unittest.TestCase):
         texts = self._panel({"投射": "303"})
         task = self._task(texts)
         self.assertIsNone(task.read_panel_gains(texts, "投射"))
+
+
+class FailRateBanner(unittest.TestCase):
+    """失败率药丸：蓝底白字必须读 0。
+
+    2026-12-09 实拍：弹跳 0% 被读成 9%，超过 1% 上限，白休息了一天。
+    存盘裁图 `tests/fixtures/fail_rate_0.png` 就是那帧的失败率药丸。
+    """
+
+    def _pill(self):
+        path = os.path.join(ROOT, "tests", "fixtures", "fail_rate_0.png")
+        img = cv2.imdecode(np.fromfile(path, dtype=np.uint8), cv2.IMREAD_COLOR)
+        self.assertIsNotNone(img)
+        return img
+
+    def test_zero_not_nine(self):
+        if cv2 is None:
+            self.skipTest("没有 cv2")
+        self.assertEqual(image_task(self._pill()).fail_rate_from_banner(self._pill()), 0)
+
+    def test_digit_gap_crop_reads_zero(self):
+        """用「失败率」和「%」的框夹数字缝，不能把标签带进来。"""
+        if cv2 is None:
+            self.skipTest("没有 cv2")
+        pill = self._pill()
+        frame = np.zeros((823, 1463, 3), dtype=np.uint8)
+        x, y = int(0.6021 * 1463), int(0.2537 * 823)
+        frame[y:y + pill.shape[0], x:x + pill.shape[1]] = pill
+        texts = [box(948, 218, "失败率", 71, 31),
+                 box(1041, 223, "%", 22, 22)]
+        self.assertEqual(
+            image_task(frame).read_fail_rate(texts, subject="弹跳"), 0)
+
+
+class PanelGainImage(unittest.TestCase):
+    """六维面板暴击 +45：红/金分色，不能被金色图标粘成 +458。"""
+
+    def test_crit_45_read(self):
+        if cv2 is None:
+            self.skipTest("没有 cv2")
+        path = os.path.join(ROOT, "tests", "fixtures", "panel_gain_45.jpg")
+        crop = cv2.imdecode(np.fromfile(path, dtype=np.uint8), cv2.IMREAD_COLOR)
+        self.assertIsNotNone(crop)
+        frame = np.zeros((823, 1463, 3), dtype=np.uint8)
+        x, y = int(0.03 * 1463), int(0.66 * 823)
+        frame[y:y + crop.shape[0], x:x + crop.shape[1]] = crop
+        out = image_task(frame).panel_gains_all([])
+        self.assertEqual(out.get("投射"), 45)
+        self.assertEqual(out.get("运控"), 20)
+
+
+class EquipmentCounting(unittest.TestCase):
+    """器材卡按 x 聚类：MAX 卡的深色胶囊底不能再算一张。"""
+
+    def test_three_cards_two_full(self):
+        if cv2 is None:
+            self.skipTest("没有 cv2")
+        path = os.path.join(ROOT, "tests", "fixtures", "equip_bars_3cards.png")
+        crop = cv2.imdecode(np.fromfile(path, dtype=np.uint8), cv2.IMREAD_COLOR)
+        self.assertIsNotNone(crop)
+        frame = np.zeros((823, 1463, 3), dtype=np.uint8)
+        x, y = int(0.18 * 1463), int(0.700 * 823)
+        frame[y:y + crop.shape[0], x:x + crop.shape[1]] = crop
+        texts = [box(517, 579, "MAX", 60, 28),
+                 box(668, 579, "MAX", 59, 27)]
+        self.assertEqual(image_task(frame).read_equipment(texts), (3, 2))
 
 
 class SubjectScoreWeights(unittest.TestCase):
@@ -2386,7 +2482,9 @@ class PageRegistry(unittest.TestCase):
                        "announcement", "captain", "confirm_team",
                        "equipment", "team", "stock_pick", "training_hub",
                        "stamina_recover"}
-        known_different = {"shop", "training_subject"}
+        known_different = {"shop", "training_subject", "story_arrow"}
+        # story_arrow：签名只覆盖「球星卡生效」这一种剧情变体（识别要严、排除要宽），
+        # 页面锚点认的是「右下 ▼ + 长台词」的通用形态。
         known_two_forms = {"stage_list"}
         self.assertEqual(
             overlap, known_equal | known_different | known_two_forms,
@@ -2519,6 +2617,16 @@ class PageRegistry(unittest.TestCase):
         body = [box(400, 386, "篮球社集体在公园打街球时…", 700, 32)]
         self.assertEqual(classify_page(task, body), (None, ()))
 
+    def test_event_choice_yields_to_tap_to_continue(self):
+        """训练日弹窗有「点击屏幕继续」时，不能被当成事件选项页。"""
+        from src.tasks.training.pages import classify_page
+        task = FakeTask([box(700, 900, "点击屏幕继续", 200, 40),
+                         box(500, 500, "投射训练", 160, 40),
+                         box(900, 500, "体能训练", 160, 40)])
+        page, cands = classify_page(task, task._texts)
+        self.assertNotIn("event_choice", cands)
+        self.assertEqual(page, "popup")
+
     def test_event_choice_yields_to_map(self):
         """同一帧既有黄框又有 ≥2 个整框地点名：只出地图，不出事件页。"""
         if cv2 is None:
@@ -2556,6 +2664,22 @@ class DivinationEvent(unittest.TestCase):
         task = FakeTask(texts)
         self.assertTrue(task.handle_divination(texts))
         self.assertEqual(task.actions[-1][1], "确定")
+
+    def test_pick_top_middle_card(self):
+        """选牌页没有「确定」：默认点中上那张卡片的正中间（用户 2026-12-08 口径）。
+
+        6 张牌 3 列 × 2 行；中上那张中心 (0.508w, 0.366h)。
+        """
+        texts = [box(660, 91, "占卜时间", 130, 45)]
+        task = FakeTask(texts)
+        self.assertTrue(task.handle_divination(texts))
+        self.assertEqual(task.actions[-1], ("click", 975, 395))
+
+    def test_classified_as_divination(self):
+        from src.tasks.training.pages import classify_page
+        texts = [box(660, 91, "占卜时间", 130, 45)]
+        task = FakeTask(texts)
+        self.assertEqual(classify_page(task, texts)[0], "divination")
 
     def test_does_not_claim_without_title(self):
         task = FakeTask([box(737, 731, "确定", 72, 48)])
@@ -6093,6 +6217,41 @@ class StylePlanRules(unittest.TestCase):
         task.ocr = lambda **kw: [box(0, 0, "71", 40, 40), box(50, 0, "%", 20, 20)]
         self.assertEqual(task.read_fail_rate(texts), 71)
 
+    def test_current_subject_accepts_traditional_decide(self):
+        """OCR 把「决定」读成「決定」时也要认出当前科目（2026-12-08 实拍）。
+
+        认不出 → 当前科目当候选再点一次 → 直接开练，右侧六个标签全消失。
+        """
+        texts = [box(1500, 150, "投射", 120, 40),
+                 box(1750, 150, "決定", 100, 40),
+                 box(1500, 300, "弹跳", 120, 40)]
+        task = FakeTask(texts)
+        self.assertEqual(task.current_subject(texts), "投射")
+
+    def test_fail_rate_out_of_range_is_rejected(self):
+        """标注框读到越界值（999）→ 不采用，返回 None。
+
+        2026-12-09 用户口径：失败率以手框药丸为唯一来源，不再回退整页找数字
+        （整页的 near 范围会够到科目按钮的等级徽章）。读不到按「休息」处理。
+        """
+        texts = [box(900, 120, "失败率92%", 200, 40)]
+        task = FakeTask(texts)
+        task._executor.frame = np.ones((1080, 1920, 3), dtype=np.uint8)
+        task.fail_boxes = lambda: {"投射": {"x": 0.5, "y": 0.1,
+                                            "w": 0.2, "h": 0.1}}
+        task.ocr = lambda **kw: [box(0, 0, "999", 40, 40)]
+        self.assertIsNone(task.read_fail_rate(texts, subject="投射"))
+
+    def test_fail_rate_split_number_near_label(self):
+        """数字和百分号被拆成多个框时，取同一行右侧的数字（2026-12-08 `?`）。"""
+        texts = [box(900, 120, "失败率", 100, 30),
+                 box(1005, 120, "%", 20, 30),
+                 box(1100, 118, "2", 30, 30)]
+        task = FakeTask(texts)
+        task._executor.frame = np.ones((1080, 1920, 3), dtype=np.uint8)
+        task.ocr = lambda **kw: []          # 放大重读也读不到
+        self.assertEqual(task.read_fail_rate(texts), 2)
+
     def _subject_page_task(self, fails):
         """科目页夹具：投射=当前已选、意识=有队友；失败率按科目给。"""
         texts = [box(1150, 150, "失败率%d%%" % fails["投射"], 220, 40),
@@ -6142,6 +6301,31 @@ class StylePlanRules(unittest.TestCase):
             for m in task.logs), task.logs)
         self.assertFalse(any("探测「投射」" in m for m in task.logs))
         self.assertFalse(any("训练「投射」" in m for m in task.logs))
+
+    def test_timeline_lists_each_subject_condition_and_weights(self):
+        """「选科」每条 = ★[归一化分] -> 主/副增量 | [归一化分] -> 权重展开=合计（2026-12-09）。"""
+        task = self._subject_page_task({"投射": 0, "意识": 0})
+        task.find_teammate_icons = lambda *a, **k: [(1820, 300), (1820, 420)]
+        self.assertTrue(task.handle_subject_select(task._texts))
+        details = [e["detail"] for e in task.info["timeline"]
+                   if e["event"] == "选科"]
+        self.assertEqual(len(details), 2)
+        self.assertIn("★[—] -> 意识（增量未读到） | [—] -> 队友1×1+器材0×1"
+                      "+经理0×2.2+金框0×1.1+彩框0×1.3=1.00", details)
+        self.assertIn("[—] -> 投射（增量未读到） | [—] -> 队友0×1+器材0×1"
+                      "+经理0×2.2+金框0×1.1+彩框0×1.3=0.00", details)
+
+    def test_timeline_shows_two_normalized_factors_of_total(self):
+        """前面的括号 = 基数归一化分，后面的 = 加成归一化分（两者相乘才是总分）。"""
+        task = self._subject_page_task({"投射": 0, "意识": 0})
+        task.find_teammate_icons = lambda *a, **k: [(1820, 300), (1820, 420)]
+        task.read_panel_gains = lambda texts, subject=None: (20, 5)
+        self.assertTrue(task.handle_subject_select(task._texts))
+        details = [e["detail"] for e in task.info["timeline"]
+                   if e["event"] == "选科"]
+        self.assertIn("★[1.00] -> 投射 +20 & 副 +5 | [1.00] -> "
+                      "队友0×1+器材0×1+经理0×2.2+金框0×1.1+彩框0×1.3=0.00",
+                      details)
 
     def test_ring_only_subject_is_not_candidate(self):
         """2026-11-20：只有金框、没有队友的科目不能入选（队友才是倍率基数）。"""
@@ -6553,7 +6737,7 @@ class TrialRepeatGuard(unittest.TestCase):
         t._mute_ticks = 0
         t.warnings, t.dumps = [], []
         t.log_warning = lambda msg: t.warnings.append(msg)
-        t.dump_unknown = lambda texts, tag: t.dumps.append(tag)
+        t.dump_debug_once = lambda texts, tag: t.dumps.append(tag)
         return t
 
     def test_mute_after_three_same_screen_hits(self):
@@ -6981,6 +7165,48 @@ class DrawMatchResult(unittest.TestCase):
         self.assertEqual(task.actions[-1][1], "下一步")
 
 
+class SettlementWithoutNextText(unittest.TestCase):
+    """比赛结算弹层（2026-12-08 实拍）：OCR 漏读「下一步」时点底部黄色按钮。
+
+    实拍 1463x823：`结算 / 获得 / 零用钱70`，白字黄底的「下一步」没被 OCR 读出。
+    旧逻辑直接 blind_fallback 停任务；现在按像素找底部居中的黄色大按钮。
+    """
+
+    TEXTS = [box(690, 168, "结算", 120, 60),
+             box(330, 280, "获得", 80, 40),
+             box(640, 290, "零用钱70", 120, 40)]
+
+    def test_classified_without_title_text(self):
+        """「结算」被读成「十」时，靠奖励行 + 底部黄色按钮仍认成 match_result。"""
+        from src.tasks.training.pages import classify_page
+        task = FakeTask([box(330, 280, "获得", 80, 40),
+                         box(640, 290, "零用钱70", 120, 40)])
+        frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+        cv2.rectangle(frame, (743, 868), (1173, 945), (0, 200, 255), -1)
+        task._executor.frame = frame
+        self.assertEqual(classify_page(task, task._texts)[0], "match_result")
+
+    def test_handler_clicks_without_title_text(self):
+        """标题漏读时 handler 也要认领这一页并点「下一步」位置。"""
+        task = FakeTask([box(330, 280, "获得", 80, 40),
+                         box(640, 290, "零用钱70", 120, 40)])
+        frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+        cv2.rectangle(frame, (743, 868), (1173, 945), (0, 200, 255), -1)
+        task._executor.frame = frame
+        self.assertTrue(task.handle_match_result(task._texts))
+        self.assertEqual(task.actions[-1][0], "click")
+
+    def test_clicks_bottom_yellow_button(self):
+        task = FakeTask(list(self.TEXTS))
+        frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+        cv2.rectangle(frame, (743, 868), (1173, 945), (0, 200, 255), -1)
+        task._executor.frame = frame
+        self.assertTrue(task.handle_match_result(task._texts))
+        self.assertEqual(task.actions[-1][0], "click")
+        self.assertLessEqual(abs(task.actions[-1][1] - 958), 3)
+        self.assertLessEqual(abs(task.actions[-1][2] - 907), 3)
+
+
 class VictorySkipAnimation(unittest.TestCase):
     """2026-12-07 新页面：整屏「胜利」大字 + 右下角「跳过」。"""
 
@@ -6991,6 +7217,86 @@ class VictorySkipAnimation(unittest.TestCase):
         task = FakeTask(list(self.TEXTS))
         self.assertTrue(task.handle_match_result(task._texts))
         self.assertEqual(task.actions[-1][1], "跳过")
+
+
+class GoalAchievedHintClick(unittest.TestCase):
+    """目标达成/奖励页：点「点击屏幕继续」文字本身（0.975h 那条是误判，2026-12-08）。"""
+
+    TEXTS = [box(690, 60, "目标达成", 200, 80),
+             box(650, 480, "获得奖励", 180, 60),
+             box(640, 550, "两项推荐属性+15，技能x1", 300, 50),
+             box(850, 1005, "点击屏幕继续", 220, 31)]
+
+    def test_clicks_hint_text(self):
+        task = FakeTask(list(self.TEXTS))
+        self.assertTrue(task.handle_match_result(task._texts))
+        self.assertEqual(task.actions[-1][0], "click_box")
+        self.assertEqual(task.actions[-1][1], "点击屏幕继续")
+        self.assertLessEqual(abs(task.actions[-1][2] - 960), 3)
+        self.assertLessEqual(abs(task.actions[-1][3] - 1020), 3)
+
+    def test_popup_hint_clicks_text(self):
+        """handle_popup 走的共享 tap_hint_advance 也点文字本身。"""
+        task = FakeTask(list(self.TEXTS))
+        self.assertTrue(task.tap_hint_advance(task._texts))
+        self.assertEqual(task.actions[-1][0], "click_box")
+        self.assertEqual(task.actions[-1][1], "点击屏幕继续")
+
+    def test_popup_hint_retries_before_fallback(self):
+        """点击被吞时第二拍再点一次，不要立刻走停任务兜底。"""
+        task = FakeTask(list(self.TEXTS))
+        self.assertTrue(task.tap_hint_advance(task._texts))
+        self.assertTrue(task.tap_hint_advance(task._texts))
+        self.assertEqual(task.actions[-1][0], "click_box")
+
+
+class DumpDebugOnceArrayFrame(unittest.TestCase):
+    """`_tick_frame` 是 numpy 数组，dump_debug_once 不能用 `or` 判真假。
+
+    2026-12-08 实跑（目标达成页）：blind_fallback → dump_debug_once 抛
+    ValueError: truth value of an array is ambiguous，存证/重读兜底直接崩掉。
+    """
+
+    def test_array_tick_frame_is_not_truth_tested(self):
+        texts = [box(300, 300, "获得", 80, 40)]
+        task = FakeTask(texts)
+        tick = np.zeros((10, 10, 3), dtype=np.uint8)
+        task._tick_frame = tick
+        seen = {}
+
+        class Sink:
+            def dump_debug(self, texts, tag, frame=None, **kwargs):
+                seen["frame"] = frame
+                return None
+
+        task._evidence = Sink()
+        task._debug_dumped = set()
+        self.assertIsNone(task.dump_debug_once(texts, "unit"))
+        self.assertIs(seen["frame"], tick)
+
+
+class GoalTransitionWait(unittest.TestCase):
+    """结算/胜利转场页：推进控件晚 1~2 秒出现，先等，不能立刻停任务（2026-12-08）。"""
+
+    TEXTS = [box(700, 100, "目标达成", 200, 50),
+             box(600, 300, "今天 赢得与白鸟学园的比赛", 400, 40)]
+    SCOREBOARD = [box(400, 50, "31", 100, 60),
+                  box(600, 50, "胜利", 200, 60),
+                  box(850, 50, "25", 100, 60),
+                  box(1100, 50, "MVP", 100, 40)]
+
+    def test_first_tick_waits(self):
+        task = FakeTask(list(self.TEXTS))
+        task.blind_fallback = lambda *a, **k: self.fail("不应立刻走兜底")
+        self.assertTrue(task.handle_match_result(task._texts))
+        self.assertIn("结算转场：等推进控件出现", task.logs)
+
+    def test_scoreboard_waits(self):
+        """比分板（31 胜利 25）也是转场页，不能一帧没有「下一步」就停。"""
+        task = FakeTask(list(self.SCOREBOARD))
+        task.blind_fallback = lambda *a, **k: self.fail("不应立刻走兜底")
+        self.assertTrue(task.handle_match_result(task._texts))
+        self.assertIn("结算转场：等推进控件出现", task.logs)
 
 
 class BoostTrainingClicks(unittest.TestCase):
@@ -7099,6 +7405,52 @@ class StoryArrowClicks(unittest.TestCase):
         task = FakeTask([box(400, 850, self.DIALOG, 900, 50)])
         self.assertTrue(task.handle_story_arrow(task._texts))
         self.assertEqual(len(task.actions), 1)
+
+
+class StoryCardPopup(unittest.TestCase):
+    """球星卡生效的剧情页（2026-12-08 实拍）：台词带数字，event_choice 必须让位。"""
+
+    TEXTS = [box(40, 12, "第3周", 120, 40),
+             box(190, 12, "星期四", 130, 40),
+             box(60, 160, "剧本事件", 150, 40),
+             box(80, 190, "训练等级提升", 190, 40),
+             box(560, 170, "球星卡生效", 260, 60),
+             box(300, 690, "运控训练的等级增加至2", 520, 45)]
+
+    def _task(self):
+        task = FakeTask(list(self.TEXTS))
+        frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+        cv2.rectangle(frame, (1750, 950), (1810, 1010), (255, 255, 255), -1)
+        task._executor.frame = frame
+        return task
+
+    def test_classified_as_story_arrow(self):
+        from src.tasks.training.pages import classify_page
+        task = self._task()
+        self.assertEqual(classify_page(task, task._texts)[0], "story_arrow")
+
+    def test_event_choice_yields(self):
+        from src.tasks.training import page_signatures
+        task = self._task()
+        self.assertTrue(page_signatures.page_is_other(task, task._texts, "event_choice"))
+
+    def test_handler_advances(self):
+        task = self._task()
+        self.assertTrue(task.handle_story_arrow(task._texts))
+        self.assertEqual(task.actions[-1][0], "click")
+
+
+class OcrTraditionalNormalization(unittest.TestCase):
+    """PP-OCRv6 在 960/1280 会输出繁体；BaseGirlsTask 统一 t2s（2026-12-08）。"""
+
+    def test_simplify_texts(self):
+        task = FakeTask([])
+        boxes = [box(0, 0, "決定", 60, 30),
+                 box(100, 0, "贏得比赛", 120, 30),
+                 box(300, 0, "投射", 60, 30)]
+        task._simplify_texts(boxes)
+        self.assertEqual([b.name for b in boxes],
+                         ["决定", "赢得比赛", "投射"])
 
 
 class StuckTakeover(unittest.TestCase):
@@ -9082,7 +9434,7 @@ class RegisterWatchdog(unittest.TestCase):
 
 
 class MonitorTimeline(unittest.TestCase):
-    """监控页「最近动作」详情列 = 本拍识别到的文字（2026-11-01 用户口径）。
+    """监控页「最近事件」详情列 = 本拍识别到的文字（2026-11-01 用户口径）。
 
     旧版详情列写「第 N 步 · handler 名」，只能看出流程走到哪一步，看不出
     当时屏幕上是什么；步数/全名改成另外两个键存着，不占列。
@@ -9092,11 +9444,75 @@ class MonitorTimeline(unittest.TestCase):
         task = FakeTask([box(30, 20, "第1周", 120, 40),
                          box(200, 20, "星期六", 130, 40)])
         task._steps = 7
-        task._ui_event(task.handle_story_arrow, task._texts)
+        task._ui_event(task.handle_training_score, task._texts)
         ev = task.info["timeline"][0]
         self.assertEqual(ev["detail"], "第1周 / 星期六")
         self.assertEqual(ev["step"], 7)
-        self.assertEqual(ev["handler"], "story_arrow")
+        self.assertEqual(ev["handler"], "training_score")
+
+    def test_match_events_are_not_added(self):
+        """比赛流程（in_match / 结算）不写最近事件，只更新「当前动作」。"""
+        task = FakeTask([box(0, 0, "对手实力")])
+        task._ui_event(task.handle_in_match, task._texts)
+        self.assertEqual(task.info.get("timeline", []), [])
+        self.assertEqual(task.info["action"], "比赛 · in_match")
+
+    def test_score_kept_but_register_not_added(self):
+        """评分是有意义的一次性节点（event 列「评分」）；注册球员不再显示。"""
+        task = FakeTask([box(0, 0, "训练评分 7728 SS")])
+        task._ui_event(task.handle_training_score, task._texts)
+        task._ui_event(task.handle_register_player, task._texts)
+        events = task.info["timeline"]
+        self.assertEqual([e["event"] for e in events], ["评分"])
+
+    def test_subject_select_ticks_are_skipped_and_scores_kept(self):
+        """科目页每拍不写时间线（刷屏），只在选科时写一条权重评分。"""
+        task = FakeTask([box(0, 0, "投射")])
+        task._ui_event(task.handle_subject_select, task._texts)
+        self.assertEqual(task.info.get("timeline", []), [])
+        self.assertEqual(task.info["action"], "训练 · subject_select")
+
+        task._ui_event(task.handle_subject_select, event="选科",
+                       detail="投射 3.00★ 防守 2.00")
+        ev = task.info["timeline"][0]
+        self.assertEqual((ev["event"], ev["detail"]), ("选科", "投射 3.00★ 防守 2.00"))
+
+    def test_training_page_ticks_are_not_added(self):
+        """训练日／科目页每拍都不写最近事件（详情就是整屏 OCR，会刷满 8 行）。"""
+        task = FakeTask([box(0, 0, "第4周"), box(0, 0, "星期四")])
+        task._ui_event(task.handle_training_day, task._texts)
+        self.assertEqual(task.info.get("timeline", []), [])
+        self.assertEqual(task.info["action"], "训练 · training_day")
+
+    def test_tick_pages_are_not_added(self):
+        """没声明的一次性节点（专注恢复 / 炒股 / 转盘等每拍页面）一律不写时间线。"""
+        task = FakeTask([box(0, 0, "专注恢复")])
+        task._ui_event(task.handle_stamina_recover, task._texts)
+        task._ui_event(task.handle_stock_pick, task._texts)
+        self.assertEqual(task.info.get("timeline", []), [])
+        self.assertEqual(task.info["action"], "流程 · stock_pick")
+
+    def test_weekend_events_are_not_added(self):
+        """周末（地图 / 商店 / 扭蛋 / 游戏厅）每拍命中，不写最近事件。"""
+        task = FakeTask([box(0, 0, "请选择1个扭蛋")])
+        task._ui_event(task.handle_street, task._texts)
+        self.assertEqual(task.info.get("timeline", []), [])
+        self.assertEqual(task.info["action"], "周末 · street")
+
+    def test_popup_events_are_not_added(self):
+        """弹窗（休息确认 / 公告 / 抽卡）每拍命中，不写最近事件。"""
+        task = FakeTask([box(0, 0, "休息确认")])
+        task._ui_event(task.handle_popup, task._texts)
+        self.assertEqual(task.info.get("timeline", []), [])
+        self.assertEqual(task.info["action"], "弹窗 · popup")
+
+    def test_entry_events_are_not_added(self):
+        """「入口」流程（含注册球员）不写最近事件，只更新「当前动作」。"""
+        task = FakeTask([box(0, 0, "选择笔记")])
+        task._ui_event(task.handle_note_select, task._texts)
+        task._ui_event(task.handle_register_player, task._texts)
+        self.assertEqual(task.info.get("timeline", []), [])
+        self.assertEqual(task.info["action"], "比赛 · register_player")
 
     def test_summary_texts_dedupes_and_skips_blank(self):
         from src.tasks.training.flow import summary_texts
@@ -10027,12 +10443,11 @@ class MonitorExecutorLifecycle(unittest.TestCase):
 
 
 class MonitorButtons(unittest.TestCase):
-    """监控页两栏按钮的职责（2026-11-09 用户口径）。
+    """监控页按钮职责（2026-11-09 用户口径）。
 
-    - 第一栏 = 起始页【开始(F9)】的同款：`executor.paused` ? pause() : start_controller.start()
-      —— 判据只有 `og.executor.paused`，不切页、不管连接/截图会话/任务；
-    - 第二栏 = 任务卡【开始/停止】的同款：只管这个任务的 enable/disable；
-    - **两者互不带动**：第一栏只看执行器状态，第二栏只看任务状态。
+    - 队长栏【开始/暂停】= 只 enable/disable 自动训练任务；
+    - 不碰执行器/截图会话；「接入中」也不归它显示。
+    - 旧「连接」第一栏已在 v4 布局删除（2026-12-08）：3.0 顶栏 run bar 已覆盖。
     """
 
     def _view(self):
@@ -10042,7 +10457,8 @@ class MonitorButtons(unittest.TestCase):
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         from PySide6.QtWidgets import QApplication
 
-        from src.ui.monitor_view import MonitorActions, MonitorView
+        from src.ui.MonitorTab import MonitorActions
+        from src.ui.monitor_kit_view import MonitorKitView
         from src.tasks.training import roster
 
         app = QApplication.instance() or QApplication([])
@@ -10091,9 +10507,9 @@ class MonitorButtons(unittest.TestCase):
                 self.log.append(("target", target))
 
         actions = _Actions()
-        return MonitorView(layout, actions, captains=caps,
-                           style_options=["训练流", "商店流",
-                                          "扭蛋流", "小游戏流"]), actions
+        return MonitorKitView(layout, actions, captains=caps,
+                              style_options=["训练流", "商店流",
+                                             "扭蛋流", "小游戏流"]), actions
 
     @staticmethod
     def _data(**over):
@@ -10103,19 +10519,6 @@ class MonitorButtons(unittest.TestCase):
                 "training_enabled": False}
         data.update(over)
         return data
-
-    def test_first_bar_is_start_pause(self):
-        """第一栏 = 框架 `StartCard` 同款：执行器暂停 → 【开始】，非暂停 → 【暂停】。
-
-        2026-11-09 用户口径：第一栏就是起始页那颗【开始(F9)】，
-        判据只有 `og.executor.paused`，不再掺截图通道状态、也不切页。
-        """
-        view, _ = self._view()
-        self.assertEqual(view._btn_conn.text(), "开始")
-        view.update_data(self._data(paused=False))
-        self.assertEqual(view._btn_conn.text(), "暂停")
-        view.update_data(self._data(paused=True))
-        self.assertEqual(view._btn_conn.text(), "开始")
 
     def test_second_bar_is_start_pause(self):
         view, _ = self._view()
@@ -10139,7 +10542,7 @@ class MonitorButtons(unittest.TestCase):
             self.assertEqual(btn.text(), "开始")
             view.update_data(self._data(**{f"{action}_active": True}))
             self.assertEqual(btn.text(), "停止")
-            btn._click_handler()
+            btn.click()
             self.assertIn(action, actions.log)
             view.update_data(self._data(**{f"{action}_active": False}))
             self.assertEqual(btn.text(), "开始")
@@ -10192,20 +10595,6 @@ class MonitorButtons(unittest.TestCase):
         view.update_data(self._data(training_running=True, training_active=False))
         self.assertEqual(view._btn_train.text(), "开始")
 
-    def test_second_bar_does_not_move_first_bar(self):
-        """**第二栏点完，第一栏文案不变**（互不带动）。
-
-        第一栏只看 `executor.paused`；第二栏只 enable/disable 任务，
-        不碰执行器，所以第一栏不会跟着跳。
-        """
-        view, _ = self._view()
-        view.update_data(self._data(paused=True))
-        self.assertEqual(view._btn_conn.text(), "开始")
-        view.update_data(self._data(paused=True, training_active=True))
-        self.assertEqual(view._btn_conn.text(), "开始")
-        view.update_data(self._data(paused=True, training_active=False))
-        self.assertEqual(view._btn_conn.text(), "开始")
-
     def test_checkbox_starts_unchecked(self):
         """默认不勾 —— 旧版默认勾上，用户没动过就等于指定了第一个训练流角色。"""
         view, _ = self._view()
@@ -10254,34 +10643,13 @@ class MonitorButtons(unittest.TestCase):
         self.assertEqual(tab._sticky("stamina", 96), 96)      # 真读到了 → 跟新
         self.assertEqual(tab._sticky("stamina", None), 96)
 
-    @staticmethod
-    def _same_icon(btn, icon) -> bool:
-        """按钮当前图标是不是这一枚（按像素比，不看对象身份）。"""
-        a = btn.icon().pixmap(16, 16).toImage()
-        b = icon.icon().pixmap(16, 16).toImage()
-        return a == b
-
-    def test_first_bar_icon_follows_paused(self):
-        """第一栏图标：暂停 → ▶(PLAY)，非暂停 → ‖(PAUSE)，与框架一致。"""
-        from qfluentwidgets import FluentIcon
-
-        view, _ = self._view()
-        view.update_data(self._data(paused=True))
-        self.assertTrue(self._same_icon(view._btn_conn, FluentIcon.PLAY))
-        view.update_data(self._data(paused=False))
-        self.assertTrue(self._same_icon(view._btn_conn, FluentIcon.PAUSE))
-        view.update_data(self._data(paused=True))
-        self.assertTrue(self._same_icon(view._btn_conn, FluentIcon.PLAY))
-
     def test_second_bar_icon_is_pause_not_stop(self):
         """第二栏文案是【暂停】，图标就该是 ‖；用 ■ 语义对不上。"""
-        from qfluentwidgets import FluentIcon
-
         view, _ = self._view()
         view.update_data(self._data(training_active=False))
-        self.assertTrue(self._same_icon(view._btn_train, FluentIcon.PLAY))
+        self.assertEqual(view._btn_train._icon_source, "play")
         view.update_data(self._data(training_active=True))
-        self.assertTrue(self._same_icon(view._btn_train, FluentIcon.PAUSE))
+        self.assertEqual(view._btn_train._icon_source, "pause")
 
     def test_second_bar_stop_button_exists_icon_only(self):
         """【■】是**纯图标**按钮（用户 2026-11-10 口径）：无文字、方形、有图标。"""
@@ -10290,7 +10658,7 @@ class MonitorButtons(unittest.TestCase):
         self.assertIsNotNone(btn)
         self.assertEqual(btn.text(), "")
         self.assertEqual((btn.width(), btn.height()), (30, 30))
-        self.assertFalse(btn.icon().isNull())
+        self.assertEqual(btn._icon_source, "stop")
 
     def test_second_bar_stop_follows_task_enabled(self):
         """照框架 `TaskCard.update_buttons`：enabled 才有【■】，disabled 只剩【开始】。
@@ -10312,7 +10680,7 @@ class MonitorButtons(unittest.TestCase):
         view, actions = self._view()
         view.update_data(self._data(training_enabled=True, training_active=True))
         actions.log.clear()
-        view._btn_stop._click_handler()
+        view._btn_stop.click()
         self.assertEqual(actions.log, ["stop"])
 
     def test_second_bar_stop_icon_is_actually_painted(self):
@@ -10329,6 +10697,29 @@ class MonitorButtons(unittest.TestCase):
                     if all(c > 200 for c in img.pixelColor(x, y).getRgb()[:3]))
         self.assertGreater(white, 20, "图标没画出来（一片纯色按钮底）")
 
+
+class StartupPage(unittest.TestCase):
+    """启动默认页：3.0 的 MainWindow 方法叫 switch_to，不是旧版 switchTo。"""
+
+    def test_select_on_startup_uses_switch_to(self):
+        from unittest import mock
+
+        import src.ui.MonitorTab as mod
+
+        calls = []
+
+        class _Win:
+            shown = True
+
+            def switch_to(self, widget):
+                calls.append(widget)
+
+        tab = mod.MonitorTab.__new__(mod.MonitorTab)
+        tab._started_selected = False
+        with mock.patch.object(mod.og, "main_window", _Win(), create=True):
+            tab._select_on_startup()
+        self.assertEqual(calls, [tab])
+        self.assertTrue(tab._started_selected)
 
 
 class ThemeSelect(unittest.TestCase):
@@ -10864,6 +11255,66 @@ class LiveStreamPick(unittest.TestCase):
         self.assertTrue(any("粉丝增益最大" in m for m in task.logs))
         # 点中间那张（cx≈777）
         self.assertAlmostEqual(task.actions[0][1] / self.W, 777 / self.W, delta=0.02)
+
+
+class FallbackRecords(unittest.TestCase):
+    """兜底记录：监控页「最近事件」两条 + 未知页锚点选择（2026-12-08）。"""
+
+    def _task(self):
+        frame = np.zeros((823, 1463, 3), dtype=np.uint8)
+        return DryRunTask(frame, [])
+
+    def test_ui_note_two_entries(self):
+        task = self._task()
+        task.info = {}
+        task.ui_note("识别", "a：找不到目标，已存证，重抓重读", "重读")
+        task.ui_note("识别", "a：重读仍失败，二次存证，任务停止", "停止")
+        events = task.info["timeline"]
+        self.assertEqual([e["result"] for e in events], ["停止", "重读"])
+        self.assertTrue(all(e["event"] == "识别" for e in events))
+
+    def test_unknown_anchor_skips_buttons_and_short_texts(self):
+        task = self._task()
+        texts = [box(100, 100, "下一步"), box(300, 300, "结算"),
+                 box(500, 500, "X", 20, 20)]
+        anchor = task._unknown_anchor(texts)
+        self.assertIsNotNone(anchor)
+        self.assertEqual(anchor.name, "结算")
+
+    def test_unknown_anchor_skips_top_bar(self):
+        """顶栏专注值不是推进控件（2026-12-08 买扭蛋提示页点到 44/130）。"""
+        task = self._task()
+        texts = [box(394, 20, "44/130"), box(500, 500, "购买了扭蛋：意识猛增")]
+        self.assertIsNone(task._unknown_anchor(texts))
+
+    def test_unknown_stop_is_not_too_sensitive(self):
+        """3 拍太灵敏，过场提示 2~3 秒会误停（用户 2026-12-08 口径）。"""
+        self.assertGreaterEqual(self._task().UNKNOWN_STOP_TICKS, 6)
+
+    def _fallback_task(self, again):
+        task = self._task()
+        task.dumps = []
+        task.dump_debug_once = lambda texts, tag: task.dumps.append(tag)
+        task.next_frame = lambda *a, **k: None
+        task._ocr_region = lambda region_name=None, box=None, frame=None: again
+        task.log_debug = lambda msg: None
+        return task
+
+    def test_blind_fallback_recovers_after_reread(self):
+        task = self._fallback_task([box(100, 100, "下一步")])
+        self.assertTrue(task.blind_fallback([], "x", finder=lambda texts: True))
+        self.assertEqual(task.dumps, ["x_miss"])          # 恢复就不再二次存证
+        self.assertEqual([e["result"] for e in task.info["timeline"]],
+                         ["恢复", "重读"])
+
+    def test_blind_fallback_stops_after_second_miss(self):
+        from ok.task.exceptions import TaskDisabledException
+
+        task = self._fallback_task([])
+        with self.assertRaises(TaskDisabledException):
+            task.blind_fallback([], "x", finder=lambda texts: False)
+        self.assertEqual(task.dumps, ["x_miss", "x_miss2"])
+        self.assertEqual(task.info["timeline"][0]["result"], "停止")
 
 
 if __name__ == "__main__":

@@ -1411,54 +1411,125 @@ class TrainingParsersMixin:
         """
         return self.day_state()
 
+    @staticmethod
+    def _fail_rate_number(text):
+        """从 OCR 文本里取失败率；超出 0~100 视为误读（2026-12-08：999%）。"""
+        m = re.search(r"(\d{1,3})", text or "")
+        if not m:
+            return None
+        value = int(m.group(1))
+        return value if 0 <= value <= 100 else None
+
+    def fail_rate_from_banner(self, crop):
+        """蓝底白字的失败率：抠白字 → 反色 → OCR。
+
+        2026-12-09 实拍：`zoom_reread` 默认外扩 2% 会把蓝色药丸的边框带进来，
+        0 被读成 9（`logs/1209-115101_.../debug/1209-115133_subject00.jpg` 里
+        弹跳的失败率是 0%，日志却记 9%，直接触发了一次白休息）。
+        失败率的数字是**白字压在蓝底**上，按白色抠出来再 OCR，和边框无关；
+        手框的 `fail_boxes` 已经是完整药丸，不能再外扩。
+        """
+        if crop is None or not getattr(crop, "size", 0):
+            return None
+        b, g, r = cv2.split(crop.astype(np.int16))
+        white = ((r > 170) & (g > 170) & (b > 170)).astype(np.uint8) * 255
+        img = cv2.cvtColor(255 - white, cv2.COLOR_GRAY2BGR)
+        texts = zoom_reread.run_ocr(self, zoom_reread.enlarge(img))
+        joined = "".join(t[0] for t in texts).replace(" ", "")
+        return self._fail_rate_number(joined)
+
+    def _fail_rate_digit_crop(self, texts, box, frame):
+        """用同一行「失败率」和「%」的框夹出数字缝。
+
+        药丸里标签和数字贴得太近（实测标签右沿 1019、数字 1019~1041、
+        `%` 1041~1063），固定小框要么切掉三位数的百位，要么把「率」带进来。
+        这里用两个框的实际位置夹缝，1/2/3 位自适应；夹不出来返回 None，
+        由调用方退回整颗药丸。
+        """
+        if not texts or box is None or frame is None:
+            return None
+        h, w = frame.shape[:2]
+        pill_cy = (box["y"] + box["h"] / 2) * h
+        tol = box["h"] * h * 0.6
+        label = percent = None
+        for t in texts:
+            name = (t.name or "").replace(" ", "")
+            cy = t.y + t.height / 2
+            if abs(cy - pill_cy) > tol:
+                continue
+            if "败率" in name:
+                label = t
+            elif "%" in name or "％" in name:
+                if percent is None or t.x < percent.x:
+                    percent = t
+        if label is None or percent is None:
+            return None
+        x1 = label.x + label.width
+        x2 = percent.x
+        if x2 - x1 < max(8, int(w * 0.006)):
+            return None
+        y1 = max(label.y, percent.y)
+        y2 = min(label.y + label.height, percent.y + percent.height)
+        if y2 <= y1:
+            return None
+        return zoom_reread.crop_px(frame, x1, y1, x2, y2, pad=0)
+
     def read_fail_rate(self, texts, subject=None):
         """当前选中科目的失败率（0~100），读不到返回 None。
 
         2026-11-17 用户口径：失败率标签跟着**选中那一行**走，位置固定、
         只是随行移动。六个位置已人工框好（`strategy/fail_boxes.json`），
         有 `subject` 就直接裁那个框读 —— 比整页找标签稳，也不会读到别的行。
-
-        兜底仍保留整页找「失败率」那套（标注框读不到、或没传 subject 时）。
+        有 `subject` 时只认手框药丸/数字缝，读不到返回 None（调用方按休息处理）；
+        没传 `subject` 时才用整页找标签那套。
         """
         if subject:
             box = self.fail_boxes().get(subject)
             frame = self.frame
             if box and frame is not None and getattr(frame, "any", lambda: True)():
-                again = zoom_reread.reread_region(
-                    frame, self, (box["x"], box["y"],
-                                  box["x"] + box["w"], box["y"] + box["h"]))
-                joined = "".join(a[0] for a in again).replace(" ", "")
-                m = re.search(r"(\d{1,3})", joined)
-                if m:
-                    return int(m.group(1))
+                gap = self._fail_rate_digit_crop(texts, box, frame)
+                if gap is not None:
+                    value = self.fail_rate_from_banner(gap)
+                    if value is not None:
+                        return value
+                h, w = frame.shape[:2]
+                crop = zoom_reread.crop_px(
+                    frame, box["x"] * w, box["y"] * h,
+                    (box["x"] + box["w"]) * w, (box["y"] + box["h"]) * h,
+                    pad=0)
+                value = self.fail_rate_from_banner(crop)
+                if value is not None:
+                    return value
+                # 手框就是完整药丸；读不到就返回 None（调用方按「读不到 → 休息」
+                # 处理），不再退到整页找数字 —— 整页的 near 范围会够到科目按钮
+                # 上的等级徽章，把 8 读成 9（2026-12-09 实拍）。
+                return None
         label = None
         for t in texts or []:
             name = t.name.replace(" ", "")
             if "败率" not in name:          # 兼容「失败率／败率／夫败率」三种误读
                 continue
-            m = labels.FAIL_RATE_RE.search(name)
-            if m:
-                return int(m.group(1))
-            # 标签自己就带数字（`夫败率0`）：直接取，别再去裁图
-            m = re.search(r"(\d{1,3})", name)
-            if m:
-                return int(m.group(1))
+            value = self._fail_rate_number(name)
+            if value is not None:
+                return value
             if label is None:
                 label = t
         if label is None:
             return None
-        # 数字被拆成**另一个框**（实拍：`失败率` 和 `%` 两个框）：在同一行右侧找纯数字框
+        # 数字被拆成**另一个框**（实拍：`失败率` 和 `%` 两个框）：在同一行右侧找纯数字框。
+        # 范围按标签宽度缩放：药丸内数字在 1.5 倍标签宽内；科目按钮的等级徽章在
+        # 4 倍外（2026-12-09 实拍，旧版 +0.20w 会把徽章的 `8` 读成 9）。
         cy = label.y + label.height / 2
         right = label.x + label.width
         near = None
         for t in texts or []:
             if abs((t.y + t.height / 2) - cy) > self.height * 0.04:
                 continue
-            if not (right - self.width * 0.02 <= t.x <= right + self.width * 0.12):
+            if not (right - label.width * 0.5 <= t.x <= right + label.width * 1.5):
                 continue
-            m = re.search(r"(\d{1,3})", t.name.replace(" ", ""))
-            if m:
-                near = int(m.group(1))
+            value = self._fail_rate_number(t.name.replace(" ", ""))
+            if value is not None:
+                near = value
                 break
         # 贴着标签的第一位数字可能被标签压住（实拍 2026-11-17：`失败率 71%` 只
         # 读到右边的 `1%`，把 71 当成 1 放行了一次训练）。所以只要标签本身没有
@@ -1471,11 +1542,12 @@ class TrainingParsersMixin:
             y1 = max(0.0, (label.y - label.height * 0.3) / h)
             y2 = min(1.0, (label.y + label.height * 1.3) / h)
             if x2 > x1 and y2 > y1:
-                again = zoom_reread.reread_region(frame, self, (x1, y1, x2, y2))
+                again = zoom_reread.reread_region(
+                    frame, self, (x1, y1, x2, y2), pad=0)
                 joined = "".join(a[0] for a in again).replace(" ", "")
-                m = re.search(r"(\d{1,3})", joined)
-                if m:
-                    return int(m.group(1))
+                value = self._fail_rate_number(joined)
+                if value is not None:
+                    return value
         return near
 
     def subjects_from_texts(self, texts):
@@ -2381,6 +2453,50 @@ class TrainingParsersMixin:
         others = [v for k, v in out.items() if k != subject]
         return main, (max(others) if others else 0)
 
+    def _panel_gain_from_mask(self, mask, kind):
+        """一种颜色 mask → 本行增量；返回 0，OCR 失败返回 None。
+
+        `kind="red"` 允许 `+` 被抠丢（两位数以上仍认）；`kind="gold"` 必须带
+        `+`，因为金色箭头/图标会被 OCR 读成裸数字（`8`），不能当增量。
+        """
+        mask = cv2.dilate(mask.astype(np.uint8) * 255,
+                          np.ones((2, 2), np.uint8), iterations=1)
+        n_lab, labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
+        keep = [i for i in range(1, n_lab)
+                if 8 <= stats[i, cv2.CC_STAT_HEIGHT] <= 60
+                and 25 <= stats[i, cv2.CC_STAT_AREA]
+                and stats[i, cv2.CC_STAT_WIDTH] <= 60]
+        if not keep:
+            return 0
+        mask = (np.isin(labels, keep).astype(np.uint8)) * 255
+        ys, xs = np.where(mask > 0)
+        mask = mask[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
+        mask = cv2.copyMakeBorder(mask, 6, 6, 6, 6, cv2.BORDER_CONSTANT, value=0)
+        mh, mw = mask.shape
+        scale = max(1.0, min(96.0 / mh, 900.0 / mw))
+        big = cv2.resize(cv2.cvtColor(mask, cv2.COLOR_GRAY2BGR), None,
+                         fx=scale, fy=scale, interpolation=cv2.INTER_NEAREST)
+        try:
+            toks = self.ocr(frame=big) or []
+        except Exception:
+            return None
+        toks = sorted(toks, key=lambda b: b.x)
+        groups = []
+        for box in toks:
+            if groups and box.x - (groups[-1][-1].x + groups[-1][-1].width) < max(6, box.height * 0.5):
+                groups[-1].append(box)
+            else:
+                groups.append([box])
+        for group in reversed(groups):
+            text = "".join(b.name for b in group)
+            m = re.search(r"\+\s*(\d{1,3})", text)
+            if not m and kind == "red":
+                # 红色 `+` 偶尔被抠丢；两位数以上仍认（单个裸数字是装饰）。
+                m = re.search(r"(\d{2,3})", text)
+            if m and int(m.group(1)) <= PANEL_GAIN_MAX:
+                return int(m.group(1))
+        return 0
+
     def panel_gains_all(self, texts=None):
         """读六维面板每行的增量，返回 `{属性: N}`；面板不可用返回 None。
 
@@ -2410,13 +2526,14 @@ class TrainingParsersMixin:
             else:
                 value_box = boxes[-1]
                 x1 = xs[-1]
-            # 带子要够高：红字比数值大（实测 `+37` 约 45px 高），±0.020 时
-            # `7` 的顶横被切掉（读成 `/`），±0.028 也还差一点。
             yc = value_box["y"] + value_box["h"] / 2
             # 名字可能被 OCR 读到多处（面板外也有同名文字）：取离标注框中心最近的那个。
             if name_y.get(name):
                 yc = min(name_y[name], key=lambda v: abs(v - yc))
-            half = 0.035
+            # 2026-12-09：±0.035 会切掉暴击 +45 的下半截（实测 0.035 读空，
+            # 0.05 读 `+45%`）。crop 本身已经限制在本行，不再做第二次
+            # 「离行中心 0.030h」过滤 —— 那会把大号暴击数字的下半截丢掉。
+            half = 0.05
             y1, y2 = yc - half, yc + half
             # 右边界 = 数值框右缘 + 一点余量：`+34` 这种两位数要包住，但不能
             # 一直放到 0.80 —— 右侧紧挨着科目列表，金色边框会被当成增量
@@ -2428,66 +2545,17 @@ class TrainingParsersMixin:
             b, g, r = cv2.split(crop.astype(np.int16))
             red = (r > 140) & (r - g > 45) & (r - b > 55)
             gold = (r > 175) & (g > 120) & (g - b > 45)
-            mask = ((red | gold).astype(np.uint8)) * 255
-            if not mask.any():
-                out[name] = 0
-                continue
-            mask = cv2.dilate(mask, np.ones((2, 2), np.uint8), iterations=1)
-            # 去掉零星红噪点（面板装饰边、隔壁图标）：只留够高的连通块，
-            # 否则包围盒会被首尾噪点拉到整条，数字被压小后读歪（实测 37→31）。
-            n_lab, labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
-            keep = [i for i in range(1, n_lab)
-                    if 8 <= stats[i, cv2.CC_STAT_HEIGHT] <= 60
-                    and 25 <= stats[i, cv2.CC_STAT_AREA]
-                    and stats[i, cv2.CC_STAT_WIDTH] <= 60]
-            if not keep:
-                out[name] = 0
-                continue
-            # 只保留**本行**的块：带子放宽后，上/下行的红字也会被扫进来，
-            # 按「块中心离本行中心 < 1/3 行距」筛掉。
-            mid = half * h
-            keep = [i for i in keep
-                    if abs(stats[i, cv2.CC_STAT_TOP] + stats[i, cv2.CC_STAT_HEIGHT] / 2 - mid) <= 0.030 * h]
-            if not keep:
-                out[name] = 0
-                continue
-            mask = (np.isin(labels, keep).astype(np.uint8)) * 255
-            # 只把红色像素的紧包围盒送去 OCR：整条横条可能 1000+ px 宽，
-            # 超过检测器输入上限会被直接丢掉（实测「+20」「+12」读不出）。
-            ys, xs = np.where(mask > 0)
-            mask = mask[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
-            mask = cv2.copyMakeBorder(mask, 6, 6, 6, 6, cv2.BORDER_CONSTANT, value=0)
-            mh, mw = mask.shape
-            scale = max(1.0, min(96.0 / mh, 900.0 / mw))
-            big = cv2.resize(cv2.cvtColor(mask, cv2.COLOR_GRAY2BGR), None,
-                             fx=scale, fy=scale, interpolation=cv2.INTER_NEAREST)
-            try:
-                toks = self.ocr(frame=big) or []
-            except Exception:
+            # 红色优先：普通 +N 和暴击 +45 都是红字；金色 ⇈+N 是另一种样式。
+            # 两种颜色分开 OCR，不能合成一个 mask —— 合成后金色图标/边框会和
+            # 红字粘成 +458（2026-12-09 实拍 112436_投射）。
+            value = self._panel_gain_from_mask(red, "red")
+            if value is None:
                 return None
-            # 红字在最右边：先按 x 排序，把**紧挨着的数字块拼起来**（`+33` 常被
-            # OCR 拆成两个 `3`，只取最右一个就变成 `+3`），再取最右那一组。
-            toks = sorted(toks, key=lambda b: b.x)
-            groups = []
-            for box in toks:
-                if groups and box.x - (groups[-1][-1].x + groups[-1][-1].width) < max(6, box.height * 0.5):
-                    groups[-1].append(box)
-                else:
-                    groups.append([box])
-            best = 0
-            for group in reversed(groups):
-                text = "".join(b.name for b in group)
-                m = re.search(r"\+\s*(\d{1,3})", text)
-                if not m:
-                    # 增量一定带 `+`（普通 `+N`，金色 `⇈+N`），但 `+` 偶尔会被
-                    # 抠丢（实拍 005659_体能 的 `+18` 只读出 `18`）。所以两位数
-                    # 以上仍认；**单个数字又不带 `+`** 的是面板红色装饰
-                    # （实拍 005357_投射：防守行的 `V` 读成 `7`，凭空多一项）。
-                    m = re.search(r"(\d{2,3})", text)
-                if m and int(m.group(1)) <= PANEL_GAIN_MAX:
-                    best = int(m.group(1))
-                    break
-            out[name] = best
+            if not value:
+                value = self._panel_gain_from_mask(gold, "gold")
+                if value is None:
+                    return None
+            out[name] = value
         return out
 
     def read_panel_gains(self, texts, subject):
@@ -2808,12 +2876,16 @@ class TrainingParsersMixin:
         两种形态：
         - 未满：卡片底部是黑色胶囊经验条，青色部分是进度；
         - 已满：经验条变成「MAX」字样（实测 2026-10-26），且卡片带彩虹边框。
-        所以 装备数 = 经验条个数 + MAX 个数；满经验数 = MAX 个数 + 全满的经验条。
+        **一张卡 = 一个 x 簇**：经验条和 MAX 字样落在同一个 x 附近，不能相加
+        （MAX 卡的深色胶囊底会被当成经验条，再加 MAX 就重复计数 —— 2026-12-09
+        实拍体能 3 张卡被记成 5）。满经验 = 簇里有 MAX 或经验条全青。
         金框**不在这里算**：框是科目按钮外圈的事（见 has_gold_border），
         按器材卡的金框再算一次会和「装备」重复计分（用户 2026-10-27）。
         """
         frame = self.frame
-        equip = full = 0
+        bars = []                       # (ROI 内 x 中心, 是否全青)
+        h = w = 0
+        x1 = 0
         if frame is not None:
             h, w = frame.shape[:2]
             x1, y1, x2, y2 = Defs.region("equip_bars")
@@ -2829,21 +2901,36 @@ class TrainingParsersMixin:
                     x, y, ww, hh, _area = stats[i]
                     if not (min_w <= ww <= max_w and 8 <= hh <= 30):
                         continue
-                    equip += 1
                     cb = b[y:y + hh, x:x + ww]
                     cg = g[y:y + hh, x:x + ww]
                     cr = r[y:y + hh, x:x + ww]
                     cyan = (cb > 150) & (cg > 110) & (cr < 160)
-                    if float(cyan.mean()) > 0.75:
-                        full += 1
-        # MAX 字样（满经验卡没有经验条）
+                    bars.append((x + ww / 2, float(cyan.mean()) > 0.75))
+        # MAX 字样（满经验卡没有经验条）；换成 ROI 坐标后和条按 x 聚类。
         bar_texts = self.texts_in_region(texts, "equip_bars")
-        joined = "".join(t.name for t in bar_texts).upper().replace(" ", "")
-        max_count = joined.count(labels.EQUIP_MAX_TEXT)
-        if max_count:
-            equip += max_count
-            full += max_count
-        return equip, full
+        max_xs = []
+        for t in bar_texts:
+            if labels.EQUIP_MAX_TEXT in (t.name or "").upper():
+                max_xs.append(t.x + t.width / 2 - int(w * x1))
+        tol = max(8, int(w * 0.03))
+        clusters = []
+        for cx, is_full in bars:
+            for c in clusters:
+                if abs(c["cx"] - cx) <= tol:
+                    c["cx"] = (c["cx"] * c["n"] + cx) / (c["n"] + 1)
+                    c["n"] += 1
+                    c["full"] = c["full"] or is_full
+                    break
+            else:
+                clusters.append({"cx": cx, "n": 1, "full": is_full})
+        for mx in max_xs:
+            for c in clusters:
+                if abs(c["cx"] - mx) <= tol:
+                    c["full"] = True
+                    break
+            else:
+                clusters.append({"cx": mx, "n": 1, "full": True})
+        return len(clusters), sum(1 for c in clusters if c["full"])
 
     def has_gold_border(self, texts=None, subject=None, quiet=False):
         """科目按钮外圈有没有金色边框。
@@ -3337,15 +3424,26 @@ class TrainingParsersMixin:
         if len(rows) < 2:
             return []
         rows.sort(key=lambda t: t.y)
+        # 同一列 = 只取中心 x 最集中的一组。右侧立绘/角色名也会通过上面的形态过滤
+        # （PP-OCRv6 把「樱海」读成 2 字、高度 100px），把它算进来会把整组排出同一列。
+        groups = []
+        for t in rows:
+            cx = (t.x + t.width / 2) / self.width
+            for group in groups:
+                if abs(group["cx"] - cx) <= 0.10:
+                    group["rows"].append(t)
+                    break
+            else:
+                groups.append({"cx": cx, "rows": [t]})
+        rows = max(groups, key=lambda g: len(g["rows"]))["rows"]
+        if len(rows) < 2:
+            return []
         lefts = [t.x for t in rows]
         widths = [t.width for t in rows]
         if max(lefts) - min(lefts) <= self.width * 0.05:
             return []                      # 左对齐 = 段落，不是选项
         if max(widths) - min(widths) <= self.width * 0.10:
             return []                      # 等宽换行 = 段落
-        centers = [(t.x + t.width / 2) / self.width for t in rows]
-        if max(centers) - min(centers) > 0.10:
-            return []                      # 不在同一列
         return rows
 
     def _yellow_buttons(self):

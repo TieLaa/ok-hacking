@@ -88,16 +88,22 @@ class TrainingHandlers:
         旧代码认不出来，会走「没见过」兜底，每天多存 2~3 张图。
         """
         if self.match_text(texts, ("精力降低了", "属性提升了", "触发训练后事件")) is None:
+            self._training_result_since = 0.0
             return False
-        # 2026-11-02：这页点一下就该收起，页面正在淡出时再点就是**空点击**
-        # （用户反馈「经理帮助事件连着两次空点击」的第一下就是 22:34:49 这次）。
-        # 加个短锁：点过就等 1.5 秒，等不到新的一帧才允许再点。
-        if time.monotonic() - getattr(self, "_result_click_at", 0.0) < 1.5:
-            self.sleep(0.3)
+        # 这页会自己收起（原注释：「点屏幕中央或等几秒就会收起」）。
+        # 不点猜测位置：等待；连续 3 秒还在 → 存证 + 停任务。
+        now = time.monotonic()
+        since = getattr(self, "_training_result_since", 0.0)
+        if not since:
+            self._training_result_since = since = now
+        if now - since >= 3.0:
+            self._training_result_since = 0.0
+            self.blind_fallback(
+                texts, "training_result_stuck",
+                finder=lambda t: self.match_text(
+                    t, ("精力降低了", "属性提升了", "触发训练后事件")) is None)
             return True
-        self.click(int(self.width * 0.5), int(self.height * 0.5), after_sleep=0.6)
-        self._result_click_at = time.monotonic()
-        self.log_info("训练结果：点屏幕继续")
+        self.sleep(0.3)
         return True
 
     def handle_boost_status(self, texts):
@@ -600,6 +606,9 @@ class TrainingHandlers:
             results[current] = self.analyze_preview(texts, subject=current)
             results[current]["after"] = self.preview_stamina(texts)
             results[current]["fail"] = fail
+            # 当前科目不 probe，但也要留一帧：+45 暴击漏读那次只有面板裁图，
+            # 没有整帧，事后只能靠 OCR 文本猜（2026-12-09）。
+            self.dump_subject_frame(current, texts)
             # 当前科目不用点，面板本来就显示着它的增量 —— 也读出来参与排名。
             # 不读的话它永远没有基数，预览再好也进不了 with_base（2026-11-17 实跑：
             # 投射 3 队友 + 2 器材 = 5.0，却被排除，最后选了一个 3.0 的科目）。
@@ -706,6 +715,7 @@ class TrainingHandlers:
 
         with_base = [n for n in pool
                      if (results.get(n) or {}).get("base_main") is not None]
+        base_n, bonus_n = {}, {}
         if with_base:
             gains = {}
             for n in with_base:
@@ -804,6 +814,52 @@ class TrainingHandlers:
             self.info_set("当前失败率", f"{chosen_fail}%")
         self.log_info(f"训练「{name}」（失败率 "
                       f"{chosen_fail if chosen_fail is not None else '?'}%）")
+        # 监控页「最近事件」：每个识别到的科目各写一条。
+        # 格式（用户 2026-12-09）：
+        #   ★[归一化分] -> 主属性 +N & 副 +N | [归一化分] -> 权重展开=合计
+        w = params.scoring
+        rows = []
+        for n in boxes:
+            r = results.get(n)
+            star = "★" if n == name else ""
+            # 两个括号：前面 = 基数归一化分，后面 = 加成归一化分（两者相乘才是总分）。
+            base_v, bonus_v = base_n.get(n), bonus_n.get(n)
+            if base_v is not None:
+                head, tail = f"{star}[{base_v:.2f}]", f"[{bonus_v:.2f}]"
+            else:
+                head, tail = f"{star}[—]", "[—]"
+            if r is None:
+                if n == current:
+                    cond = "当前已选（没有探测数据）"
+                elif n in with_team:
+                    cond = "候选（预览未读到）"
+                elif n in ring_hit:
+                    cond = "未入候选（圈亮但没认到小人）"
+                else:
+                    cond = "未入候选（无小人）"
+                rows.append((n, f"{head} -> {cond}"))
+                continue
+            main, sub = r.get("base_main"), r.get("base_sub")
+            gains = (f"{n} +{main} & 副 +{sub}"
+                     if main is not None else f"{n}（增量未读到）")
+            calc = (f"队友{r['mates']}×{w['mate']:g}"
+                    f"+器材{r['equip']}×{w['equip']:g}"
+                    f"+经理{r['manager']}×{w['manager']:g}"
+                    f"+金框{r['gold']}×{w['gold_ring']:g}"
+                    f"+彩框{r['color']}×{w['color_ring']:g}")
+            if n in required:
+                calc += f"+需求{attributes.REQUIRED_BONUS:g}"
+            calc += f"={self.subject_score(r, required=n in required):.2f}"
+            rows.append((n, f"{head} -> {gains} | {tail} -> {calc}"))
+        # _ui_event 每写一条就插到最前；从低分往高分写，最优的排最上面。
+        def order(n):
+            key = ranked.get(n)
+            if key is None:
+                return -1.0
+            return key[1] if len(key) == 4 else key[0]
+
+        for _n, text in sorted(rows, key=lambda kv: order(kv[0])):
+            self._ui_event(self.handle_subject_select, event="选科", detail=text)
         return True
 
     def find_subject_box(self, name):
@@ -982,7 +1038,7 @@ class TrainingHandlers:
                     self.log_debug(
                         f"加强训练：百分比 {len(rate_cols)} 列 / 收益 "
                         f"{len(gain_cols)} 列对不上，本拍不选，等下一拍重读")
-                    self.dump_unknown(texts, "boost_gain_missing")
+                    self.dump_debug_once(texts, "boost_gain_missing")
                     self._boost_gain_missing_at = time.monotonic()
                 return True
             self.log_warning(
@@ -1031,7 +1087,7 @@ class TrainingHandlers:
             self.log_warning(
                 f"加强训练：识别到 {len(rate_cols)} 个百分比列"
                 f"（{'；'.join(','.join(b.name.strip() for b in bs) for _c, bs in rate_cols)}），已存证")
-            self.dump_unknown(texts, "boost")
+            self.dump_debug_once(texts, "boost")
 
         ev, v, p, card_cx = max(picks, key=lambda x: x[0])
         # 点**卡片正中**：只点成功率文字框（在卡片顶部）实测会落在两卡之间偏上的位置
