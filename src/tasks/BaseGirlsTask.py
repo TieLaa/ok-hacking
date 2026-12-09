@@ -551,26 +551,28 @@ class BaseGirlsTask(AttemptSupport, BaseTask):
         return True
 
     def tap_hint_advance(self, texts):
-        """点「点击屏幕继续」提示；同一页前两拍都点，第三拍才走兜底。
+        """点「点击屏幕继续 / 点击任意区域继续」提示；同一提示前两拍都点，第三拍才走兜底。
 
         2026-12-08 实拍（目标达成）：这个游戏的点击偶尔会被吞，
         第一拍没推进就放弃会直接停任务；多给一次机会。
+        计数只看**提示词本身**：整页文字集每拍都在变（顶栏数字/粒子），
+        旧写法每拍重置，2 拍上限形同虚设（2026-12-09 好感度升级弹层）。
         """
-        hint = self.match_text(texts, labels.TAP_TO_CONTINUE)
+        hint = self.match_text(texts, labels.TAP_TO_CONTINUE_HINTS)
         if hint is None:
             return False
-        sig = frozenset(t.name.strip() for t in texts)
-        if getattr(self, "_tap_sig", None) == sig:
+        key = hint.name.strip()
+        if getattr(self, "_tap_sig", None) == key:
             self._tap_count = getattr(self, "_tap_count", 1) + 1
         else:
-            self._tap_sig, self._tap_count = sig, 1
+            self._tap_sig, self._tap_count = key, 1
         if self._tap_count <= 2:
-            self.click_continue_hint(hint)
+            self.click_continue_hint(hint, tag=key)
             return True
         self._tap_count = 0
         self.blind_fallback(
             texts, "tap_no_advance",
-            finder=lambda t: self.match_text(t, labels.TAP_TO_CONTINUE) is None)
+            finder=lambda t: self.match_text(t, labels.TAP_TO_CONTINUE_HINTS) is None)
         return True
 
     def dump_unmark(self, texts, tag, cards=None, picked=None, note=""):

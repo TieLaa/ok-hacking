@@ -7443,7 +7443,7 @@ class AffectionUpCutsceneHint(unittest.TestCase):
     """2026-12-09 实跑：好感度升级 8→9 的过场提示是「点击任意区域继续」。
 
     旧判据只认「点击屏幕继续」→ `_is_popup` 不命中 → 整页落进 unknown 兜底，
-    连点「解锁采访剧情」10 拍后停任务。过场 4 秒还在播，点击要一直点到播完。
+    连点背景字「解锁采访剧情」10 拍后停任务。这行提示文字本身可点，点它就推进。
     """
 
     TEXTS = [box(560, 170, "好感度升级", 220, 60),
@@ -7461,11 +7461,21 @@ class AffectionUpCutsceneHint(unittest.TestCase):
         self.assertEqual(task.actions[-1][0], "click_box")
         self.assertEqual(task.actions[-1][1], "点击任意区域继续")
 
-    def test_retries_past_two_ticks_for_cutscene(self):
+    def test_retries_second_tick_then_fallback(self):
+        """第 2 拍（整页粒子文字变了）仍然再点一次，第 3 拍才走兜底。
+
+        旧计数键是整页文字集，粒子/顶栏每拍都变 → 每拍重置，2 拍上限永远到不了。
+        """
         task = FakeTask(list(self.TEXTS))
-        for _ in range(5):
-            self.assertTrue(task.tap_hint_advance(task._texts))
+        seen = []
+        task.blind_fallback = lambda texts, tag, finder=None: seen.append(tag)
+        self.assertTrue(task.tap_hint_advance(task._texts))
+        task._texts = list(self.TEXTS) + [box(320, 500, "★", 30, 30)]
+        self.assertTrue(task.tap_hint_advance(task._texts))
         self.assertEqual(task.actions[-1][0], "click_box")
+        task._texts = list(self.TEXTS) + [box(320, 500, "4", 30, 30)]
+        self.assertTrue(task.tap_hint_advance(task._texts))
+        self.assertEqual(seen, ["tap_no_advance"])
 
 
 class DumpDebugOnceArrayFrame(unittest.TestCase):

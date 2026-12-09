@@ -394,12 +394,12 @@ def _is_stamina_recover(task, texts):
 
 
 def _is_popup(task, texts):
-    """弹层：「点击屏幕继续」等纯文本弹窗。
+    """弹层：「点击屏幕继续 / 点击任意区域继续」等纯文本弹窗。
 
     和 `result_page`（活动结算，有奖励明细）分开 —— 这一页没有明细，
-    只是一句提示 + 「点击屏幕继续」。
+    只是一句提示 + 提示文字。
     """
-    return task.match_text(texts, labels.TAP_TO_CONTINUE) is not None
+    return task.match_text(texts, labels.TAP_TO_CONTINUE_HINTS) is not None
 
 
 def _is_park_detail(task, texts):
@@ -737,7 +737,7 @@ def _is_event_choice(task, texts):
         return False
     # 「点击屏幕继续」类过场（训练日弹窗 / 结算）：不是选项页。
     # 2026-12-08 1536 OCR 读到更多正文后，训练日弹窗被 event_choice 抢走。
-    if task.match_text(texts, labels.TAP_TO_CONTINUE) is not None:
+    if task.match_text(texts, labels.TAP_TO_CONTINUE_HINTS) is not None:
         return False
     if task.match_text(texts, "出行") is not None:
         return False

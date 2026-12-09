@@ -225,7 +225,7 @@ class MatchHandlers:
             self.click_box(nxt, after_sleep=0.5)
             self.log_info("结算：下一步")
             return True
-        hint = self.match_text(texts, labels.TAP_TO_CONTINUE)
+        hint = self.match_text(texts, labels.TAP_TO_CONTINUE_HINTS)
         if hint is not None:
             self._result_wait_since = 0.0
             self.click_continue_hint(hint, tag="结算")
@@ -280,7 +280,7 @@ class MatchHandlers:
             self.click_box(nxt, after_sleep=0.5)
             self.log_info("结算：重读后点「下一步」")
             return True
-        if (hint := self.match_text(texts, labels.TAP_TO_CONTINUE)) is not None:
+        if (hint := self.match_text(texts, labels.TAP_TO_CONTINUE_HINTS)) is not None:
             self.click_continue_hint(hint, tag="结算重读")
             return True
         if self._click_advance_button("结算重读"):
@@ -560,7 +560,7 @@ class MatchHandlers:
             # `note_run_score` 看到 `_run_score` 已有值就不再覆盖。
         self._score_click_at = time.time()
         # 推进这一页：点「点击屏幕继续」的文字框；认不出走统一兜底（存证→重读→停）
-        target_box = self.match_text(texts, labels.TAP_TO_CONTINUE_TEXTS)
+        target_box = self.match_text(texts, labels.TAP_TO_CONTINUE_HINTS)
         if target_box is not None:
             self.click_box(target_box, after_sleep=0.6)
             return True
