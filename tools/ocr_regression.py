@@ -296,9 +296,20 @@ def prepare_sample(results, out_dir, n, seed, include_ids=()):
         r["scene"] = {"names": merged, "manager": manager,
                       "mates": max(0, len(mates) - 1)}
         try:
-            r["gains"] = list(task.read_panel_gains(texts, subject)) \
-                if subject in labels.TRAINING_SUBJECTS else None
+            all_gains = task.panel_gains_all(texts)
+            if all_gains is None:
+                r["gains_all"] = None
+                r["gains"] = None
+            else:
+                r["gains_all"] = {n: all_gains.get(n) for n in SUBJECTS}
+                if subject in labels.TRAINING_SUBJECTS:
+                    main = all_gains.get(subject)
+                    others = [v for k, v in all_gains.items() if k != subject]
+                    r["gains"] = [main, max(others) if others else 0]
+                else:
+                    r["gains"] = None
         except Exception:                                  # noqa: BLE001
+            r["gains_all"] = None
             r["gains"] = None
         print("sample %d/%d %s" % (i, len(sample), r["id"]))
     return sample

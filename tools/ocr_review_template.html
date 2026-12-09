@@ -101,7 +101,7 @@
 
 <script>
 const DATA = __DATA__;
-const AREAS = [["attrs","六维属性"],["fail","失败率"],["icons","队友小人"],["names","队友名字"],["equip","器材数量"]];
+const AREAS = [["attrs","六维当前值"],["gains","属性↑数字"],["fail","失败率"],["icons","队友小人"],["names","队友名字"],["equip","器材数量"]];
 const STORE = "ocr_review_marks_v1";
 const SUBJECTS = DATA.subjects || [];
 let marks = {};
@@ -113,10 +113,15 @@ const pct = (a, b) => b ? (100 * a / b).toFixed(1) + "%" : "—";
 const save = () => { try { localStorage.setItem(STORE, JSON.stringify(marks)); } catch (e) {} };
 
 function meta() {
+  const gainFrames = DATA.sample.filter(f => Object.values(f.gains_all || {}).some(v => v)).length;
+  const nameFrames = DATA.sample.filter(f => ((f.scene || {}).names || []).length >= 2).length;
   document.getElementById("meta").textContent =
     "生成 " + DATA.generated_at + " · 随机种子 " + DATA.seed +
-    " · 全量 " + DATA.corpus.frames + " 帧 · 人工样本 " + DATA.sample.length + " 帧";
-  document.getElementById("sampleMeta").textContent = "（随机抽 " + DATA.sample.length + " 帧）";
+    " · 全量 " + DATA.corpus.frames + " 帧 · 人工样本 " + DATA.sample.length + " 帧" +
+    " · 本批重点：属性↑数字 / 队友名字";
+  document.getElementById("sampleMeta").textContent =
+    "（随机抽 " + DATA.sample.length + " 帧 · 属性↑非零 " + gainFrames +
+    " · 名字≥2 " + nameFrames + "）";
 }
 
 function summary() {
@@ -173,7 +178,19 @@ function attrsBox(f) {
     return `<div class="attr-line"><span class="name">${esc(name)}</span><span class="val">${esc(val)}</span></div>`;
   }).join("");
   const gain = f.gains ? `<div class="small muted" style="margin-top:4px">训练增量：主 +${esc(f.gains[0])} / 副 +${esc(f.gains[1])}</div>` : "";
-  return `<div class="box"><h3>六维属性</h3>${lines}${gain}</div>`;
+  return `<div class="box"><h3>六维当前值</h3>${lines}${gain}</div>`;
+}
+
+function gainsBox(f) {
+  const g = f.gains_all;
+  if (!g) return `<div class="box"><h3>训练属性↑（面板红字）</h3><div class="small muted">未读到</div></div>`;
+  const lines = SUBJECTS.map(name => {
+    const v = g[name];
+    const main = f.subject === name;
+    const cls = v == null ? "miss" : (v ? "" : "muted");
+    return `<div class="attr-line"><span class="name">${esc(name)}${main ? "（当前）" : ""}</span><span class="val ${cls}">${v == null ? "—" : "+" + v}</span></div>`;
+  }).join("");
+  return `<div class="box"><h3>训练属性↑（面板红字）</h3>${lines}</div>`;
 }
 
 function iconsBox(f) {
@@ -227,6 +244,7 @@ function card(f, n) {
     <div class="body">
       <div class="kv">
         ${attrsBox(f)}
+        ${gainsBox(f)}
         ${failBox(f)}
         ${iconsBox(f)}
         ${namesBox(f)}
