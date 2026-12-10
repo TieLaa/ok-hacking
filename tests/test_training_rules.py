@@ -1555,6 +1555,24 @@ class EventRules(unittest.TestCase):
         self.assertFalse(task.handle_event_choice(texts))          # 但这是关卡页
         self.assertEqual(task.actions, [])
 
+    def test_option_with_price_in_parens_still_an_option(self):
+        """2026-12-10 实跑：二选一「让我接着玩吧(消耗10零用钱) / 再也不玩了」。
+
+        带数字的那条被 `[0-9%]` 判据整条排掉 → 只剩 1 项 → 两条判据都认不出选项，
+        `handle_dialog_continue` 一直点右上「跳过」（灰的），再看门狗兜底点屏幕中间，
+        正好压中**第二个**选项（logs/1210-134513_接手/debug/1210-134754_noresp3s）。
+        括号里是价格/消耗，不是选项正文 —— 判数字前先剥掉。
+        """
+        texts = [
+            box(1724, 121, "跳过", 85, 49),
+            box(608, 399, "让我接着玩吧(消耗10零用钱)", 698, 67),
+            box(823, 539, "再也不玩了", 266, 64),
+        ]
+        task = FakeTask(texts)
+        self.assertEqual(len(task.choice_candidates(texts)), 2)
+        self.assertTrue(task.handle_event_choice(texts))
+        self.assertEqual(task.actions[-1][1], "让我接着玩吧(消耗10零用钱)")
+
     def test_equal_length_pair_not_swallowed_by_signs(self):
         """2026-12-10 实跑：事件二选一「答应她们 / 拒绝她们」两条等长。
 

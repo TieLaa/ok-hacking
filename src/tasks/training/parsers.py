@@ -3546,6 +3546,23 @@ class TrainingParsersMixin:
         self.log_debug(f"技能卡{idx + 1} 暖色 {ratio:.2f} G均值 {mean_g:.0f}")
         return 3 if mean_g < 185 else 2
 
+    # 选项文字里括号包的附加信息（「(消耗10零用钱)」/「（消耗20精力）」）。
+    # 价格/消耗写在括号里，不算选项正文 —— 判数字之前先剥掉。
+    _OPTION_PAREN_RE = re.compile(r"[（(【\[][^）)】\]]*[）)】\]]")
+
+    @classmethod
+    def _option_body(cls, name):
+        """去掉选项名里括号包的那一段，数字判据只看剩下的正文。
+
+        2026-12-10 实跑（`logs/1210-134513_接手/debug/1210-134754_noresp3s`）：
+        角色事件二选一「让我接着玩吧(消耗10零用钱) / 再也不玩了」，带数字的那条
+        被 `[0-9%]` 整条排掉，只剩 1 项 → 两条判据都认不出选项 →
+        `handle_dialog_continue` 一直点右上「跳过」，兜底点屏幕中间正好压中
+        **第二个**选项（用户看到的就是这个）。
+        剥括号后 455 帧存证里只有这一页的 2 帧结论变化，没有别的页面受影响。
+        """
+        return cls._OPTION_PAREN_RE.sub("", name)
+
     def choice_candidates(self, texts):
         """屏幕中部的竖向选项候选（事件 / 对话三选一），按 y 从下到上排序。
 
@@ -3561,7 +3578,7 @@ class TrainingParsersMixin:
             s = t.name.strip()
             if s in ui or s in labels.WEEKEND_PLACES or self.is_decor(s):
                 continue
-            if re.search(r"[0-9%]", s):
+            if re.search(r"[0-9%]", self._option_body(s)):
                 continue
             cx = (t.x + t.width / 2) / self.width
             cy = (t.y + t.height / 2) / self.height
@@ -3636,7 +3653,7 @@ class TrainingParsersMixin:
             s = t.name.strip()
             if s in ui or s in labels.WEEKEND_PLACES or self.is_decor(s):
                 continue
-            if re.search(r"[0-9%]", s) or not (2 <= len(s) <= 30):
+            if re.search(r"[0-9%]", self._option_body(s)) or not (2 <= len(s) <= 30):
                 continue
             # 学校名「北空之丘女子高校」是主界面的标题，永远不是选项
             # （choice_candidates 早就有这条，这里补上）。
