@@ -2173,8 +2173,9 @@ class TrainingParsersMixin:
         # 点完取一帧（F2，t≈0.15）：**面板增量、失败率都读这一帧**。
         # 2026-11-17 用户口径：0.1 秒时横幅偶尔还没画出来（实测差 0.05 秒），
         # 0.15 刚好；不再等 0.4 秒、也不再连读两拍确认（F3 取消）。
+        # 2026-12-10：徽章比横幅更慢，主 0 时由 `read_panel_gains_settled` 换帧重读。
         self.next_frame()
-        gains = self.read_panel_gains(self._ocr_region("attr_gains"), name)
+        gains = self.read_panel_gains_settled(name)
         texts = self._ocr_region()
         self.log_debug(f"场上角色名：{self.scene_names(texts)}")
         self.dump_subject_frame(name, texts)
@@ -2762,6 +2763,24 @@ class TrainingParsersMixin:
                 value = text_gains.get(name, 0)
             out[name] = value if value >= PANEL_GAIN_MIN else 0
         return out
+
+    def read_panel_gains_settled(self, subject, tries=3):
+        """读预览增量；主增量读成 0 就换帧重读（预览徽章比横幅画得慢）。
+
+        2026-12-10 三拍实拍：点完 0.15 秒，副行红字 `+12` 已经在，主行金 `⇈+14`
+        还没出现（11:00 体能、12:20 意识、12:25 防守都这样）；整页还在滑入时
+        两行都没有。被选中的科目必然有主增量（游戏最低 +4），所以主 0 只可能是
+        没渲染完 —— 这不是该信的读数，换帧重读到出现为止。
+        """
+        gains = None
+        for attempt in range(tries):
+            if attempt:
+                self.next_frame()
+            gains = self.read_panel_gains(self._ocr_region("attr_gains"),
+                                          subject)
+            if gains is None or gains[0]:
+                break
+        return gains
 
     def read_panel_gains(self, texts, subject):
         """读六维面板上的「训练后增量」（`+N`），返回 `(主, 副)`。

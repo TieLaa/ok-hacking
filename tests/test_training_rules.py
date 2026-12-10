@@ -1870,6 +1870,39 @@ class PanelGainImage(unittest.TestCase):
         self.assertEqual(out.get("运控"), 0)
 
 
+class PanelGainSettle(unittest.TestCase):
+    """主增量 0 = 预览徽章还没画完 → 换帧重读到出现（2026-12-10）。"""
+
+    @staticmethod
+    def _task(seq):
+        task = image_task(np.zeros((823, 1463, 3), dtype=np.uint8))
+        calls = []
+
+        def fake(texts, subject=None):
+            calls.append(subject)
+            return seq[min(len(calls), len(seq)) - 1]
+
+        task._ocr_region = lambda *a, **k: []
+        task.next_frame = lambda: None
+        task.read_panel_gains = fake
+        return task, calls
+
+    def test_retries_until_main_gain_renders(self):
+        task, calls = self._task([(0, 7), (0, 7), (14, 7)])
+        self.assertEqual(task.read_panel_gains_settled("防守"), (14, 7))
+        self.assertEqual(len(calls), 3)
+
+    def test_no_retry_when_main_gain_present(self):
+        task, calls = self._task([(20, 10), (0, 0)])
+        self.assertEqual(task.read_panel_gains_settled("防守"), (20, 10))
+        self.assertEqual(len(calls), 1)
+
+    def test_gives_up_after_tries(self):
+        task, calls = self._task([(0, 12)])
+        self.assertEqual(task.read_panel_gains_settled("防守"), (0, 12))
+        self.assertEqual(len(calls), 3)
+
+
 class EquipmentCounting(unittest.TestCase):
     """器材卡按 x 聚类：MAX 卡的深色胶囊底不能再算一张。"""
 
