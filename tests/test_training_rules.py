@@ -1828,6 +1828,34 @@ class PanelGainImage(unittest.TestCase):
         self.assertEqual(out.get("防守"), 12)
         self.assertEqual(out.get("投射"), 10)
 
+    def test_tineng_two_digit_gain(self):
+        """体能两字增量 +14 不能被 0.02 右缘裁成 +1（2026-12-10 实拍 主报 0）。"""
+        if cv2 is None:
+            self.skipTest("没有 cv2")
+        path = os.path.join(ROOT, "tests", "fixtures", "panel_tineng_14.png")
+        crop = cv2.imdecode(np.fromfile(path, dtype=np.uint8), cv2.IMREAD_COLOR)
+        self.assertIsNotNone(crop)
+        frame = np.zeros((823, 1463, 3), dtype=np.uint8)
+        x, y = int(0.03 * 1463), int(0.66 * 823)
+        frame[y:y + crop.shape[0], x:x + crop.shape[1]] = crop
+        out = image_task(frame).panel_gains_all([])
+        self.assertEqual(out.get("体能"), 14)
+
+    def test_tineng_gain_beside_fail_rate_pill(self):
+        """体能 +6 紧挨失败率药丸：要读全增量，也不能把 0% 的 0 粘成 +60。"""
+        if cv2 is None:
+            self.skipTest("没有 cv2")
+        path = os.path.join(ROOT, "tests", "fixtures",
+                            "panel_tineng_6_pill.png")
+        crop = cv2.imdecode(np.fromfile(path, dtype=np.uint8), cv2.IMREAD_COLOR)
+        self.assertIsNotNone(crop)
+        frame = np.zeros((823, 1463, 3), dtype=np.uint8)
+        x, y = int(0.03 * 1463), int(0.66 * 823)
+        frame[y:y + crop.shape[0], x:x + crop.shape[1]] = crop
+        out = image_task(frame).panel_gains_all([])
+        self.assertEqual(out.get("体能"), 6)
+        self.assertEqual(out.get("意识"), 25)
+
     def test_decoration_plus2_dropped(self):
         """面板上的 +2 是评级/装饰，不是训练增量（游戏最低 +4）。"""
         if cv2 is None:
