@@ -7759,6 +7759,19 @@ class FishingGroundSettle(unittest.TestCase):
         self.assertIn("click", names)
         self.assertIn("click_box", names)
 
+    def test_waits_while_card_is_sliding(self):
+        """卡片纵向滑入：y 每拍在变就继续等，停稳后才点（2026-12-10 14:51 实跑）。"""
+        task = FakeTask(list(self.TEXTS))
+        task.handle_fishing_ground(task._texts)        # 第一拍只记位置
+        task.actions.clear()
+        sliding = [t if t.name != "专业的钓鱼场"
+                   else box(980, 340, "专业的钓鱼场", 240, 60)
+                   for t in self.TEXTS]
+        self.assertTrue(task.handle_fishing_ground(sliding))
+        self.assertEqual(task.actions, [])             # y 还在变 → 不点
+        self.assertTrue(task.handle_fishing_ground(sliding))
+        self.assertIn("click", [a[0] for a in task.actions])
+
 
 class FishingResultAdvance(unittest.TestCase):
     """2026-12-10 14:30 实跑：钓鱼成功结算页必须有自己的 handler。

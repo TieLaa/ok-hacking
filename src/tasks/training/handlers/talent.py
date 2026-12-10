@@ -247,7 +247,10 @@ class TalentHandlers:
     # 头一拍只观察、不点：这一页卡片是滑入的，第一拍点下去不生效
     # （2026-12-10 实跑三局，第一拍点卡 + 「确定」都白点，页面多出「请选择一个选项」）。
     # 和炒股页 `STOCK_SETTLE_TICKS` 同一套机制：靠跳过一整拍躲动画，不叠加 sleep。
-    GROUND_SETTLE_TICKS = 1
+    # 卡片滑入是纵向位移：连续两拍目标框 y/高度差 ≤ 4px 才算停稳。
+    # 2026-12-10 14:51 实跑：只「跳过一拍」时第二拍仍在动画里，点卡 + 确定都白点，
+    # 第三拍才成功；用位置稳定判断代替拍数，动画几拍就等几拍。
+    GROUND_ANCHOR_TOL_PX = 4
 
     def handle_fishing_ground(self, texts):
         """钓鱼场三选一：挑**买得起的最贵**那张，再点「确定」。
@@ -273,12 +276,6 @@ class TalentHandlers:
         cards = [t for t in texts if t.name.strip() in self.GROUND_NAMES]
         if self.exact_text(texts, ("请选择1个钓鱼场",)) is None and len(cards) < 2:
             return False
-
-        ticks = getattr(self, "_ground_ticks", 0) + 1
-        self._ground_ticks = ticks
-        if ticks <= self.GROUND_SETTLE_TICKS:
-            self.log_debug(f"钓鱼场：第 {ticks} 拍只观察（躲滑入）")
-            return True
 
         money = self.read_money(texts)
 
@@ -321,10 +318,22 @@ class TalentHandlers:
             # 点卡片中部而不是标题：标题贴着卡片上沿，点在边缘可能选不中
             y = int(target.y + target.height / 2 + self.height * 0.12)
             price = readings.get(pick_i)
+            anchor = (label, int(target.y), int(target.height))
         else:
             label = "最右卡（卡名没认出）"
             price = None
             x, y = int(self.width * 0.81), int(self.height * 0.45)
+            anchor = (label, y, 0)
+
+        # 头一拍只记位置、不点：卡片还在滑入时点下去不生效，紧接着「确定」也白点。
+        # 位置与上一拍一致（容差 GROUND_ANCHOR_TOL_PX）才认为动画结束，可以点。
+        prev = getattr(self, "_ground_anchor", None)
+        self._ground_anchor = anchor
+        if (prev is None or prev[0] != anchor[0]
+                or abs(prev[1] - anchor[1]) > self.GROUND_ANCHOR_TOL_PX
+                or abs(prev[2] - anchor[2]) > self.GROUND_ANCHOR_TOL_PX):
+            self.log_debug(f"钓鱼场：卡片还在滑入（y={anchor[1]}）→ 等它停")
+            return True
 
         self.click(x, y, after_sleep=0.45)
         self.log_info(f"钓鱼场：零用钱 {money}｜选「{label}」"
