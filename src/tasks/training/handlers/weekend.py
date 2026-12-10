@@ -423,12 +423,36 @@ class WeekendHandlers:
         target = next((t for t in self.texts_in_region(texts, "top_right")
                        if (t.name or "").strip().upper() in ("X", "×")), None)
         if target is not None:
-            self.click_box(target, after_sleep=0.8)
+            x, y = self._x_click_point(target)
+            self.click(x, y, after_sleep=0.8)
         else:
             x, y = shop.EXIT_COORDS
             self.log_warning(f"商店：没读到右上角 X → 按实测坐标 ({x}, {y}) 关店")
             self.click(int(self.width * x), int(self.height * y), after_sleep=0.8)
         self.log_info("商店：关闭")
+
+    def _x_click_point(self, target):
+        """X 框 → 点击点：框内**暗色墨迹的质心**，算不出来退回框中心。
+
+        OCR 框的左右留白不对称（2026-12-10 实拍框 (1344,120,26,27)：X 墨迹
+        x 1347..1369，框中心 1357、叉号中心 1359；1920 截图框中心偏左 8px），
+        点框中心会略微偏左，点墨迹质心才是叉号正中。
+        """
+        x0, y0 = int(target.x), int(target.y)
+        x1, y1 = x0 + int(target.width), y0 + int(target.height)
+        center = (int((x0 + x1) / 2), int((y0 + y1) / 2))
+        frame = getattr(self, "frame", None)
+        if frame is None:
+            return center
+        x0, y0 = max(0, x0), max(0, y0)
+        x1, y1 = min(frame.shape[1], x1), min(frame.shape[0], y1)
+        roi = frame[y0:y1, x0:x1]
+        if roi.size == 0:
+            return center
+        ys, xs = (roi.max(axis=2) < 120).nonzero()
+        if len(xs) < 20:                 # 暗像素太少 = 没读到字形，不采信
+            return center
+        return int(x0 + xs.mean()), int(y0 + ys.mean())
 
     @staticmethod
     def _gacha_prices_ready(cards):

@@ -8192,12 +8192,15 @@ class PurchaseRules(unittest.TestCase):
         title, _ = task.shop_select({"name": "老板的馈赠+", "x": 400, "y": 300})
         self.assertIsNone(title)
 
-    def test_close_shop_clicks_the_real_x_center(self):
-        """读到右上角 X 就点它框中心；不再「往下压 10% 框高」。"""
+    def test_close_shop_clicks_x_ink_center_not_box_center(self):
+        """OCR 框左右留白不对称 → 点框内墨迹质心（框中心会偏左一两个像素）。"""
         task, texts = self._shop([("精力饮料", 30)])
         texts.append(box(1344, 120, "X", 26, 27))
+        frame = np.full((1080, 1920, 3), 255, dtype=np.uint8)
+        frame[126:141, 1356:1367] = (40, 40, 40)     # 墨迹在框内偏右
+        task._executor.frame = frame
         task.close_shop(texts)
-        self.assertEqual(task.actions[-1], ("click_box", "X", 1357, 133))
+        self.assertEqual(task.actions[-1], ("click", 1361, 133))
 
     def test_close_shop_fallback_is_measured_x_center(self):
         """2026-12-10 实跑：关店那拍 OCR 漏读 X → 兜底必须落在真 X 上。
