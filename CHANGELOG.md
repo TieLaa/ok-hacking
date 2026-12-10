@@ -10,6 +10,18 @@ lists the entries of **every** version between the installed one and the target.
 ## v0.3.1
 
 - Re-quantified the training subject weighting algorithm to better match actual gains.
+- Subject scoring now uses `preview main + secondary (equipment included) × (1 + 0.18 × people + 0.25 × frame bonus) + 22 (manager present)`; preferred attributes are uniformly ×1.1, and the old +0.5 fallback is gone.
+- Subject candidates are now "any one of teammate / gold frame / color frame"; the gold-frame check sits on the button edge so it no longer appears and disappears, and color/gold are checked before teammate icons.
+- Preview gains: main gain no longer reads as 0, stamina main gain and +8 secondary gains are no longer lost; failure rate 0% no longer reads as 9%.
+- Subject timeline follows the new formula, lists only the weights that actually applied, and moves the marker to the end of the row.
+- Dice-roll event is handled as two pages (roll page / result page); target value and rolled number are no longer treated as fixed coordinates.
+- Emergency two-choice and priced two-choice events now pick the first option instead of stalling.
+- Fishing events no longer stall on the settlement page; the first card pick waits for the slide-in to settle.
+- Favor-level popup clicks the "tap anywhere to continue" text instead of spamming background text and stopping the task.
+- "Tap screen to continue" transitions retry per page and only count adjacent ticks, so long-separated popups no longer cause a false stop.
+- Stuck takeover no longer taps the screen center, avoiding accidental selection of the second option.
+- Closing the shop now targets the X ink center, and falls back to the measured position when X is unreadable.
+- On Hyakumegami's Saturday extra-training page with no stamina, the script goes to the outing map instead of repeatedly tapping training; a run can also start without a specified captain and keep going until the target score.
 
 ## v0.3.0
 
