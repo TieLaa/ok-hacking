@@ -176,7 +176,9 @@ class TrainingFlowMixin:
             if not self.advance_queue_after_round():
                 return True
             if runs >= max_runs:
-                goal = "目标分" if len(self._queue.items) == 1 else "全部目标"
+                queue = getattr(self, "_queue", None)
+                goal = ("目标分" if queue is None or len(queue.items) == 1
+                        else "全部目标")
                 self.log_error(f"连跑 {runs} 局仍未达成{goal}（最大局数 {max_runs}）→ 停止",
                                notify=True)
                 return False
@@ -733,7 +735,14 @@ class TrainingFlowMixin:
         """
         queue = getattr(self, "_queue", None)
         if queue is None:
-            return False                       # 单队长模式：跑完就结束
+            # 接手一局进行中的训练（没经过训练核心选队长）时没有队长/队列：
+            # 勾了「刷到目标分」就再开一局，下一局在训练核心页认出游戏恢复的
+            # 队长后再补建队列（2026-12-10）；没勾仍是单队长模式，跑完即停。
+            if not self.config.get("刷到目标分"):
+                return False
+            self.log_info("接手局没有队长/队列 → 再开一局，下一局在选队长页认队长",
+                          notify=True)
+            return True
         # 用户 2026-11-11 口径：一局结束读一次「刷到目标分」——
         # 中途取消 = 这局跑完就停，不再开新局。只在结束判定读，不碰开局。
         if not self.config.get("刷到目标分"):

@@ -10629,6 +10629,19 @@ class TrainingCaptainAdoption(unittest.TestCase):
         self.assertFalse(task.advance_queue_after_round())
         self.assertIsNone(task._queue)
 
+    def test_handover_round_without_queue_continues_when_score_stop(self):
+        """接手一局进行中的训练：这局没经过选队长页、没有队列，
+        勾了刷分就再开一局，下一局在训练核心页认队长（2026-12-10）。"""
+        task = self._fake(captain="", score_stop=True, target=9500)
+        self.assertIsNone(task._queue)
+        self.assertTrue(task.advance_queue_after_round())
+
+    def test_handover_round_without_queue_stops_without_score_stop(self):
+        """没勾刷分 → 仍是单队长模式，接手这局跑完就停。"""
+        task = self._fake(captain="", score_stop=False, target=9500)
+        self.assertIsNone(task._queue)
+        self.assertFalse(task.advance_queue_after_round())
+
 
 class MonitorButtonActions(unittest.TestCase):
     """监控页两栏按钮的**动作**（不只是文案）—— 用户 2026-11-01/02 口径。
