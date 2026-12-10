@@ -6723,6 +6723,19 @@ class StylePlanRules(unittest.TestCase):
         self.assertTrue(any("意识" in d and "没读到基数" in d for d in details),
                         details)
 
+    def test_current_selected_retries_until_main_gain_renders(self):
+        """当前已选的科目也不能把「徽章还没画出来」当成主 0（2026-12-10 实拍）。
+
+        进科目页第一拍只读得到副行 `+19`，主行金 `⇈` 还没出现 → 旧代码把投射
+        记成 主0+副19=19，少了一半基数。
+        """
+        task = self._subject_page_task({"投射": 0, "意识": 0})
+        task.find_teammate_icons = lambda *a, **k: [(1820, 300), (1820, 420)]
+        seq = [(0, 19), (22, 19)]
+        task.read_panel_gains = lambda texts, subject=None: seq.pop(0)
+        self.assertTrue(task.handle_subject_select(task._texts))
+        self.assertTrue(any("主22+副19=41" in m for m in task.logs), task.logs)
+
     def test_priority_tilt_applies_on_both_paths(self):
         """优先属性两条路径都乘最终分 ×1.1。"""
         from unittest import mock

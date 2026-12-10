@@ -616,7 +616,9 @@ class TrainingHandlers:
             # 当前科目不用点，面板本来就显示着它的增量 —— 也读出来参与排名。
             # 不读的话它永远没有基数，预览再好也进不了 with_base（2026-11-17 实跑：
             # 投射 3 队友 + 2 器材 = 5.0，却被排除，最后选了一个 3.0 的科目）。
-            base = self.read_panel_gains(texts, current)
+            # 2026-12-10：进页第一拍主行金 ⇈ 徽章还没出现（实拍投射 主0+副19），
+            # 和探测一样换成「主 0 就换帧重读」。
+            base = self.read_panel_gains_settled(current)
             if base is not None and (base[0] + base[1]) > 0:
                 results[current]["base_main"], results[current]["base_sub"] = base
                 self.dump_panel_crop(current)
