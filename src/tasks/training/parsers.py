@@ -3577,6 +3577,12 @@ class TrainingParsersMixin:
                 continue
             if re.search(r"(高校|公学|中学|大学|学校)$", s):
                 continue
+            # 选项名是中文短名词；纯拉丁字母是背景招牌。
+            # 2026-12-10 实拍 `1210-125208_接手/unknown/1210-125338_unknown_s96`：
+            # 杯子上的 TEA / SODA 和真选项「答应她们 / 拒绝她们」各成一组，
+            # 平票时 max() 取了靠上那组 → 居中校验差 0.069 超限 → 整页没人认领。
+            if not any("\u4e00" <= ch <= "\u9fff" for ch in s):
+                continue
             # 选项是普通字号；「备战 / 东部大赛」这种大标题/大按钮不算。
             if t.height > self.height * 0.08:
                 continue

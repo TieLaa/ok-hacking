@@ -1555,6 +1555,29 @@ class EventRules(unittest.TestCase):
         self.assertFalse(task.handle_event_choice(texts))          # 但这是关卡页
         self.assertEqual(task.actions, [])
 
+    def test_equal_length_pair_not_swallowed_by_signs(self):
+        """2026-12-10 实跑：事件二选一「答应她们 / 拒绝她们」两条等长。
+
+        两个独立成因叠在一起：
+        1. 等长（左边缘差 2px、宽差 5px）→ `options_not_paragraph` 判成段落；
+        2. 杯子上的 TEA / SODA 也是短文本、同形态各成一组，平票时抢走真选项组，
+           居中差 0.069 > 0.06 → `handle_event_choice` 放弃 → 全表没人认领。
+        存证：logs/1210-125208_接手/unknown/1210-125338_unknown_s96。
+        坐标按该帧 1463x823 归一化后放到 1920x1080。
+        """
+        texts = [
+            box(1724, 121, "跳过", 85, 49),
+            box(597, 181, "C+", 39, 22),
+            box(542, 270, "TEA", 38, 24),
+            box(668, 273, "SODA", 49, 24),
+            box(847, 399, "答应她们", 227, 67),
+            box(849, 541, "拒绝她们", 221, 63),
+        ]
+        task = FakeTask(texts)
+        self.assertEqual(task.options_not_paragraph(texts), [])     # 等长 → 当段落
+        self.assertTrue(task.handle_event_choice(texts))
+        self.assertEqual(task.actions[-1][1], "答应她们")           # 先选第一个
+
     def test_choice_candidates_ignore_big_titles(self):
         """训练入口页的「备战 / 东部大赛」是大标题，不能当成竖向选项。"""
         texts = [
