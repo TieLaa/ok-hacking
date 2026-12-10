@@ -2947,13 +2947,14 @@ class DivinationEvent(unittest.TestCase):
 class TrpgDiceEvent(unittest.TestCase):
     """天赋「跑团」（羽濑川湊）丢骰子事件（2026-12-10 实跑，logs/1210-132629_接手）。
 
-    两页：投掷页「目标点数 5 / 投掷」+ 结果页「成功 / 目标点数 5 / 掷出的点数 / 确定」。
+    两页：投掷页「目标点数 / 投掷」+ 结果页「成功 / 目标点数 / 掷出的点数 / 确定」。
+    目标值、掷出的点数每局都不同（夹具里故意用 7 / 13），判据不看数字。
     存档帧 1463x823，坐标归一化后放到 1920x1080。
     """
 
     def test_roll_page_clicks_roll(self):
         texts = [box(870, 316, "目标点数", 181, 54),
-                 box(932, 378, "5", 50, 73),
+                 box(932, 378, "7", 50, 73),
                  box(907, 933, "投掷", 98, 54)]
         task = FakeTask(texts)
         self.assertTrue(task.handle_trpg_dice(texts))
@@ -2967,7 +2968,7 @@ class TrpgDiceEvent(unittest.TestCase):
         """
         texts = [box(809, 173, "成功", 299, 186),
                  box(885, 338, "目标点数", 152, 45),
-                 box(942, 387, "5", 29, 50),
+                 box(942, 387, "7", 29, 50),
                  box(893, 497, "13", 126, 112),
                  box(726, 706, "虽然有些困难，但还是成功了！", 560, 51),
                  box(907, 932, "确定", 98, 54)]
