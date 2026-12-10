@@ -4,9 +4,11 @@
 改动前这里复制了一份 ring_ratio，还因为 `os.path.join(ROOT, basename)` 把目录
 丢掉，1242 个存证帧一个都没读进来，一直打印「全部通过 ✓」—— 判据漂了也没人拦。
 
-判据背景（2026-12-10 用户报「运控无框无队友还被列入备选」）：旧环带比按钮大，
-越出去的那两条边吃到体育馆阳光地板 RGB≈(254,208,135)，无框行拿到 0.319。
-现在环带贴按钮外侧，且上下两条边都要亮。人工核对过的期望值见 `CASES`。
+判据背景（2026-12-10 二次修订，用户报「防守的金框没有被识别」）：框边在行中心
+cy-55 / cy+45，旧窗口 ±36~42px 量的是按钮内部的高光/发光，跟着动画抖（同一行同一分钟
+0.000~0.372），上下横边又会被邻居行冒充。现在量「行中心 ±0.02h 窄带里左右两条边是否
+同时亮」的行占比 + 金黄横向跨度。人工看图核对过的期望值见 `CASES`，标注帧放在
+`tests/fixtures/gold_border/`（不会被 retention 删）。
 
 跑法：
     .venv\\Scripts\\python.exe tools\\check_gold_border.py
@@ -31,18 +33,38 @@ from tools._logdirs import evidence_dirs  # noqa: E402
 LINE = re.compile(r"^(.*)\t\((\d+),(\d+),(\d+),(\d+)\)$")
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LOGS = os.path.join(ROOT, "logs")
+FIXTURES = os.path.join(ROOT, "tests", "fixtures", "gold_border")
 SUBJ = ("投射", "弹跳", "防守", "体能", "运控", "意识")
 
-# (帧文件名, 科目) -> 是不是金框。2026-12-10 人工看图核对：
-#   1207-140458_subject66：投射、防守 带真金环；另外四行没有；
-#   1210-114615_candidate11：运控 无框无队友（阳光地板误判现场），整页都无框。
+# (帧文件名, 科目) -> 是不是金框。2026-12-10 二次修订后人工看图核对：
+#   1210-145117_subject40：只有「防守」带真金框（用户报「防守的金框没有被识别」那一局，
+#       14:52:12 那拍判无框，前后 3 秒的帧里框一直在）；
+#   1210-145252_subject45：同一局里框转到「投射」（训练后器材经验清空又点亮别的科）；
+#   1210-121742_candidate00：投射、防守两行同时有框，夹在中间的「弹跳」没有（旧判据在这里误报）；
+#   1210-114615_candidate11：阳光地板误判现场，整页都无框。
+#
+# 这四帧和 OCR 文本都拷进了 tests/fixtures/gold_border/ —— **别再只指 logs/**：
+# 上次 CASES 指的 1207-140458_subject66 被 retention 删掉，回归改报「样本帧不在」，
+# 等于没跑。
 CASES = {
-    ("1207-140458_subject66", "投射"): True,
-    ("1207-140458_subject66", "防守"): True,
-    ("1207-140458_subject66", "弹跳"): False,
-    ("1207-140458_subject66", "体能"): False,
-    ("1207-140458_subject66", "运控"): False,
-    ("1207-140458_subject66", "意识"): False,
+    ("1210-145117_subject40", "投射"): False,
+    ("1210-145117_subject40", "弹跳"): False,
+    ("1210-145117_subject40", "防守"): True,
+    ("1210-145117_subject40", "体能"): False,
+    ("1210-145117_subject40", "运控"): False,
+    ("1210-145117_subject40", "意识"): False,
+    ("1210-145252_subject45", "投射"): True,
+    ("1210-145252_subject45", "弹跳"): False,
+    ("1210-145252_subject45", "防守"): False,
+    ("1210-145252_subject45", "体能"): False,
+    ("1210-145252_subject45", "运控"): False,
+    ("1210-145252_subject45", "意识"): False,
+    ("1210-121742_candidate00", "投射"): True,
+    ("1210-121742_candidate00", "弹跳"): False,
+    ("1210-121742_candidate00", "防守"): True,
+    ("1210-121742_candidate00", "体能"): False,
+    ("1210-121742_candidate00", "运控"): False,
+    ("1210-121742_candidate00", "意识"): False,
     ("1210-114615_candidate11", "投射"): False,
     ("1210-114615_candidate11", "弹跳"): False,
     ("1210-114615_candidate11", "防守"): False,
@@ -83,6 +105,7 @@ def main():
     files = sorted(p for base in evidence_dirs(LOGS, ("debug",))
                    for pat in ("*subject*.txt", "*candidate*.txt")
                    for p in glob.glob(os.path.join(base, pat)))
+    files += sorted(glob.glob(os.path.join(FIXTURES, "*.txt")))
     if not files:
         print(f"跳过：没找到科目页存证帧（扫过 {LOGS} 下的 debug/）")
         return 0

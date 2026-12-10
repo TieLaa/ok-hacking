@@ -836,7 +836,7 @@ class TrainingHandlers:
                     elif n in candidates:
                         cond = "候选（预览未读到）"
                     else:
-                        cond = "未入候选（无小人）"
+                        cond = "未入候选（无小人无框）"
                     rows.append((n, f"<—> {n} -> {cond}{suffix}"))
                 else:
                     base = (r.get("base_main") or 0) + (r.get("base_sub") or 0)
