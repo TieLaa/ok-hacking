@@ -12,10 +12,12 @@ from src.tasks.ui import labels
 
 class TrainingScoringMixin:
 
-    # 科目预览打分权重已进策略参数表（`strategy/params.json` 的 `scoring`）：
-    # 队友 / 装备 / 经理 / 金框 / 彩框。排序理由和实测依据见那里的 `_doc`。
-    # 关键口径：**金框/彩框指训练科目按钮外面那一圈**，不是底部预览区的器材卡
-    # （按卡上的金框算会和「装备」重复计分）。
+    # 选科评分（2026-12-10 用户口径）：**不再分维归一化**，直接算期望点数。
+    #   score = 基数(预览主+副，已含器材) × (1 + e·人 + c·p) + 经理帮助
+    #   - 人 = 队友 + 经理 + 队长；表情随机，只按在场人数算，不读具体表情；
+    #   - p = 彩框 1 / 金框 0.5 / 无框 0（同一件器材的暴击，只差触发率）；
+    #   - 器材值已经写在预览主+副里，不单列；经理只有 1 个，帮助直接加 22。
+    # 常量在 `strategy/params.json` 的 `scoring`；旧的 five-weight 只给兜底用。
     @classmethod
     def _weights(cls):
         return params.scoring
@@ -26,12 +28,50 @@ class TrainingScoringMixin:
                 "gold": 0, "crit": False, "color": 0, "manager_crit": 0}
 
     @classmethod
-    def subject_score(cls, r):
-        """按权重算总分（全部是正分，直接排序）。
+    def subject_factors(cls, r):
+        """(人数, 暴击率, 表情乘数, 暴击乘数)；主评分和日志共用这一份口径。"""
+        w = cls._weights()
+        n = (r.get("mates") or 0) + (r.get("manager") or 0) + 1
+        p = (w["crit_chance_color"] if r.get("crit")
+             else w["crit_chance_gold"] if r.get("gold") else 0.0)
+        return n, p, 1 + w["expr_per_mate"] * n, 1 + w["crit_gain"] * p
 
-        只算预览的五项权重（队友/器材/经理/金框/彩框），**不含**面板增量、
-        不做归一化、也不乘优先属性的 1.1（2026-12-09：旧的 `+0.5` 已删，
-        优先属性改在最终分上 ×`PRIORITY_GAIN_FACTOR`）。
+    @classmethod
+    def subject_value(cls, r, base):
+        """选科主评分（2026-12-10 用户口径）。
+
+        `base` = 预览主+副（已经含器材，见用户 2026-12-10 的六张实拍）。
+        先按一阶式 `基数 × (1 + e·人 + c·p)` 算，再按经理帮助加点；
+        不乘优先属性的 1.1（那一步由调用方 `priority_tilt` 做）。
+        """
+        w = cls._weights()
+        n, p, _expr, _crit = cls.subject_factors(r)
+        value = base * (1 + w["expr_per_mate"] * n + w["crit_gain"] * p)
+        if r.get("manager"):
+            value += w["manager_help"]
+        return value
+
+    @classmethod
+    def subject_value_text(cls, r, base):
+        """监控页「选科」行的人话展开：主M+副S=基数 ×系数（人N·框） [+22经理]。"""
+        w = cls._weights()
+        n, p, _expr, _crit = cls.subject_factors(r)
+        mult = 1 + w["expr_per_mate"] * n + w["crit_gain"] * p
+        main, sub = r.get("base_main"), r.get("base_sub")
+        ring = "彩框" if r.get("crit") else "金框" if r.get("gold") else "无框"
+        text = (f"主{main if main is not None else '?'}"
+                f"+副{sub if sub is not None else '?'}={base}"
+                f" ×{mult:.2f}（人{n}·{ring}）")
+        if r.get("manager"):
+            text += f" +{w['manager_help']:.0f}经理"
+        return text
+
+    @classmethod
+    def subject_score(cls, r):
+        """**兜底**：一个基数都没读到时用的旧五项权重（不参与正常选科）。
+
+        2026-12-10 起主路径改用 `subject_value`（器材已在基数、表情按人数、
+        金/彩只差概率）；这里保留给 `attributes.subject_priority` 的兜底排序。
         """
         if not r:
             return 0.0

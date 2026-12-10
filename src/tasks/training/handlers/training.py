@@ -526,14 +526,14 @@ class TrainingHandlers:
                    width=20, height=y2 - y1)
 
     def handle_subject_select(self, texts):
-        """训练科目页：先探测带队友小人的科目，再按「队友 + 装备 + 满经验暴击」选。
+        """训练科目页：探测候选科目，按「基数 × 表情 × 暴击 + 经理帮助」选。
 
         实机（2026-10-26）：
         - 每点一个科目，被选中的科目会移到右上「大按钮」位，其余按钮整体上移，
           所以**不能复用上一帧的坐标**，每次探测都要重新 OCR 找名字；
         - 预览界面会显示：场上角色名（队友）、底部 1~3 张器材卡、器材经验条；
-        - **器材满经验**：卡片底部变成「MAX」，整张卡和右上大按钮带彩虹边框，
-          训练时触发属性暴击 —— 这是最高优先级的加分项。
+        - **器材数值已经写在预览主+副里**（2026-12-10 六张实拍），所以基数维
+          直接读 `base_main + base_sub`；金框/彩框只差暴击触发率，不单列器材。
         """
         subjects = self.texts_in_region(texts, "subject_list")
         if self.match_text(subjects, labels.TRAINING_SUBJECTS) is None:
@@ -620,10 +620,12 @@ class TrainingHandlers:
             base_info = ""
             if r.get("base_main") is not None:
                 base_info = f"｜主{r['base_main']}+副{r['base_sub']}={r['base_main']+r['base_sub']}"
+            score_shown = self.subject_value(
+                r, (r.get("base_main") or 0) + (r.get("base_sub") or 0))
             self.log_info(
                 f"当前已选「{current}」：队友 {r['mates']}｜经理 {r['manager']}"
                 f"｜装备 {r['equip']}｜满经验 {r['full']}｜金框 {r['gold']}"
-                f"｜彩虹 {int(r['crit'])}｜得分 {self.subject_score(r):.2f}"
+                f"｜彩虹 {int(r['crit'])}｜评分 {score_shown:.1f}"
                 f"｜训练后精力 {r['after'] if r['after'] is not None else '?'}"
                 f"｜失败率 {r['fail'] if r['fail'] is not None else '?'}%"
                 f"{base_info}")
@@ -646,10 +648,12 @@ class TrainingHandlers:
             base_info = ""
             if r.get("base_main") is not None:
                 base_info = f"｜主{r['base_main']}+副{r['base_sub']}={r['base_main']+r['base_sub']}"
+            score_shown = self.subject_value(
+                r, (r.get("base_main") or 0) + (r.get("base_sub") or 0))
             self.log_info(
                 f"探测「{name}」：队友 {r['mates']}｜经理 {r['manager']}"
                 f"｜装备 {r['equip']}｜满经验 {r['full']}｜金框 {r['gold']}"
-                f"｜彩虹 {int(r['crit'])}｜得分 {self.subject_score(r):.2f}"
+                f"｜彩虹 {int(r['crit'])}｜评分 {score_shown:.1f}"
                 f"｜训练后精力 {r['after'] if r['after'] is not None else '?'}"
                 f"｜失败率 {r.get('fail') if r.get('fail') is not None else '?'}%"
                 f"{base_info}")
@@ -705,44 +709,21 @@ class TrainingHandlers:
                 self.exit_page(after_sleep=0.15)
                 return True
             pool = [current] if current in boxes else list(boxes)
-        # 两维归一化（用户 2026-11-16 设计）：
-        #   A. 基数维：`主+副`，按候选集 min-max 归一化（最差的 = 0，直接出局）；
-        #   B. 加成维：彩框 > 金框 > 有经理 > 人数，先排成名次再 min-max 归一化。
-        #   两者相乘取最大。各自归一化，避免「5 个队友 = 1 个彩框」这种量纲混用；
-        #   候选集变了分数会变，这是用户接受的（最差一档本来就是否决）。
-        # 基数维：除以**本次最大值**（0 = 真的 0 分，不是「今天最差」）——
-        # 用 min-max 会把最低项压成 0，那一项再怎么加成都是 0，等于直接出局。
-        def _ratio(values):
-            hi = max(values.values())
-            if hi <= 0:
-                return {n: 1.0 for n in values}
-            return {n: v / hi for n, v in values.items()}
-
+        # 选科评分（2026-12-10 用户口径）：**不再分维归一化**，直接算期望点数。
+        #   score = 基数(主+副，已含器材) × (1 + e·人 + c·p) + 经理帮助
+        #   - 人 = 队友 + 经理 + 队长；表情随机，只按在场人数算，不读具体表情；
+        #   - p = 彩框 1 / 金框 0.5 / 无框 0（同一件器材的暴击，只差触发率）；
+        #   - 器材值已经写在预览主+副里，不单列；经理只有 1 个，帮助直接加。
         with_base = [n for n in pool
                      if (results.get(n) or {}).get("base_main") is not None]
-        base_n, bonus_n = {}, {}
         if with_base:
-            gains = {}
-            for n in with_base:
-                r = results.get(n) or {}
-                gains[n] = (r.get("base_main") or 0) + (r.get("base_sub") or 0)
-            base_n = _ratio(gains)
-            # 加成维（2026-11-17 用户口径）：**不排名**，按旧权重的多维累加
-            # （队友/器材/经理/金框/彩框），再除以本次最大值折到 1~2。
-            # 真正全空（没队友没经理没器材没框）才是 0 → ×1.0；
-            # 最强的一档 → ×2.0，中间按绝对分线性分摊，不随候选集“被抬分”。
-            raw_bonus = {n: self.subject_score(results.get(n) or {}) for n in with_base}
-            hi_bonus = max(raw_bonus.values()) if raw_bonus else 0.0
-            bonus_n = {n: (1.0 + raw_bonus[n] / hi_bonus if hi_bonus > 0 else 1.0)
-                       for n in with_base}
             ranked = {}
             for n in with_base:
-                value = priority_tilt(n, base_n[n] * bonus_n[n])
-                ranked[n] = (value, gains[n], -boxes[n].y)
+                r = results[n]
+                base = (r.get("base_main") or 0) + (r.get("base_sub") or 0)
+                ranked[n] = priority_tilt(n, self.subject_value(r, base))
             self.log_debug("选科目打分：" + "、".join(
-                f"{n}{'*' if n in priority else ''}="
-                f"{gains[n]}(基数{base_n[n]:.2f}×加成{bonus_n[n]:.2f}"
-                f"{'×优先' + str(self.PRIORITY_GAIN_FACTOR) if n in priority else ''})"
+                f"{n}{'*' if n in priority else ''}={ranked[n]:.1f}"
                 for n in sorted(ranked, key=ranked.get, reverse=True)))
         else:
             ranked = {n: rank(n) for n in pool}
@@ -792,13 +773,13 @@ class TrainingHandlers:
         value = attr_values.get(name)
         cap = caps.get(name)
         gap = cap - value if cap is not None and value is not None else None
-        # 得分打的是**原始权重合计**（五项）；优先属性的 ×1.1 算在最终分上，
-        # 不在这里重复体现（2026-12-09：旧的 +0.5 已删）。
-        score_shown = self.subject_score(r)
+        # 评分 = 基数 × (1+0.18·人+0.25·p) + 经理帮助；优先属性 ×1.1 放在最终分上。
+        score_shown = self.subject_value(
+            r, (r.get("base_main") or 0) + (r.get("base_sub") or 0))
         self.log_info(
             f"选科目「{name}」（队友 {r['mates']}｜经理 {r['manager']}｜装备 {r['equip']}"
             f"｜满经验 {r['full']}｜金框 {r['gold']}｜彩虹 {int(r['crit'])}"
-            f"｜得分 {score_shown:.2f}"
+            f"｜评分 {score_shown:.1f}"
             f"｜当前值 {value if value is not None else '?'}"
             f"/{cap if cap is not None else '?'}"
             f"（缺口 {gap if gap is not None else '?'}）"
@@ -822,31 +803,20 @@ class TrainingHandlers:
             self.info_set("当前失败率", f"{chosen_fail}%")
         self.log_info(f"训练「{name}」（失败率 "
                       f"{chosen_fail if chosen_fail is not None else '?'}%）")
-        # 监控页「最近事件」：每个识别到的科目各写一条。
-        # 格式（用户 2026-12-10）：
-        #   <总分> [基数归一化] -> 主属性 +N & 副 +N | [加成归一化] -> 权重展开=合计
-        # 标记（★选中 / 优先 / 已减半 / 缺口不足）一律放行尾，行首对齐。
-        # 总分是实际参与排序的数：正常路径 = 基数×加成；兜底路径 = `subject_priority`
-        # 的排序分；两条路径的优先属性都乘在总分上（×1.1）。
-        w = params.scoring
+        # 监控页「最近事件」：每个识别到的科目各写一条（用户 2026-12-10）。
+        # 格式：<总分> 主M+副S=基数 ×系数（人N·框） [+22经理] 标记
+        # 总分是实际参与排序的数：有基数 = `subject_value`（优先属性再 ×1.1）；
+        # 一个基数都没读到时走兜底，写 `subject_priority` 的排序分。
         rows = []
         for n in boxes:
             r = results.get(n)
-            base_v, bonus_v = base_n.get(n), bonus_n.get(n)
-            has_base = base_v is not None
             key = ranked.get(n)
-            if has_base:
-                total = key[0] if key is not None else base_v * bonus_v
-            elif key is None:
-                total = None
-            else:
-                total = key[1] if len(key) == 4 else key[0]
             notes = []
             if n == name:
                 notes.append("★")
-            if n in priority and total is not None:
+            if n in priority and key is not None:
                 notes.append("优先")
-            if not has_base and n in with_team and not plain_order:
+            if not with_base and n in with_team and not plain_order:
                 if key is None:
                     notes.append("缺口不足，排除")
                 else:
@@ -855,46 +825,39 @@ class TrainingHandlers:
                             and cur_val >= soft_cap):
                         notes.append("已减半")
             suffix = ("  " + "  ".join(notes)) if notes else ""
-            head = f"<{total:.2f}>" if total is not None else "<—>"
-            if r is None:
-                if n == current:
-                    cond = "当前已选（没有探测数据）"
-                elif n in with_team:
-                    cond = "候选（预览未读到）"
-                elif n in ring_hit:
-                    cond = "未入候选（圈亮但没认到小人）"
+            if key is None:
+                if r is None:
+                    if n == current:
+                        cond = "当前已选（没有探测数据）"
+                    elif n in with_team:
+                        cond = "候选（预览未读到）"
+                    elif n in ring_hit:
+                        cond = "未入候选（圈亮但没认到小人）"
+                    else:
+                        cond = "未入候选（无小人）"
+                    rows.append((n, f"<—> {n} -> {cond}{suffix}"))
                 else:
-                    cond = "未入候选（无小人）"
-                rows.append((n, f"{head} -> {cond}{suffix}"))
+                    base = (r.get("base_main") or 0) + (r.get("base_sub") or 0)
+                    cond = ("未参与排名（没读到基数）" if n in with_team
+                            else "未入候选")
+                    rows.append((n, f"<—> {n} {self.subject_value_text(r, base)}"
+                                     f" -> {cond}{suffix}"))
                 continue
-            base_part = f"[{base_v:.2f}]" if has_base else "[—]"
-            bonus_part = f"[{bonus_v:.2f}]" if has_base else "[—]"
-            main, sub = r.get("base_main"), r.get("base_sub")
-            gains = (f"{n} +{main} & 副 +{sub}"
-                     if main is not None else f"{n}（增量未读到）")
-            # 只列**有的**加成分量（用户 2026-12-09：信息太多）；权重从 params 读。
-            parts = []
-            if r["mates"]:
-                parts.append(f"队友{r['mates']}")
-            if r["equip"]:
-                parts.append(f"器材{r['equip']}")
-            if r["manager"]:
-                parts.append(f"经理{w['manager']:g}")
-            if r["gold"]:
-                parts.append(f"金框{w['gold_ring']:g}")
-            if r["color"]:
-                parts.append(f"彩框{w['color_ring']:g}")
-            calc = "+".join(parts) or "无加成"
-            # 优先属性的 ×1.1 只在总分里体现（2026-12-09：旧的 +0.5 已删）。
-            calc += f"={self.subject_score(r):.2f}"
-            rows.append((n, f"{head} {base_part} -> {gains}"
-                              f" | {bonus_part} -> {calc}{suffix}"))
+            if isinstance(key, tuple):
+                total = key[1] if len(key) == 4 else key[0]
+                rows.append((n, f"<{total:.2f}> {n} 兜底（没有基数）{suffix}"))
+                continue
+            base = (r.get("base_main") or 0) + (r.get("base_sub") or 0)
+            rows.append((n, f"<{key:.1f}> {n} "
+                             f"{self.subject_value_text(r, base)}{suffix}"))
         # _ui_event 每写一条就插到最前；从低分往高分写，最优的排最上面。
         def order(n):
             key = ranked.get(n)
             if key is None:
-                return -1.0
-            return key[1] if len(key) == 4 else key[0]
+                return -1e9
+            if isinstance(key, tuple):
+                return key[1] if len(key) == 4 else key[0]
+            return key
 
         for _n, text in sorted(rows, key=lambda kv: order(kv[0])):
             self._ui_event(self.handle_subject_select, event="选科", detail=text)

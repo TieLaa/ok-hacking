@@ -3603,13 +3603,29 @@ class SubjectRanking(unittest.TestCase):
         self.assertEqual(high[0], 1.0)
 
     def test_subject_score_is_pure_weights(self):
-        """权重分只算五项；优先属性不再往分数里 +0.5（2026-12-09 删除旧设计）。"""
+        """兜底权重分只算五项；主路径已改用 subject_value（2026-12-10）。"""
         task = FakeTask([])
         r = {"mates": 2, "equip": 0, "manager": 0, "gold": 0, "color": 0}
         self.assertEqual(task.subject_score(r), 2.0)
         # 过 1200 后：(2.0) × 0.5 = 1.0
         key = subject_priority(task.subject_score(r), 1400, 1575, 100)
         self.assertEqual(key[0], 1.0)
+
+    def test_subject_value_is_base_times_people_and_ring_plus_manager(self):
+        """2026-12-10：基数 × (1+0.18·人+0.25·p) + 22 经理；器材已在基数里。"""
+        task = FakeTask([])
+        # 人 = 2 队友 + 1 经理 + 1 队长 = 4，彩框 p=1 → 1 + 0.72 + 0.25
+        r = {"mates": 2, "manager": 1, "gold": 0, "crit": True}
+        self.assertAlmostEqual(task.subject_value(r, 100), 100 * 1.97 + 22,
+                               places=4)
+        # 金框 p=0.5、无经理：1 + 0.18 + 0.125
+        gold = {"mates": 0, "manager": 0, "gold": 1, "crit": False}
+        self.assertAlmostEqual(task.subject_value(gold, 100), 100 * 1.305,
+                               places=4)
+        # 无框、无经理：1 + 0.18
+        plain = {"mates": 0, "manager": 0, "gold": 0, "crit": False}
+        self.assertAlmostEqual(task.subject_value(plain, 100), 100 * 1.18,
+                               places=4)
 
     def test_position_priority_table(self):
         from src.tasks.training import attributes
@@ -6439,31 +6455,35 @@ class StylePlanRules(unittest.TestCase):
         self.assertFalse(any("训练「投射」" in m for m in task.logs))
 
     def test_timeline_lists_each_subject_condition_and_weights(self):
-        """「选科」每条 = <总分> [基数] -> 主/副增量 | [加成] -> 权重展开=合计；★/优先在行尾。"""
+        """「选科」每条 = <总分> 科目 基数 ×系数（人·框）；兜底写「没有基数」。"""
         task = self._subject_page_task({"投射": 0, "意识": 0})
         task.find_teammate_icons = lambda *a, **k: [(1820, 300), (1820, 420)]
         self.assertTrue(task.handle_subject_select(task._texts))
         details = [e["detail"] for e in task.info["timeline"]
                    if e["event"] == "选科"]
         self.assertEqual(len(details), 2)
-        self.assertIn("<1.00> [—] -> 意识（增量未读到） | [—] -> 队友1=1.00  ★",
-                      details)
-        self.assertIn("<0.00> [—] -> 投射（增量未读到） | [—] -> 无加成=0.00",
-                      details)
+        self.assertTrue(any("意识 兜底（没有基数）" in d and "★" in d
+                            for d in details), details)
+        self.assertTrue(any("投射 兜底（没有基数）" in d for d in details),
+                        details)
 
-    def test_timeline_shows_total_with_two_normalized_factors(self):
-        """总分 = 基数归一化 × 加成归一化；括号里的两个因子分开显示。"""
+    def test_timeline_shows_base_multiplier_and_ring(self):
+        """有基数：<总分> 科目 主M+副S=基数 ×系数（人N·框）（2026-12-10）。"""
         task = self._subject_page_task({"投射": 0, "意识": 0})
         task.find_teammate_icons = lambda *a, **k: [(1820, 300), (1820, 420)]
         task.read_panel_gains = lambda texts, subject=None: (20, 5)
         self.assertTrue(task.handle_subject_select(task._texts))
         details = [e["detail"] for e in task.info["timeline"]
                    if e["event"] == "选科"]
-        self.assertIn("<1.00> [1.00] -> 投射 +20 & 副 +5 | [1.00] -> "
-                      "无加成=0.00  ★", details)
+        line = next(d for d in details if "投射 主20+副5=25" in d)
+        self.assertTrue(line.startswith("<29.5>"), line)
+        self.assertIn("×1.18（人1·无框）", line)
+        self.assertIn("★", line)
+        self.assertTrue(any("意识" in d and "没读到基数" in d for d in details),
+                        details)
 
     def test_priority_tilt_applies_on_both_paths(self):
-        """优先属性两条路径都乘最终分 ×1.1；旧的 +0.5 已删（2026-12-09）。"""
+        """优先属性两条路径都乘最终分 ×1.1。"""
         from unittest import mock
         from src.tasks.training import attributes
 
@@ -6475,28 +6495,25 @@ class StylePlanRules(unittest.TestCase):
                     if e["event"] == "选科"]
 
         with mock.patch.object(attributes, "priority_attrs", return_value={"投射"}):
-            # 有基数：总分 = 1.00×2.00×1.1
+            # 有基数：25 × (1+0.18×1) × 1.1
             task = self._subject_page_task({"投射": 0, "意识": 0})
             task.find_teammate_icons = lambda *a, **k: [(1820, 300), (1820, 420)]
             task.analyze_preview = lambda t, subject=None: dict(base, mates=1)
             task.read_panel_gains = lambda texts, subject=None: (20, 5)
             self.assertTrue(task.handle_subject_select(task._texts))
-            line = next(d for d in details(task) if "投射 +20" in d)
-            self.assertIn("<2.20> [1.00]", line)
+            line = next(d for d in details(task) if "投射 主20+副5=25" in d)
+            # 人 = 1 队友 + 0 经理 + 1 队长 = 2 → ×(1+0.18×2)=1.36，再 ×1.1
+            self.assertTrue(line.startswith(f"<{25 * 1.36 * 1.1:.1f}>"), line)
             self.assertIn("★  优先", line)
-            self.assertIn("队友1=1.00", line)
-            self.assertNotIn("+优先0.5", line)
 
-            # 兜底（没基数）：权重 1.00 × 1.1 = 总分 1.10，权重合计不再加 0.5
+            # 兜底（没基数）：1.00 × 1.1 = 1.10
             task = self._subject_page_task({"投射": 0, "意识": 0})
             task.find_teammate_icons = lambda *a, **k: [(1820, 300), (1820, 420)]
             task.analyze_preview = lambda t, subject=None: dict(base, mates=1)
             self.assertTrue(task.handle_subject_select(task._texts))
-            line = next(d for d in details(task) if "投射（增量未读到）" in d)
+            line = next(d for d in details(task) if "兜底" in d)
             self.assertIn("<1.10>", line)
             self.assertIn("★  优先", line)
-            self.assertIn("队友1=1.00", line)
-            self.assertNotIn("+优先0.5", line)
 
     def test_priority_tilt_applied_once_when_all_excluded(self):
         """六维全被缺口排除、退回原顺序时，优先属性也只乘一次 1.1。"""
@@ -6515,7 +6532,7 @@ class StylePlanRules(unittest.TestCase):
             line = next(d for d in
                         [e["detail"] for e in task.info["timeline"]
                          if e["event"] == "选科"]
-                        if "投射（增量未读到）" in d)
+                        if "投射" in d)
             self.assertIn("<1.10>", line)
             self.assertIn("★  优先", line)
 

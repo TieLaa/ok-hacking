@@ -28,7 +28,7 @@ def score_one(path, holder):
     print(f"场上名字 {r['names']} → 队友 {r['mates']}｜经理 {r['manager']}")
     print(f"器材 {r['equip']}｜满经验 {r['full']}｜金框 {r['gold']}｜彩虹 {int(r['crit'])}")
     print(f"彩色暴击 {r['color']}｜经理暴击 {r['manager_crit']}")
-    print(f"总分 {task.subject_score(r):.2f}")
+    print(f"兜底分（没读面板基数时才用）{task.subject_score(r):.2f}")
     for line in task.logs:
         print("  log:", line)
 

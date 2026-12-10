@@ -7,6 +7,10 @@ here, it falls back to that version's commit messages.
 Format: `## <version>` starts a version, `- ` starts one change. The About page
 lists the entries of **every** version between the installed one and the target.
 
+## v0.3.1
+
+- Re-quantified the training subject weighting algorithm to better match actual gains.
+
 ## v0.3.0
 
 - **Runtime foundation replaced**: ok-script 3.0.19 and PP-OCRv6. A clean reinstall is recommended; updating in place leaves old components behind.
