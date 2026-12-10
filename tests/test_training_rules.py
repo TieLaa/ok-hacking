@@ -8192,6 +8192,34 @@ class PurchaseRules(unittest.TestCase):
         title, _ = task.shop_select({"name": "老板的馈赠+", "x": 400, "y": 300})
         self.assertIsNone(title)
 
+    def test_close_shop_clicks_the_real_x_center(self):
+        """读到右上角 X 就点它框中心；不再「往下压 10% 框高」。"""
+        task, texts = self._shop([("精力饮料", 30)])
+        texts.append(box(1344, 120, "X", 26, 27))
+        task.close_shop(texts)
+        self.assertEqual(task.actions[-1], ("click_box", "X", 1357, 133))
+
+    def test_close_shop_fallback_is_measured_x_center(self):
+        """2026-12-10 实跑：关店那拍 OCR 漏读 X → 兜底必须落在真 X 上。
+
+        旧值 (0.94, 0.11) 在 823 高的窗口点 (1375,90)，真 X 在 (1357,133)，
+        用户看到的就是「点高了一点点」。
+        """
+        task, texts = self._shop([("精力饮料", 30)])
+        task.close_shop(texts)
+        self.assertEqual(task.actions[-1],
+                         ("click", int(1920 * 0.929), int(1080 * 0.162)))
+
+    def test_close_shop_ignores_card_x_and_merged_x1(self):
+        """售罄卡的大 X、OCR 拼出的「X1」都不是关闭按钮 → 走兜底坐标。"""
+        for decoy in (box(1254, 563, "X", 49, 50), box(1344, 120, "X1", 26, 27)):
+            task, texts = self._shop([("精力饮料", 30)])
+            texts.append(decoy)
+            task.close_shop(texts)
+            self.assertEqual(
+                task.actions[-1][1:],
+                (int(1920 * 0.929), int(1080 * 0.162)), decoy.name)
+
     def test_shop_purchase_stops_when_title_does_not_match(self):
         """点卡后右侧对不上 → 不点购买条、关店（防止买走上一件）。"""
         task, texts = self._shop([("精力饮料", 30)], money=200)

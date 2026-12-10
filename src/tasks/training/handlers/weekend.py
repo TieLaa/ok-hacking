@@ -14,6 +14,7 @@ from src.tasks.ui import labels
 from src.tasks.training import attributes, params, roster
 from src.tasks.training.constants import SHOP_SEASON_WEEKS
 from src.tasks.training.places import activities
+from src.tasks.training.places import shop
 from src.tasks.training.places import street
 
 
@@ -411,18 +412,22 @@ class WeekendHandlers:
         self.close_shop(texts)
 
     def close_shop(self, texts=None):
-        """点右上角 X 关商店。"""
+        """点右上角 X 关商店。
+
+        X 偶尔会漏读（2026-12-10 实跑：同页前几拍都读到 X，关店那一拍没读到 → 走了
+        兜底），所以兜底坐标必须按**实测 X 中心**放（`shop.EXIT_COORDS`）。
+        只认整词 X/×：`match_text` 是子串匹配，会把 OCR 拼出的「X1」和售罄卡上的
+        大 X 也当成关闭按钮。
+        """
         texts = texts or self._ocr_region()
-        target = self.match_text(self.texts_in_region(texts, "top_right"), "X")
+        target = next((t for t in self.texts_in_region(texts, "top_right")
+                       if (t.name or "").strip().upper() in ("X", "×")), None)
         if target is not None:
-            # 2026-10-29 用户反馈「X 点得有点歪」：实测帧（docs/shots/2026-10-26-shop.png）
-            # 里 OCR 的 X 框是 (1748,133,80,81)、中心 (1788,173)，但 X 字形的视觉中心
-            # 在 y≈180（框中心偏下约 8% 框高）。所以往下压 10% 框高再点。
-            cx = target.x + target.width / 2
-            cy = target.y + target.height / 2 + target.height * 0.10
-            self.click(int(cx), int(cy), after_sleep=0.8)
+            self.click_box(target, after_sleep=0.8)
         else:
-            self.click(int(self.width * 0.94), int(self.height * 0.11), after_sleep=0.8)
+            x, y = shop.EXIT_COORDS
+            self.log_warning(f"商店：没读到右上角 X → 按实测坐标 ({x}, {y}) 关店")
+            self.click(int(self.width * x), int(self.height * y), after_sleep=0.8)
         self.log_info("商店：关闭")
 
     @staticmethod
