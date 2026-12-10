@@ -109,10 +109,6 @@ def _stall_limits():
 
 class TrainingFlowMixin:
 
-    # 无队长时是否拦开局（2026-10-31 用户口径：默认拦，2026-11-18 起不暴露成配置）。
-    # 回归桩（FakeTask / DryRunTask）把它设成 False，否则空队长会触发「只跑已有局」闸门。
-    NO_CAPTAIN_GUARD = True
-
     # 未知页面连续多少拍没推进才停任务。2026-12-08 用户口径：3 拍太灵敏，
     # 「购买了扭蛋」这类 2~3 秒自动消失的过场会被误判成卡死。
     # 默认操作间隔 0.3 秒/拍 → 10 拍约 3 秒，够过场消失，又不至于卡太久。
@@ -675,11 +671,14 @@ class TrainingFlowMixin:
 
         用户 2026-11-11 口径：不指定队长 = 接手一局没打完的训练；
         勾了「刷到目标分」就应该接到这个人身上继续练到分停。
-        日历认出名字后（`handlers/training.handle_training_plan` 或
-        `daycycle.resolve_style_by_calendar_name`）调这里：
+        两个认识名字的地方都调这里：
+
+        - 日历：`handlers/training.handle_training_plan` /
+          `daycycle.resolve_style_by_calendar_name`；
+        - 选队长页：`handlers/entry.handle_captain`（游戏恢复的上次队长）。
 
         - 只在**接管模式**（配置里没有队长）生效 —— 用户自己指定过队长时
-          日历根本不会识别（`style_known` 已定），这里也不抢；
+          这里不抢（`handle_captain` 走自己的筛选流程）；
         - 只在**勾了刷到目标分**时写配置 —— 没勾就跑完当前这局结束，
           没必要把「不指定队长」变成「指定队长」（下次还想接手）；
         - 写完立刻 `init_captain_queue()`：`captain_queue_spec()` 现在能派生
@@ -696,7 +695,7 @@ class TrainingFlowMixin:
         self.config["队长下拉选择"] = name
         self.init_captain_queue()
         target = int(self.config.get("目标分") or 0)
-        self.log_info(f"接手局：日历认出队长「{name}」→ 已写入指定队长，"
+        self.log_info(f"接手局：认出队长「{name}」→ 已写入指定队长，"
                       f"随后练到 {target} 分（未填则一直练）", notify=True)
         return True
 
@@ -1307,27 +1306,6 @@ class TrainingFlowMixin:
                 f"{handler.__name__} 连续 {self._loop_count} 拍命中同一页"
                 "却推不动（已存证（本局 debug/））")
             self.log_error(self._abort_reason, notify=True)
-        return True
-
-    @property
-    def no_captain_mode(self):
-        """无队长模式：这次 run 没有「指定队长」（队列参数也算）。
-
-        用户 2026-10-31 口径：取消勾选队长 = 不接开局，只跑已经手动开好的局。
-        2026-11-18：不再暴露成配置，**默认永远拦**（内部常量 `NO_CAPTAIN_GUARD`）；
-        回归桩把它设成 False，这样测试仍然按旧的「自动选第一个」流程跑。
-        """
-        if not self.NO_CAPTAIN_GUARD:
-            return False
-        return not self.configured_captain()
-
-    def stop_for_no_captain(self, stage):
-        """无队长模式下遇到开局页面：不动作，直接让 run() 停下。"""
-        self._abort_reason = f"无队长模式：不接开局（遇到「{stage}」）"
-        self.log_warning(
-            f"无队长模式：只跑已有局，当前在「{stage}」→ 停止任务。"
-            "勾选队长后才会自动开局（启程/选人/笔记/器材）。",
-            notify=True)
         return True
 
     def _ui_event(self, handler, texts=None, detail=None, event=None):

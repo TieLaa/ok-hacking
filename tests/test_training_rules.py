@@ -121,11 +121,6 @@ class FakeTask(DryRunTask):
         # 去掉调用处的死默认值之后（默认值只留在 config_spec 一处），
         # 缺键会拿到 **None**（falsy）→ 布尔开关被当成 False，
         # 一批测试挂掉。**夹具必须和生产一样**，否则测的就不是真实行为。
-        #
-        # 无队长闸门关掉：测试测的是各 handler 的判据/顺序，
-        # 不是「无队长模式」这道闸门；不关掉的话所有开局页 handler
-        # 都会直接停手，测什么都没动作（2026-11-18 起是内部常量，不再是配置）。
-        self.NO_CAPTAIN_GUARD = False
         self.config.update(config or {})
         self._qualities = list(qualities or [])
         self._mates = list(mates or [])
@@ -3181,6 +3176,33 @@ class CaptainFilterFlow(unittest.TestCase):
         self.assertEqual([a[1] for a in task.actions if a[0] == "click_box"],
                          ["筛选"])
         self.assertFalse(getattr(task, "_captain_filter_done", False))
+
+    def test_no_captain_reuses_saved_captain_and_next(self):
+        """接手 / 半自动：底部是游戏恢复的上次队长 → 不点卡，直接下一步，
+        并把名字记成本局队长（勾了刷分才有队列，用户 2026-12-10 口径）。"""
+        texts = [
+            box(200, 100, "训练核心", 300, 50),
+            box(1500, 800, "下一步", 100, 40),
+            box(820, 730, "SSR 闪堂电", 300, 50),
+        ]
+        task = FakeTask(texts, config={"指定队长": "", "刷到目标分": True,
+                                       "目标分": 9500})
+        self.assertTrue(task.handle_captain(texts))
+        self.assertEqual([a for a in task.actions if a[0] == "click"], [])
+        self.assertTrue(any(a[0] == "click_and_expect" for a in task.actions))
+        self.assertIn("闪堂电", task.config["指定队长"])
+        self.assertIsNotNone(task._queue)
+
+    def test_no_captain_empty_picks_first_card_then_next(self):
+        """没有指定队长、底部也没有名字 → 点第一张卡兜底，再点下一步。"""
+        texts = [
+            box(200, 100, "训练核心", 300, 50),
+            box(1500, 800, "下一步", 100, 40),
+        ]
+        task = FakeTask(texts, config={"指定队长": ""})
+        self.assertTrue(task.handle_captain(texts))
+        self.assertEqual(1, len([a for a in task.actions if a[0] == "click"]))
+        self.assertTrue(any(a[0] == "click_and_expect" for a in task.actions))
 
 
 class PageSignatures(unittest.TestCase):
@@ -9177,6 +9199,22 @@ class OutingOnTrainingDay(unittest.TestCase):
         page, candidates = classify_page(task, texts)
         self.assertEqual(page, "training_hub")
         self.assertNotIn("go_out", candidates)
+
+    def test_saturday_extra_training_page_is_training_hub_signature(self):
+        """页面签名也要认出周六加训页，否则 handle_event_choice 会把它当二选一。
+
+        2026-12-10 实跑（logs/1210-153244_接手）：签名只认 main_action，漏了
+        上一格的「训练」；event_choice 走黄色按钮分支，把训练当竖排第一个连点，
+        科目页失败率超限退出来后永远到不了「出行」。
+        """
+        from src.tasks.training import page_handlers, page_signatures
+        task, texts = self._saturday_task("36/130")
+        self.assertIn("training_hub",
+                      page_signatures.matched_signatures(task, texts))
+        self.assertTrue(page_signatures.page_is_other(task, texts, "event_choice"))
+        # 路由表直接交给训练日 handler（漏登记时会退回全量遍历，被 event_choice 抢走）
+        self.assertEqual(page_handlers.handlers_for("training_hub"),
+                         ("handle_training_day",))
 
     def test_go_out_click_is_retried_then_given_up(self):
         """点了「出行」页面没翻 → 下一拍重试；点够上限才放弃（放弃时记账+告警）。"""

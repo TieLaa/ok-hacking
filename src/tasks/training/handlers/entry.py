@@ -172,8 +172,6 @@ class EntryHandlers:
         # 新版大厅的「社团GO」有时 OCR 不到，只靠它会在主界面空转（实训 2026-10-26）。
         if self.match_text(texts, ("赛事", "社团GO", "新人抽奖", "转一转", "冠军之路")) is None:
             return False
-        if self.no_captain_mode:
-            return self.stop_for_no_captain("大厅")
         # 专注不够就**主动**去补（用户 2026-11-04：「专注不够用的时候主动去恢复专注」）。
         # 只在大厅/训练剧本这类「顶栏有 +」的页面点，训练内的顶栏药丸没有「+」。
         if self.ensure_stamina():
@@ -193,8 +191,6 @@ class EntryHandlers:
     def handle_training_entry(self, texts):
         if self.match_text(texts, "训练剧本") is None:
             return False
-        if self.no_captain_mode:
-            return self.stop_for_no_captain("训练剧本")
         # 启程也要扣专注：先看够不够，不够就去恢复页喝饮料（禁止钻石）
         if self.ensure_stamina():
             return True
@@ -216,6 +212,9 @@ class EntryHandlers:
         第一拍先看底部中间已经显示的是谁（用户 2026-11-15 口径）：进页面时
         游戏会恢复上次选的队长，反复跑同一队长时名字早就在那儿了，直接下一步
         比重开筛选省 4 次点击；不是目标才去开筛选。
+
+        没有指定队长（接手 / 半自动）：底部有名字就沿用并记成本局队长，
+        没有名字才点第一张卡兜底（用户 2026-12-10 口径）。
         """
         # 必须**整词**：`match_text` 的「整段拼接」兜底会把训练日主界面里的
         # 「…都给我好好训练」+「核心评分提升！」拼成「训练核心」，于是主界面被当成
@@ -224,9 +223,6 @@ class EntryHandlers:
         # 真正的选队长页有一个独立的 `训练核心` 框（四次 OCR 都是 1.00 分）。
         if self.exact_text(texts, ("训练核心",)) is None:
             return False
-
-        if self.no_captain_mode:
-            return self.stop_for_no_captain("训练核心（选队长）")
 
         want = self.configured_captain()
         if want and not getattr(self, "_captain_filter_done", False):
@@ -267,9 +263,19 @@ class EntryHandlers:
                        "请刷新卡池或换一个队长后重跑。")
             return True
 
-        self.flow_click("captain_card", after_sleep=0.5)
-        self.log_info("选第一位队长（列表按等级降序，第一张最强）")
-        # 选完队长后按钮可能移动，重新 OCR 再点「下一步」
+        current = self.read_captain_name(texts)
+        if current:
+            # 游戏恢复的上次队长就是本局队长：能查表才写进队列（OCR 垃圾不污染配置）
+            if self.style_for_name(current):
+                self.adopt_calendar_captain(current)
+            self.log_info(f"选队长：沿用「{current}」→ 下一步")
+        else:
+            self.flow_click("captain_card", after_sleep=0.5)
+            self.log_info("选队长：没有上次的队长 → 点第一张（等级降序）")
+            # 点完卡底部才显示名字，再读一次才能记成本局队长（选完按钮会移动）
+            current = self.read_captain_name(self._ocr_region())
+            if current and self.style_for_name(current):
+                self.adopt_calendar_captain(current)
         ok = self.click_button_and_expect("next", ("选择队友",), timeout=8)
         self.log_info("进入选择队友" if ok else "点「下一步」没反应")
         return True
@@ -538,8 +544,6 @@ class EntryHandlers:
     def handle_team(self, texts):
         if self.match_text(texts, "选择队友") is None:
             return False
-        if self.no_captain_mode:
-            return self.stop_for_no_captain("选择队友")
         action = self.prep_action("team")
         if action == "wait":
             return True
@@ -579,8 +583,6 @@ class EntryHandlers:
         # 阶段 2：收口到签名表（`confirm_team`），各页面只声明一次。
         if page_signatures.page_has(self, texts, "confirm_team"):
             return False
-        if self.no_captain_mode:
-            return self.stop_for_no_captain("选择笔记")
 
         action = self.prep_action("note")
         if action == "wait":
@@ -625,8 +627,6 @@ class EntryHandlers:
             return False
         if self.match_text(texts, "选择器材") is None:
             return False
-        if self.no_captain_mode:
-            return self.stop_for_no_captain("选择器材")
         action = self.prep_action("equipment")
         if action == "wait":
             return True
@@ -650,8 +650,6 @@ class EntryHandlers:
         """确认编队：点「开始训练」（扣专注、中途取消不返还）。"""
         if self.match_text(texts, "确认编队") is None:
             return False
-        if self.no_captain_mode:
-            return self.stop_for_no_captain("确认编队（开始训练）")
         # 用户可能自己把准备页点过去了；这里兜底清掉等待态，别让看门狗一直挂着
         prep.clear_wait(self)
         # 注意：确认框正文里也有「开始训练」四个字（整句会被 OCR 成一个框），
