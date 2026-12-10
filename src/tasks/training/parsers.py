@@ -39,16 +39,17 @@ GOLD_RING_FACTOR = 2.0
 #   - 横边还会被邻居行骗：两行金框夹一行无框时，中间那行上下都读到金黄
 #     （`1210-121742_candidate00` 的「弹跳」上 0.74 下 0.73，其实没框）。
 #
-# 现在量**「这一行里，左右两条边是否同时亮」**：金框是闭合圆角框，每一行在框的
-# 最左和最右都该有金像素；邻居的横边只覆盖行带里十几行，得分塌到 0。
-#   - 按列覆盖率不行：圆角让金色在 12px 内横向漂移，真框和邻居泄漏都卡在 0.52；
-#   - 阳光地板的整块金黄横向跨度 0.295w（比按钮宽），用 GOLD_FRAME_W 挡掉
-#     （`1210-114615_candidate11` 的「运控」：跨度 0.295 / 得分 0.70，不挡就会误判）。
+# 现在量**「左右两条框边在哪儿」**：金框是闭合圆角框，每一行最左和最右都有金像素；
+# 邻居的横边只出现在行带的两端、不会同时占住最左和最右。
+#   - 取「覆盖率达标的列」（行中心 ±0.02h 里 ≥0.55 的行都是金）当框边：孤立杂散像素
+#     凑不成边列。17:57 那帧运控就是被 x≈1009 的两个杂散像素顶掉了 —— 先算跨度
+#     （0.267，超出 0.26 上限）再量「最左列」全落空，得分只剩 0.09（用户报漏识别）。
+#   - 阳光地板是整块金黄、横向跨度 0.295w（比按钮宽），用 GOLD_FRAME_W 挡掉
+#     （`1210-114615_candidate11` 的「运控」）。
 GOLD_BTN_X = (0.69, 0.985)      # 扫描范围：整行按钮 + 两侧留量
 GOLD_FRAME_BAND = 0.02          # 只取行中心 ±0.02h：这一段必落在框内，邻居的横边够不到
-GOLD_FRAME_EDGE = 0.012         # 「左边/右边」的取样厚度
-GOLD_FRAME_MIN = 0.6            # 两边同时亮的行占比：真框 0.78~0.91，非框行 ≤0.48
-GOLD_FRAME_W = (0.15, 0.26)     # 金黄横向跨度：真框 0.21~0.22，阳光地板 0.295
+GOLD_FRAME_COV = 0.55           # 一列算「框边」的行覆盖率（真框 0.8~1.0）
+GOLD_FRAME_W = (0.15, 0.26)     # 两条框边的跨度：真框 0.20~0.22，阳光地板 0.295
 # 金框行的小人模板匹配下限（2026-12-02，48 张人工标注）：
 # 真小人 0.76~0.88，纯金框右端 0.13~0.26，0.5 是两者中线。
 MATE_ICON_MATCH_MIN = 0.5
@@ -3176,9 +3177,9 @@ class TrainingParsersMixin:
         GOLD_PIX_* 注释）。
 
         2026-12-10 二次修订（用户报「防守的金框没有被识别」）：判据改成
-        「这一行里左右两条边是否同时亮」，几何与证据见 `GOLD_BTN_X` 那段注释。
+        「先找这一行左右两条框边的位置，再量跨度」，几何与证据见 `GOLD_BTN_X` 注释。
         上下横边的读数会抖（同一行 0.000~0.372，跟着呼吸动画变）也会被邻居行骗，
-        「左右两边同时亮」的按行统计不会。
+        「左右两条边」不会 —— 邻居的横边够不到行中心，也占不住最左和最右。
         """
         frame = self.frame
         if frame is None:
@@ -3208,10 +3209,10 @@ class TrainingParsersMixin:
             target = min(subjects,
                          key=lambda t: abs((t.y + t.height / 2) - sel_cy))
 
-        def row_frame(cy):
-            """这一行「左右两边是否同时亮」占比 + 金黄横向跨度（见 GOLD_BTN_X 注释）。"""
+        def row_edges(cy):
+            """这一行左右两条框边的 x 位置；找不到成边的列就返回 None。"""
             xa, xb = int(w * GOLD_BTN_X[0]), int(w * GOLD_BTN_X[1])
-            # 选中行的「决定」就在同一行右侧（金色底板/文字），扣掉它再找左右两边。
+            # 选中行的「决定」就在同一行右侧（金色底板/文字），扣掉它再找框边。
             if decide is not None and abs(
                     decide.y + decide.height / 2 - cy) < h * 0.03:
                 xb = min(xb, int(decide.x) - 6)
@@ -3219,7 +3220,7 @@ class TrainingParsersMixin:
             y2 = min(h, int(cy + h * GOLD_FRAME_BAND))
             roi = frame[y1:y2, xa:xb]
             if roi.size == 0:
-                return 0.0, 0.0
+                return None
             hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
             hue, sat, val = cv2.split(hsv)
             _blue, green, _red = cv2.split(roi)
@@ -3228,19 +3229,22 @@ class TrainingParsersMixin:
             gold = ((sat > 110) & (val > 150)
                     & (hue >= GOLD_PIX_HUE_MIN) & (hue <= 42)
                     & (green >= GOLD_PIX_G_MIN))
-            cols = np.where(gold.any(axis=0))[0]
-            if len(cols) == 0:
-                return 0.0, 0.0
-            edge = max(2, int(w * GOLD_FRAME_EDGE))
-            left = gold[:, cols[0]:cols[0] + edge].any(axis=1)
-            right = gold[:, max(0, cols[-1] - edge + 1):cols[-1] + 1].any(axis=1)
-            return float((left & right).mean()), float(cols[-1] - cols[0]) / w
+            cols = np.where(gold.mean(axis=0) >= GOLD_FRAME_COV)[0]
+            return (xa + int(cols[0]), xa + int(cols[-1])) if len(cols) else None
 
         rows = [target] + [s for s in subjects if s is not target]
-        vals = [row_frame(s.y + s.height / 2) for s in rows]
-        hits = [score >= GOLD_FRAME_MIN
-                and GOLD_FRAME_W[0] <= extent <= GOLD_FRAME_W[1]
-                for score, extent in vals]
+        edges = [row_edges(s.y + s.height / 2) for s in rows]
+
+        def has_frame(s, edge):
+            """两条框边跨度像按钮宽、并且把这一行的文字夹在中间。"""
+            if edge is None:
+                return False
+            left, right = edge
+            cx = s.x + s.width / 2
+            return (left < cx < right
+                    and GOLD_FRAME_W[0] * w <= right - left <= GOLD_FRAME_W[1] * w)
+
+        hits = [has_frame(s, e) for s, e in zip(rows, edges)]
         # 过门限的行数（用来识别「整页都这个色」的情况）。
         # 2026-11-12：**彩框行不算金框证据** —— 彩虹边缘本身含一段橙黄，
         # 一屏「1 个彩框 + 2 个金框」正好凑够 6//2 = 3 行，会被 page_wide
@@ -3260,10 +3264,11 @@ class TrainingParsersMixin:
         # （training.py:has_gold_border(..., quiet=True)）传了 True，函数体却从没读过它，
         # 于是 6 个科目×每拍的校准日志照刷。现在真的静音。
         if not quiet:
-            score, extent = vals[0]
-            self.log_debug(f"科目金框：{target.name.strip()} 两边都亮 {score:.2f}"
-                           f"／跨度 {extent:.3f}"
-                           f"（门限 {GOLD_FRAME_MIN}，跨度 "
+            edge = edges[0]
+            shown = (f"{edge[0]}~{edge[1]}（跨度 {(edge[1] - edge[0]) / w:.3f}）"
+                     if edge else "无")
+            self.log_debug(f"科目金框：{target.name.strip()} 左右框边 {shown}"
+                           f"（跨度门限 "
                            f"{GOLD_FRAME_W[0]}~{GOLD_FRAME_W[1]}），"
                            f"过门限 {len(over)}/{len(subjects)}")
         if not hits[0]:

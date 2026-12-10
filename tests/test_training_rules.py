@@ -2267,6 +2267,18 @@ class RingDetection(unittest.TestCase):
         task = DryRunTask(frame, texts)
         self.assertFalse(task.has_gold_border(texts, subject="防守"))
 
+    def test_stray_gold_pixel_does_not_shift_span(self):
+        """行带里孤立的金像素不能把「跨度」顶出去（2026-12-10 17:57 运控漏识别现场：
+        行带里混进 x≈1009 的两个杂散金像素，跨度被撑到 0.267，真框反而判无）。"""
+        frame = self._frame_with_gold_ring(300)
+        frame[300:302, 1000:1002] = (25, 225, 255)     # 框外的一个孤立金点
+        texts = [
+            box(1500, 267, "投射", 110, 66),
+            box(1500, 667, "体能", 110, 66),
+        ]
+        task = DryRunTask(frame, texts)
+        self.assertTrue(task.has_gold_border(texts, subject="投射"))
+
     def test_orange_button_body_is_not_gold(self):
         """橙黄**按钮体**色（G=140 / hue=15）不能算金框。
 
