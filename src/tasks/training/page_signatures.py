@@ -133,8 +133,12 @@ SIGNATURES = {
     "shop": (("上新时间",), ("能力详情",), ("剩余",)),
     # 训练科目页：右上独立的「决定」按钮（整框）
     "training_subject": ((Exact("决定"),),),
-    # 训练日主界面 / 比赛开场页：右下角主按钮写着 VS / 比赛 / 训练
-    "training_hub": ((MainAction("VS", "比赛", "训练"),),),
+    # 训练日主界面 / 比赛开场页：右下角主按钮写着 VS / 比赛 / 训练。
+    # 百目鬼「周六加训」那天主按钮换成「出行」、训练挪到上一格（extra_train），
+    # 只认 main_action 会漏（2026-12-10 实跑 logs/1210-153244_接手：
+    # handle_event_choice 把这页当成「出行/训练」二选一，反复点训练）。
+    # 判据直接复用 `pages._is_training_hub`，和页面分类器单一来源。
+    "training_hub": ((Anchor("training_hub"),),),
     # 训练计划（日历）页。2026-11-15：裸词「训练计划」会撞正文，改成页面锚点
     # （左上角「XX的训练计划」标题；判据在 `pages._is_training_plan`）。
     "training_plan": ((Anchor("training_plan"),),),
