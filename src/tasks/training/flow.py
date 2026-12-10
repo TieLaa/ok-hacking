@@ -8,7 +8,7 @@ import time
 
 from ok.task.exceptions import TaskDisabledException
 
-from src.tasks.training import params, prep, results
+from src.tasks.training import pages, params, prep, results
 from src.tasks.training.handlers.match import new_match_flags
 from src.tasks.training.queue import CaptainQueue
 from src.tasks.training.strategy import styles
@@ -36,7 +36,7 @@ ARCADE_WAIT_MARKS = ("出行", "公园", "步行街", "游戏厅", "失败率", 
                      "训练", "商店", "获得奖励", labels.TAP_TO_CONTINUE, "跳过", "下一步",
                      "战术板", "赛程")
 
-# 卡住接管时优先点的「推进型」按钮（按顺序试），点不到才回退点屏幕中央。
+# 卡住接管时优先点的「推进型」按钮（按顺序试），点不到才回退点**页面上第一个按钮**。
 #
 # 为什么不能只点中央（2026-11-08 实跑，logs/debug/1108-231656_noresp3s）：
 # 炒股选股页是「选卡 → 确定」两段式，屏幕中央正好是中间那张卡 —— 三次接管全
@@ -940,8 +940,8 @@ class TrainingFlowMixin:
     #   判据②「单日最大点击数」=50：同一天累计点击超过 50 下还没换天 → 立刻接管。
     #        **日期一更新就归零**（`day_counter_step`），正常的一天碰不到。
     #
-    # 「接管」= 存证 logs/debug/ + 清掉当天拦路标记 + 点屏幕中央继续推进，**不**停任务；
-    # 同一天接管 3 次还推不动才停（防无限空点）。
+    # 「接管」= 存证 logs/debug/ + 清掉当天拦路标记 + 点**页面上第一个按钮**继续推进，
+    # **不**停任务；同一天接管 3 次还推不动才停（防无限空点）。
     # 声明表 `handlers/__init__.py: DAY_BUDGET_EXEMPT`（比赛快进 / 注册球员 / 赛前准备）
     # 两条都不算 —— 那些页合法连跑几百拍、也不换天。
 
@@ -1010,7 +1010,7 @@ class TrainingFlowMixin:
           ① 界面指纹超过 `点击无响应判定(秒)` 没变化，且这段时间里点过（点了没反应）；
           ② 同一天累计点击超过 `单日最大点击数`，日期还没更新。
 
-        接管三件事：存证 → 清掉当天拦路标记 → 点屏幕中央继续；同一天 3 次才停。
+        接管三件事：存证 → 清掉当天拦路标记 → 点页面上第一个按钮继续；同一天 3 次才停。
         """
         if self._stuck_exempt():
             return False
@@ -1048,7 +1048,7 @@ class TrainingFlowMixin:
         self._sig_changed_at = time.time()
         self.dump_debug(texts, tag, frame)
         self.log_warning(
-            f"{why} → 立刻接管：已存证（本局 debug/），清掉当天拦路标记后点屏幕中央继续"
+            f"{why} → 立刻接管：已存证（本局 debug/），清掉当天拦路标记后点第一个按钮继续"
             f"（第 {self._day_fixes}/3 次接管）", notify=True)
         info = getattr(self, "info", None)
         if isinstance(info, dict):
@@ -1060,11 +1060,11 @@ class TrainingFlowMixin:
             return True                            # 下一拍 run() 看到 _abort_reason 就退出
         self._clear_day_home_brakes()
         if not self._stuck_advance(texts):
-            self.click(int(self.width * 0.5), int(self.height * 0.5), after_sleep=0.3)
+            self._stuck_first_button(texts)
         return True
 
     def _stuck_advance(self, texts):
-        """卡住接管时先点「推进型」按钮；点不到返回 False（回退点屏幕中央）。
+        """卡住接管时先点「推进型」按钮；点不到返回 False（交给 `_stuck_first_button`）。
 
         只点这三类，**永远不点「确定」**：
           1. `下一步` / `决定`（`labels.BUTTONS`，全等匹配）；
@@ -1088,6 +1088,43 @@ class TrainingFlowMixin:
                 self.click_box(target, after_sleep=0.35)
                 self.log_warning(f"卡住接管：点「{text}」过场提示推进（不再点中央）")
                 return True
+        return False
+
+    def _stuck_first_button(self, texts):
+        """兜底点击：点页面上**第一个**按钮（最上面那个），**绝不点屏幕正中**。
+
+        2026-12-10 用户口径：「看门狗不允许点屏幕中间，把默认位置改到第一个按钮
+        的位置，这个看门狗误点发生好多次了」——屏幕正中在二选一页正好压中
+        **第二个**选项（「让我接着玩吧 / 再也不玩了」那次就是这么选错的），
+        在选卡页则是中间那张卡（2026-11-08 炒股页三次接管全点在卡上）。
+
+        顺序：
+          1. 竖排选项组里最上面那个（`choice_candidates`，和「先选第一个」同源）；
+          2. 底部居中的黄色推进按钮（结算页那种「下一步」）；
+          3. 黄色按钮里最靠上的一个；
+        都没有就**不点**：下一拍重读，同一天 3 次接管会停任务 —— 盲点正中只会
+        再制造一次误选。
+        """
+        opts = self.choice_candidates(texts)
+        if opts:
+            pick = min(opts, key=lambda t: t.y)
+            self.click_box(pick, after_sleep=0.3)
+            self.log_warning(
+                f"卡住接管：点第一个选项「{pick.name.strip()}」（不再点中央）")
+            return True
+        box = pages.bottom_advance_button(self)
+        if box is not None:
+            bx, by, bw, bh = box
+            self.click(int(bx + bw / 2), int(by + bh / 2), after_sleep=0.3)
+            self.log_warning("卡住接管：点底部黄色按钮（不再点中央）")
+            return True
+        buttons = sorted(self._yellow_buttons(), key=lambda b: b[1])
+        if buttons:
+            bx, by, bw, bh = buttons[0]
+            self.click(int(bx + bw / 2), int(by + bh / 2), after_sleep=0.3)
+            self.log_warning("卡住接管：点页面上第一个黄色按钮（不再点中央）")
+            return True
+        self.log_warning("卡住接管：本页没有按钮/选项可点 → 不点（不再点中央）")
         return False
 
 

@@ -2999,6 +2999,26 @@ class TrpgDiceEvent(unittest.TestCase):
         self.assertFalse(task.handle_trpg_dice(task._texts))
 
 
+class StuckTakeoverClick(unittest.TestCase):
+    """看门狗接管不再点屏幕正中（用户 2026-12-10 口径）。
+
+    正中在二选一页正好压中**第二个**选项，误点发生过很多次。
+    """
+
+    def test_clicks_first_option_not_center(self):
+        texts = [box(1724, 121, "跳过", 85, 49),
+                 box(608, 399, "让我接着玩吧(消耗10零用钱)", 698, 67),
+                 box(823, 539, "再也不玩了", 266, 64)]
+        task = FakeTask(texts)
+        self.assertTrue(task._stuck_first_button(texts))
+        self.assertEqual(task.actions[-1][1], "让我接着玩吧(消耗10零用钱)")
+
+    def test_no_center_click_when_nothing_to_click(self):
+        task = FakeTask([box(900, 300, "一些说明文字而已", 300, 50)])
+        self.assertFalse(task._stuck_first_button(task._texts))
+        self.assertEqual(task.actions, [])
+
+
 class ConstructionNoMaterial(unittest.TestCase):
     """工地页钢材不足（2026-11-15）：点「进行施工」只弹提示，要关弹窗。"""
 
@@ -7982,8 +8002,9 @@ class StuckTakeover(unittest.TestCase):
 
     ① `点击无响应判定(秒)`（默认 3）：界面指纹超过 3 秒没变、而且这段时间里点过；
     ② `单日最大点击数`（默认 50）：同一天点击超过 50 下、日期还没更新。
-    两条都走 `flow.stuck_takeover`：存证 + 清当天拦路标记 + 点屏幕中央继续，
-    同一天接管 3 次才停。**没有 2000 步的整局上限了**（用户明确去掉）。
+    两条都走 `flow.stuck_takeover`：存证 + 清当天拦路标记 + 点页面上**第一个**按钮继续
+    （2026-12-10 用户口径：**不许点屏幕正中**），同一天接管 3 次才停。
+    **没有 2000 步的整局上限了**（用户明确去掉）。
     """
 
     # 校门口（休息日首页）：顶栏日期 + 右下「出行」
@@ -8053,7 +8074,7 @@ class StuckTakeover(unittest.TestCase):
         self.clicks(task, 4)                        # 上限 3，「超过」= 第 4 下
         task._sig_changed_at = time.time()
         self.assertTrue(task.stuck_takeover(task._texts))
-        self.assertEqual(task.actions[-1], ("click", 960, 540))   # 点中央继续
+        self.assertEqual(task.actions, [])          # 没有按钮可点 → 不点（不再点中央）
         self.assertEqual(task._day_fixes, 1)
         self.assertEqual(task._day_clicks, 0)
         self.assertTrue(any("这一天已经点了" in str(x) for x in task.logs))
@@ -8102,18 +8123,19 @@ class StuckTakeover(unittest.TestCase):
         self.assertIn("训练核心", task._abort_reason or "")
 
     def test_takeover_never_clicks_confirm(self):
-        """「选卡 → 确定」两段式页面：接管只点中央，绝不点「确定」。
+        """「选卡 → 确定」两段式页面：接管既不点「确定」，也不点屏幕正中。
 
         2026-11-09 收紧：扭蛋选卡页（「请选择1个扭蛋」+ 60/80/100 + 确定）和
         游戏厅选卡页（「请选择一个小游戏」+ 价格 + 确定）整页没有「购买」字样，
         关键词黑名单挡不住 —— 点「确定」就是替用户花零用钱，还绕过了专属
         handler 的品质/精力判断。两段式页面推不动就让 3 次接管后停任务兜底。
+        2026-12-10：兜底也不再点正中（选中列正好压中中间那张卡），什么都不点。
         """
         task = self._takeover(self.STOCK_PICK)
-        self.assertEqual(task.actions[-1], ("click", 960, 540))
+        self.assertEqual(task.actions, [])
 
-    def test_takeover_gacha_pick_page_only_clicks_center(self):
-        """真帧：扭蛋选卡页（请选择1个扭蛋 + 60/80/100 + 确定）→ 只点中央。"""
+    def test_takeover_gacha_pick_page_clicks_nothing(self):
+        """真帧：扭蛋选卡页（请选择1个扭蛋 + 60/80/100 + 确定）→ 不点任何东西。"""
         texts = [box(26, 14, "第1周", 113, 40),
                  box(190, 14, "星期六", 130, 40),
                  box(700, 120, "请选择1个扭蛋", 300, 45),
@@ -8122,7 +8144,7 @@ class StuckTakeover(unittest.TestCase):
                  box(1210, 760, "100", 60, 40),
                  box(1150, 940, "确定", 95, 55)]
         task = self._takeover(texts)
-        self.assertEqual(task.actions[-1], ("click", 960, 540))
+        self.assertEqual(task.actions, [])
 
     def test_takeover_prefers_next(self):
         """同屏有「下一步」时点它：它永远只是推进，不会确认任何选择。"""
@@ -8139,12 +8161,12 @@ class StuckTakeover(unittest.TestCase):
         self.assertEqual(task.actions[-1][:2], ("click_box", "点击屏幕继续"))
 
     def test_takeover_does_not_contain_match_continue(self):
-        """包含匹配的坑：「继续倾听和泉的问题」不能被当成「继续」按钮点。"""
+        """包含匹配的坑：「继续倾听和泉的问题」不能被当成「继续」按钮点；也不点正中。"""
         texts = [box(40, 12, "第2周", 120, 40),
                  box(190, 12, "星期二", 130, 40),
                  box(600, 500, "继续倾听和泉的问题", 500, 50)]
         task = self._takeover(texts)
-        self.assertEqual(task.actions[-1], ("click", 960, 540))
+        self.assertEqual(task.actions, [])
 
     # ---------- 判据①：点击后 3 秒无响应 ----------
 
