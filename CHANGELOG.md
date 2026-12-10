@@ -7,6 +7,12 @@ here, it falls back to that version's commit messages.
 Format: `## <version>` starts a version, `- ` starts one change. The About page
 lists the entries of **every** version between the installed one and the target.
 
+## v0.3.2
+
+- Semi-automatic training can now continue: after taking over a training run already in progress, finishing one round starts the next automatically when "train until target score" is checked; without it the run still stops after that round.
+- Gold frames are located by their left/right border columns, so framed subjects such as ball handling are no longer missed.
+- The first frame on a subject page now waits for the main gain badge to finish drawing, so shooting no longer reports a main gain of 0.
+
 ## v0.3.1
 
 - Re-quantified the training subject weighting algorithm to better match actual gains.
