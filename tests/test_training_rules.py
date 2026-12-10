@@ -6564,15 +6564,20 @@ class StylePlanRules(unittest.TestCase):
             self.assertIn("<1.10>", line)
             self.assertIn("★  优先", line)
 
-    def test_ring_only_subject_is_not_candidate(self):
-        """2026-11-20：只有金框、没有队友的科目不能入选（队友才是倍率基数）。"""
+    def test_ring_only_subject_is_candidate(self):
+        """2026-12-10：有金框/彩框、没有队友的科目也进候选（基数已含器材）。"""
+        base = {"names": [], "mates": 0, "manager": 0, "equip": 0, "full": 0,
+                "gold": 0, "crit": False, "color": 0, "manager_crit": 0}
         task = self._subject_page_task({"投射": 0, "意识": 0})
         task.has_gold_border = lambda texts, subject=None, **k: subject == "投射"
+        # 当前科目也真的读到金框：旧规则会把它排除，新规则应让它参与排序。
+        task.analyze_preview = lambda t, subject=None: dict(
+            base, gold=1 if subject == "投射" else 0)
         self.assertTrue(task.handle_subject_select(task._texts))
         self.assertTrue(any(
-            "候选科目（小人 意识｜圈亮 投射｜当前 投射）：意识" in m
+            "候选科目（小人 意识｜圈亮 投射｜当前 投射）：投射、意识" in m
             for m in task.logs), task.logs)
-        self.assertFalse(any("训练「投射」" in m for m in task.logs))
+        self.assertTrue(any("训练「投射」" in m for m in task.logs), task.logs)
 
     def test_best_subject_over_limit_forces_rest(self):
         """分数最高的科目超限 → 直接休息，不再退而求其次练低分科目。

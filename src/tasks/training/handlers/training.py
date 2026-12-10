@@ -579,25 +579,25 @@ class TrainingHandlers:
             self.log_warning("认不出任何训练科目")
             return False
 
-        # 候选科目 = **有橙色小人**（用户 2026-11-20 口径）。
-        # 队友数量（以及表情一致数量）才是倍率的基数；只有金框/彩框、没有队友，
-        # 等于光有乘数没有基数，拿不到高分 → 不能单独进候选。
-        # `current` 同样不单独拥有候选资格（2026-11-19 口径）。
+        # 候选科目 = **队友 / 金框 / 彩框 满足其一**（2026-12-10 用户口径）。
+        # 旧规则（2026-11-20「没有队友不能入选」）的前提是「队友=基数」；
+        # 现在基数来自预览主+副（已含器材/等级），队友只是乘数，所以
+        # 「只有金框/彩框、没有小人」的科目同样可能赢（实拍 71×1.25 > 25×1.4）。
         icons = self.find_teammate_icons()
         with_team = [n for n in boxes if self.has_teammate_icon(boxes[n], icons)]
-        # 圈亮只用来打日志（诊断「为什么这个科目被排除」），不再进候选池。
         ring_hit = [n for n in boxes
                     if self.has_gold_border(texts, subject=n, quiet=True)
                     or self.has_crit_border(texts, subject=n, quiet=True)]
         current = self.current_subject(texts)
-        candidates = list(with_team)
+        candidates = [n for n in boxes if n in with_team or n in ring_hit]
         self.log_info("候选科目（小人 " + ("、".join(with_team) if with_team else "无")
                       + "｜圈亮 " + ("、".join(ring_hit) if ring_hit else "无")
                       + "｜当前 " + (current or "无") + "）：" + "、".join(candidates))
         # 2026-12-02：圈亮却不认小人 = 最可能被跳过的漏检，留一帧给事后核对。
+        # 2026-12-10 起这类科目已进候选（仅框），这帧仍留作「框没认错」的证据。
         missed = [n for n in ring_hit if n not in with_team]
         if missed:
-            self.dump_candidate_frame(texts, "圈亮无小人:" + "、".join(missed))
+            self.dump_candidate_frame(texts, "仅框候选:" + "、".join(missed))
 
         # 当前已经选中的科目（右边有「决定」的那一行）不要点：点它有直接开练的风险。
         # 它的预览信息直接读当前帧（彩虹边框在开页第一帧就有，器材卡随后出现）。
@@ -816,7 +816,7 @@ class TrainingHandlers:
                 notes.append("★")
             if n in priority and key is not None:
                 notes.append("优先")
-            if not with_base and n in with_team and not plain_order:
+            if not with_base and n in candidates and not plain_order:
                 if key is None:
                     notes.append("缺口不足，排除")
                 else:
@@ -829,16 +829,14 @@ class TrainingHandlers:
                 if r is None:
                     if n == current:
                         cond = "当前已选（没有探测数据）"
-                    elif n in with_team:
+                    elif n in candidates:
                         cond = "候选（预览未读到）"
-                    elif n in ring_hit:
-                        cond = "未入候选（圈亮但没认到小人）"
                     else:
                         cond = "未入候选（无小人）"
                     rows.append((n, f"<—> {n} -> {cond}{suffix}"))
                 else:
                     base = (r.get("base_main") or 0) + (r.get("base_sub") or 0)
-                    cond = ("未参与排名（没读到基数）" if n in with_team
+                    cond = ("未参与排名（没读到基数）" if n in candidates
                             else "未入候选")
                     rows.append((n, f"<—> {n} {self.subject_value_text(r, base)}"
                                      f" -> {cond}{suffix}"))
