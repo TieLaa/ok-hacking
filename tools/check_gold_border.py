@@ -1,13 +1,12 @@
-"""金框判据的离线回归测试（不依赖游戏 / runtime）。
+"""金框判据的离线回归（不依赖游戏 / runtime）。
 
-背景：2026-11-02 用户报「刚才最后一次的训练，最后一个意识有金框，没识别到」。
-根因是 has_gold_border 的「2 倍其它行中位数」相对判据在**度假页**误杀真金框
-（那一局「意识」占比 0.274 已过绝对门限 0.20，却被基线 0.229 挡掉）。
+2026-12-10 起**不再自己抄一份公式**，直接调真正的 `has_gold_border`：
+改动前这里复制了一份 ring_ratio，还因为 `os.path.join(ROOT, basename)` 把目录
+丢掉，1242 个存证帧一个都没读进来，一直打印「全部通过 ✓」—— 判据漂了也没人拦。
 
-本测试用 logs/debug 的存证帧重算，断言：
-  1. 已知真金框样本必须全部判为「有金框」；
-  2. 度假页（按钮本身橙黄）的行必须全部判为「无金框」；
-  3. 基线（中位数）不再被橙黄按钮抬到 0.2 以上。
+判据背景（2026-12-10 用户报「运控无框无队友还被列入备选」）：旧环带比按钮大，
+越出去的那两条边吃到体育馆阳光地板 RGB≈(254,208,135)，无框行拿到 0.319。
+现在环带贴按钮外侧，且上下两条边都要亮。人工核对过的期望值见 `CASES`。
 
 跑法：
     .venv\\Scripts\\python.exe tools\\check_gold_border.py
@@ -20,138 +19,100 @@ import sys
 import cv2
 import numpy as np
 
-sys.stdout.reconfigure(encoding="utf-8")
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(
+    os.path.abspath(__file__))), "tools"))
 
+from ok.feature.Box import Box  # noqa: E402
+from src.tasks.BaseGirlsTask import BaseGirlsTask  # noqa: E402
+from src.tasks.training.parsers import TrainingParsersMixin  # noqa: E402
+from tools._logdirs import evidence_dirs  # noqa: E402
+
+LINE = re.compile(r"^(.*)\t\((\d+),(\d+),(\d+),(\d+)\)$")
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LOGS = os.path.join(ROOT, "logs")
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from _logdirs import evidence_dirs  # noqa: E402  新老存证结构都认（按局分目录）
 SUBJ = ("投射", "弹跳", "防守", "体能", "运控", "意识")
 
-# 与 src/tasks/training/parsers.py 保持一致（这里不 import，避免拉起整个 ok 包）
-GOLD_RING_MIN = 0.20
-GOLD_RING_FACTOR = 2.0
-GOLD_PIX_HUE_MIN = 18
-GOLD_PIX_G_MIN = 200
-GOLD_PAGE_WIDE_MIN = 2
-
-# 已知真金框样本：离线核对过图 + 日志 ground truth（2026-11-02）
-GOLD_SAMPLES = {
-    ("1031-122608_subject09.txt", "意识"),
-    ("1031-122609_subject10.txt", "意识"),
-    ("1031-122610_subject11.txt", "意识"),
-    ("1101-122130_subject11.txt", "投射"),
-}
-# 度假页（橙黄 MAX 按钮）的行：一律不许判成金框
-VACATION_FRAMES = {
-    "1101-122111_subject07.txt", "1101-122113_subject09.txt",
-    "1101-122114_subject10.txt", "1101-122041_subject03.txt",
-    "1101-232911_subject00.txt", "1031-195115_subject00.txt",
-    "1031-202920_subject00.txt",
+# (帧文件名, 科目) -> 是不是金框。2026-12-10 人工看图核对：
+#   1207-140458_subject66：投射、防守 带真金环；另外四行没有；
+#   1210-114615_candidate11：运控 无框无队友（阳光地板误判现场），整页都无框。
+CASES = {
+    ("1207-140458_subject66", "投射"): True,
+    ("1207-140458_subject66", "防守"): True,
+    ("1207-140458_subject66", "弹跳"): False,
+    ("1207-140458_subject66", "体能"): False,
+    ("1207-140458_subject66", "运控"): False,
+    ("1207-140458_subject66", "意识"): False,
+    ("1210-114615_candidate11", "投射"): False,
+    ("1210-114615_candidate11", "弹跳"): False,
+    ("1210-114615_candidate11", "防守"): False,
+    ("1210-114615_candidate11", "体能"): False,
+    ("1210-114615_candidate11", "运控"): False,
+    ("1210-114615_candidate11", "意识"): False,
 }
 
 
-def load(path):
-    return cv2.imdecode(np.fromfile(path, dtype=np.uint8), cv2.IMREAD_COLOR)
+class FrameTask(TrainingParsersMixin):
+    """只带帧的解析器任务，和 tools/ocr_regression.py 的用法一致。"""
+
+    match_text = staticmethod(BaseGirlsTask.match_text)
+
+    def __init__(self, frame):
+        self.frame = frame
+        self.width = frame.shape[1]
+        self.height = frame.shape[0]
+
+    def log_debug(self, *args, **kwargs):
+        pass
 
 
-def parse(txt):
-    img = load(txt[:-4] + ".jpg")
-    h, w = img.shape[:2]
-    rows = {}
+def read(txt):
+    img = cv2.imdecode(np.fromfile(txt[:-4] + ".jpg", dtype=np.uint8),
+                       cv2.IMREAD_COLOR) if os.path.exists(txt[:-4] + ".jpg") else None
+    texts = []
     for line in open(txt, encoding="utf-8"):
-        line = line.strip()
-        if line.startswith("# subject="):
-            continue
-        m = re.match(r"(.+)\((\d+),(\d+),(\d+),(\d+)\)", line)
-        if not m:
-            continue
-        name = m.group(1).strip()
-        x, y, ww, hh = map(int, m.groups()[1:])
-        if name in SUBJ and (x + ww / 2) / w > 0.7:
-            rows.setdefault(name, (x, y, ww, hh))
-    return img, rows, h, w
-
-
-def ring_ratio(img, x, y, ww, hh, h, w):
-    """和 parsers.has_gold_border 的 ring_gold_ratio 一致。"""
-    cy = y + ww * 0 + hh / 2
-    x1, x2 = int(w * 0.752), int(w * 0.968)
-    y1, y2 = max(0, int(cy - h * 0.055)), min(h, int(cy + h * 0.055))
-    roi = img[y1:y2, x1:x2]
-    if roi.size == 0:
-        return 0.0
-    hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
-    hue, sat, val = cv2.split(hsv)
-    blue, green, red = cv2.split(roi)
-    gold = ((sat > 110) & (val > 150)
-            & (hue >= GOLD_PIX_HUE_MIN) & (hue <= 42)
-            & (green >= GOLD_PIX_G_MIN))
-    t = max(6, int(h * 0.012))
-    ring = np.zeros(roi.shape[:2], dtype=bool)
-    ring[:t, :] = True
-    ring[-t:, :] = True
-    ring[:, :t] = True
-    ring[:, -t:] = True
-    return float((gold & ring).sum()) / max(int(ring.sum()), 1)
-
-
-def is_border(ratio, over_count, n_subjects):
-    """和 parsers.has_gold_border 的判定一致。"""
-    if ratio <= GOLD_RING_MIN:
-        return False
-    page_wide = over_count >= max(GOLD_PAGE_WIDE_MIN, n_subjects // 2)
-    if page_wide:
-        return False
-    return True
+        m = LINE.match(line.strip())
+        if m:
+            texts.append(Box(x=int(m.group(2)), y=int(m.group(3)),
+                             width=int(m.group(4)), height=int(m.group(5)),
+                             name=m.group(1)))
+    return img, texts
 
 
 def main():
     files = sorted(p for base in evidence_dirs(LOGS, ("debug",))
-                   for p in glob.glob(os.path.join(base, "*subject*.txt")))
+                   for pat in ("*subject*.txt", "*candidate*.txt")
+                   for p in glob.glob(os.path.join(base, pat)))
     if not files:
         print(f"跳过：没找到科目页存证帧（扫过 {LOGS} 下的 debug/）")
         return 0
-    fails = []
-    checked = 0
-    gold_hits = 0
-    vac_false_pos = 0
-    max_baseline = 0.0
+    seen, fails, checked, hit_rows = set(), [], 0, 0
     for txt in files:
-        f = os.path.basename(txt)
-        txt = os.path.join(ROOT, f)
         try:
-            img, rows, h, w = parse(txt)
+            img, texts = read(txt)
         except FileNotFoundError:
             continue
-        if img is None or len(rows) < 2:
+        if img is None:
             continue
-        vals = {n: ring_ratio(img, *rows[n], h, w) for n in rows}
-        med = sorted(vals.values())[len(vals) // 2]
-        max_baseline = max(max_baseline, med)
-        over_count = sum(1 for v in vals.values() if v > GOLD_RING_MIN)
-        for n, v in vals.items():
-            hit = is_border(v, over_count, len(rows))
+        if len([t for t in texts if t.name.strip() in SUBJ]) < 2:
+            continue
+        task = FrameTask(img)
+        stem = os.path.basename(txt)[:-4]
+        for name in SUBJ:
+            got = task.has_gold_border(texts, subject=name, quiet=True)
             checked += 1
-            key = (f, n)
-            if key in GOLD_SAMPLES:
-                if hit:
-                    gold_hits += 1
-                else:
-                    fails.append(f"真金框漏检 {f} {n} ratio={v:.3f} "
-                                 f"过门限行数={over_count}/{len(rows)}")
-            elif f in VACATION_FRAMES and hit:
-                vac_false_pos += 1
-                fails.append(f"度假页误报 {f} {n} ratio={v:.3f} "
-                             f"过门限行数={over_count}/{len(rows)}")
-
-    print(f"检查 {checked} 个科目行（{len(files)} 个存证帧）")
-    print(f"真金框召回: {gold_hits}/{len(GOLD_SAMPLES)}")
-    print(f"度假页误报: {vac_false_pos}")
-    print(f"基线中位数最大值: {max_baseline:.3f}（要求 < 0.10）")
-    if max_baseline >= 0.10:
-        fails.append(f"基线仍被抬高到 {max_baseline:.3f}（>=0.10）")
-
+            hit_rows += int(got)
+            want = CASES.get((stem, name))
+            if want is not None:
+                seen.add((stem, name))
+                if got != want:
+                    fails.append(f"{stem} {name}: 期望 {want} 实得 {got}")
+    missing = [k for k in CASES if k not in seen]
+    print(f"检查 {checked} 个科目行（{len(files)} 个存证帧），判为金框 {hit_rows} 行")
+    print(f"人工核对样本: {len(CASES) - len(missing)}/{len(CASES)} 帧内命中")
+    if missing:
+        fails.append("核对样本帧不在 logs 里了（回归等于没跑）："
+                     + "、".join(f"{f} {n}" for f, n in missing))
     if fails:
         print("\n失败：")
         for x in fails:

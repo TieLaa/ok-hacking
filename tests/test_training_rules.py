@@ -2107,37 +2107,72 @@ class RingDetection(unittest.TestCase):
     """
 
     def _frame_with_gold_ring(self, cy, color=(25, 225, 255)):
-        """画一圈**真金框**颜色（不是橙黄按钮体）。
+        """在 cy 这一行画一圈**真金框**，位置照 2026-12-10 的按钮几何。
+
+        画在「按钮矩形外侧那一圈」（parsers.GOLD_BTN_* / GOLD_RING_PAD）：旧版
+        画在 0.752~0.968w、cy±0.055h 那个更大的矩形上，正是这次要修掉的误判
+        来源（越出按钮的那两条边会吃到阳光地板）。
 
         2026-11-02 `f0deeef` 把判据改成「按 G 通道分色」之后，金框像素额外要求
         `G >= GOLD_PIX_G_MIN(200)` 且 `hue >= GOLD_PIX_HUE_MIN(18)`
         —— 因为**橙黄按钮体本身就是 G≈171 / hue≈15**，只用饱和+亮度分不开。
-        这里原来写的 `(30, 140, 255)` 正是那个「橙黄按钮体」色（HSV 15,225,255），
-        新判据下不该算金框，测试因此常年红。真金框实测 G≈221+、hue≈25：
-        `color` 默认 `(25, 225, 255)` → HSV(26,230,255)。
+        真金框实测 G≈221+、hue≈25：`color` 默认 `(25, 225, 255)` → HSV(26,230,255)。
         `color` 可覆盖，供 `test_orange_button_body_is_not_gold` 反证用。
         """
         frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
         h, w = frame.shape[:2]
-        y1, y2 = int(cy - h * 0.055), int(cy + h * 0.055)
-        x1, x2 = int(w * 0.752), int(w * 0.968)
-        t = 14
-        frame[y1:y1 + t, x1:x2] = color
-        frame[y2 - t:y2, x1:x2] = color
-        frame[y1:y2, x1:x1 + t] = color
-        frame[y1:y2, x2 - t:x2] = color
+        from src.tasks.training.parsers import (GOLD_BTN_HALF_H, GOLD_BTN_X,
+                                                GOLD_RING_PAD)
+        half = int(h * GOLD_BTN_HALF_H)
+        pad = max(6, int(h * GOLD_RING_PAD))
+        x1, x2 = int(w * GOLD_BTN_X[0]), int(w * GOLD_BTN_X[1])
+        frame[cy - half - pad:cy - half, x1:x2] = color          # 上
+        frame[cy + half:cy + half + pad, x1:x2] = color          # 下
+        frame[cy - half:cy + half, x1 - pad:x1] = color          # 左
+        frame[cy - half:cy + half, x2:x2 + pad] = color          # 右
         return frame
 
     def test_named_row_only(self):
         cy_hit, cy_other = 300, 700
         frame = self._frame_with_gold_ring(cy_hit)
         texts = [
-            box(1500, cy_hit - 30, "投射", 110, 66),
-            box(1500, cy_other - 30, "体能", 110, 66),
+            box(1500, cy_hit - 33, "投射", 110, 66),
+            box(1500, cy_other - 33, "体能", 110, 66),
         ]
         task = DryRunTask(frame, texts)
         self.assertTrue(task.has_gold_border(texts, subject="投射"))
         self.assertFalse(task.has_gold_border(texts, subject="体能"))
+
+    def test_one_sided_gold_is_not_ring(self):
+        """只有一边亮的不算金框（2026-12-10 阳光地板误判：上 0.37 / 下 0）。"""
+        cy = 300
+        frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+        from src.tasks.training.parsers import (GOLD_BTN_HALF_H, GOLD_BTN_X,
+                                                GOLD_RING_PAD)
+        h, w = frame.shape[:2]
+        half = int(h * GOLD_BTN_HALF_H)
+        pad = max(6, int(h * GOLD_RING_PAD))
+        x1, x2 = int(w * GOLD_BTN_X[0]), int(w * GOLD_BTN_X[1])
+        frame[cy - half - pad:cy - half, x1:x2] = (25, 225, 255)   # 只画上边
+        texts = [
+            box(1500, cy - 33, "投射", 110, 66),
+            box(1500, 667, "体能", 110, 66),
+        ]
+        task = DryRunTask(frame, texts)
+        self.assertFalse(task.has_gold_border(texts, subject="投射"))
+
+    def test_decide_button_gold_is_not_ring(self):
+        """选中行右侧「决定」的金色不能被算成这一行的金框。"""
+        cy = 300
+        frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+        frame[cy - 24:cy + 24, 1768:1880] = (25, 225, 255)         # 决定底板
+        texts = [
+            box(1500, cy - 33, "投射", 110, 66),
+            box(1500, 667, "体能", 110, 66),
+            box(1768, cy - 24, "决定", 158, 48),
+        ]
+        task = DryRunTask(frame, texts)
+        self.assertFalse(task.has_gold_border(texts, subject="投射"))
 
     def test_missing_row_is_not_gold(self):
         """指名的科目这一帧没认出来 → 不能拿「决定所在行」顶替。"""

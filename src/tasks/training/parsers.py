@@ -27,6 +27,18 @@ from src.tasks.training.constants import SHOP_ITEMS, STYLE_ALIASES
 # 所以两者都取 0.20 作下限，金框再加「明显高于其它行中位数」这一条。
 GOLD_RING_MIN = 0.20
 GOLD_RING_FACTOR = 2.0
+# 环带落在哪（2026-12-10 修订）。旧环带是 x 0.752~0.968w、cy±0.055h 的矩形，比按钮
+# 高 15px、宽 26px，上下两条边整个越过按钮落在背景里：体育馆阳光地板
+# RGB≈(254,208,135) 正好过金色判据，无框的「运控」因此拿到 0.319 并进了候选池
+# （实拍帧 logs/1210-113254_接手/debug/1210-114615_candidate11.jpg：环带金像素 78%
+# 在按钮上方 16px，按钮自己那条边上 0 个）。
+# 现在环带贴着按钮外侧一圈：按钮矩形 = x GOLD_BTN_X、半高 GOLD_BTN_HALF_H（1463x823
+# 实测 1090~1390 / ±36px），环带 = 矩形外侧 GOLD_RING_PAD 厚。
+GOLD_BTN_X = (0.745, 0.950)
+GOLD_BTN_HALF_H = 0.0435
+GOLD_RING_PAD = 0.007
+# 一圈真金框上下两条边都有；只有一边亮的是背景（阳光地板）或选中高光。
+GOLD_SIDE_MIN = 0.10
 # 金框行的小人模板匹配下限（2026-12-02，48 张人工标注）：
 # 真小人 0.76~0.88，纯金框右端 0.13~0.26，0.5 是两者中线。
 MATE_ICON_MATCH_MIN = 0.5
@@ -3131,22 +3143,13 @@ class TrainingParsersMixin:
         用户 2026-10-27 口径：金框/彩框都指科目按钮外面那一圈，不是器材卡；
         而且**框是常驻的，不需要选中也会亮**，所以按科目名找它自己那一行。
 
-        **必须用「相对亮度」判，不能只看绝对值**：海边度假那套界面里所有科目
-        按钮本身就是橙黄色（等级强制 MAX），固定阈值会把 6 行全判成有金框。
-        做法：把 6 个科目按钮的环带都量一遍，看目标行是否明显亮于其余行（中位数）。
+        颜色判据挡的是「按钮本身就是橙黄」的度假页（G>=200 / hue>=18，见
+        GOLD_PIX_* 注释）；门限 0.20 挡的是选中高亮（实测 0.075~0.114）。
 
-        门限 0.20（2026-10-27 第六局实跑 + 用户当场复核）：普通科目页里被点开的
-        那一行本来就比其它行更橙（选中高亮 + 科目图标本身），实测 0.075~0.114，
-        旧门限 0.10 把整批高亮都当成了金框（21 次选科目报了 13 次，用户指出
-        「刚才没有金框」）。真彩虹框同一套环形采样是 0.333，0.20 能把
-        「选中高亮」和「真外圈」分开；倍数条件同步抬到 2.0。
-
-        2026-11-02 修订（用户：「刚才最后一次的训练，最后一个意识有金框，没识别到」）：
-        上面那条「2 倍基线」的相对判据**在度假页会误杀真金框** ——
-        那一局「意识」占比 0.274 已过绝对门限，却因为基线被橙黄按钮抬到 0.229
-        （需要 ≥0.458）被判成无框。改成**按颜色分开**：
-        金色像素额外要求 G>=200（橙黄按钮体 G≈171，真金框 G≈221+）、
-        色相下限 18。详见 GOLD_PIX_HUE_MIN / GOLD_PIX_G_MIN 的注释。
+        2026-12-10 重定环带几何（用户报「运控无框无队友还被列入备选」）：
+        旧环带（0.752~0.968w、cy±0.055h）有两条边在按钮**外面**，太阳照着的
+        体育馆地板能过金色判据 → 无框行拿到 0.319（证据见 GOLD_BTN_X 的注释）。
+        现在环带贴着按钮外侧，并且要求**上下两条边各自**都亮（GOLD_SIDE_MIN）。
         """
         frame = self.frame
         if frame is None:
@@ -3158,6 +3161,7 @@ class TrainingParsersMixin:
         if len(subjects) < 2:
             return False
         h, w = frame.shape[:2]
+        decide = self.match_text(texts, labels.BUTTONS["decide"])
 
         target = None
         if subject:
@@ -3170,41 +3174,47 @@ class TrainingParsersMixin:
                 return False
         if target is None:
             # 没有指定科目（离线工具）才退回「决定按钮所在行」
-            decide = self.match_text(texts, labels.BUTTONS["decide"])
             sel_cy = ((decide.y + decide.height / 2) if decide is not None
                       else self.height / 2)
             target = min(subjects,
                          key=lambda t: abs((t.y + t.height / 2) - sel_cy))
 
-        x1, x2 = int(w * 0.752), int(w * 0.968)
-        t_ring = max(6, int(h * 0.012))
+        x1, x2 = int(w * GOLD_BTN_X[0]), int(w * GOLD_BTN_X[1])
+        half = h * GOLD_BTN_HALF_H
+        pad = max(6, int(h * GOLD_RING_PAD))
 
-        def ring_gold_ratio(cy):
-            y1 = max(0, int(cy - h * 0.055))
-            y2 = min(h, int(cy + h * 0.055))
-            roi = frame[y1:y2, x1:x2]
+        def edge_ratios(cy):
+            """(上边, 下边, 整圈) 三块占比；环带 = 按钮矩形外侧 pad 那一圈。"""
+            right = x2
+            # 选中行的「决定」就在同一行右侧（金色底板/文字），按钮本身也变短：
+            # 右边界收到决定左边，别拿它当金框。
+            if decide is not None and abs(
+                    decide.y + decide.height / 2 - cy) < h * 0.03:
+                right = min(right, int(decide.x) - 6)
+            xa, xb = max(0, x1 - pad), min(w, right + pad)
+            y1 = max(0, int(cy - half - pad))
+            y2 = min(h, int(cy + half + pad))
+            roi = frame[y1:y2, xa:xb]
             if roi.size == 0:
-                return 0.0
+                return 0.0, 0.0, 0.0
             hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
             hue, sat, val = cv2.split(hsv)
-            blue, green, _red = cv2.split(roi)
+            _blue, green, _red = cv2.split(roi)
             # 颜色判据见 GOLD_PIX_HUE_MIN / GOLD_PIX_G_MIN 的注释：
             # 橙黄按钮体 G≈171，真金框 G≈221+，用 G 通道把两者分开。
             gold = ((sat > 110) & (val > 150)
                     & (hue >= GOLD_PIX_HUE_MIN) & (hue <= 42)
                     & (green >= GOLD_PIX_G_MIN))
-            ring = np.zeros(roi.shape[:2], dtype=bool)
-            ring[:t_ring, :] = True
-            ring[-t_ring:, :] = True
-            ring[:, :t_ring] = True
-            ring[:, -t_ring:] = True
-            return float((gold & ring).sum()) / max(int(ring.sum()), 1)
+            # 环带 = 整块减去按钮自己（含 1px 容差）
+            ring = np.ones(gold.shape, dtype=bool)
+            ring[max(0, int(cy - half) - y1):int(cy + half) - y1 + 1,
+                 x1 - xa:right - xa] = False
+            return (float(gold[:pad].mean()), float(gold[-pad:].mean()),
+                    float((gold & ring).sum()) / max(int(ring.sum()), 1))
 
         rows = [target] + [s for s in subjects if s is not target]
-        ratios = [ring_gold_ratio(s.y + s.height / 2) for s in rows]
-        ratio = ratios[0]
-        rest = sorted(ratios[1:])
-        baseline = rest[len(rest) // 2] if rest else 0.0
+        vals = [edge_ratios(s.y + s.height / 2) for s in rows]
+        top, bottom, ratio = vals[0]
         # 过绝对门限的行数（用来识别「整页都这个色」的情况）。
         # 2026-11-12：**彩框行不算金框证据** —— 彩虹边缘本身含一段橙黄，
         # 一屏「1 个彩框 + 2 个金框」正好凑够 6//2 = 3 行，会被 page_wide
@@ -3214,23 +3224,23 @@ class TrainingParsersMixin:
             i for i, s in enumerate(rows)
             if self.has_crit_border(texts, subject=s.name.strip(), quiet=True)
         }
-        over = [v for i, v in enumerate(ratios)
-                if v > GOLD_RING_MIN and i not in crit_idx]
-        # 2026-11-02 改判据：主判据改成**绝对门限 + 颜色**（见 GOLD_PIX_* 注释）。
-        # 「2 倍基线」这条相对判据降级成**兜底**：只有当整页大多数科目行都同时
-        # 过了绝对门限时，才认为这是「界面本身就这样」（例如度假页橙黄按钮），
-        # 而不是真金框。
-        # 为什么不能继续拿基线当主判据：① 度假页把基线抬到 0.229 → 误杀真金框
-        # （本次事故）；② 金框是**逐科目独立**的，物理上可能两行同时有金框，
-        # 那时中位数也跟着升高，又会误杀。两条都指向「别拿基线比大小」。
+        over = [v[2] for i, v in enumerate(vals)
+                if v[2] > GOLD_RING_MIN and i not in crit_idx]
+        # 2026-11-02 改判据：主判据改成**绝对门限 + 颜色**（见 GOLD_PIX_* 注释），
+        # 「整页大多数行都过门限」只用来挡「界面本身就这样」（例如度假页橙黄按钮）。
+        # 金框是**逐科目独立**的，物理上可能两行同时有金框，所以不比基线下限。
         page_wide = len(over) >= max(GOLD_PAGE_WIDE_MIN, len(subjects) // 2)
-        # 2026-10-29：金框在度假页也漏识别，占比与基线一直打出来（校准用）
+        # 2026-10-29：金框在度假页也漏识别，占比一直打出来（校准用）
         # 2026-11-01：`quiet=True` 原来是个**失效开关** —— 训练日选科目的候选扫描
         # （training.py:has_gold_border(..., quiet=True)）传了 True，函数体却从没读过它，
         # 于是 6 个科目×每拍的校准日志照刷。现在真的静音。
         if not quiet:
-            self.log_debug(f"科目金框：{target.name.strip()} 占比 {ratio:.3f}，"
-                           f"其它行中位数 {baseline:.3f}，过门限 {len(over)}/{len(subjects)}")
+            self.log_debug(f"科目金框：{target.name.strip()} 上 {top:.3f}"
+                           f"／下 {bottom:.3f}／整圈 {ratio:.3f}"
+                           f"（上↓下限 {GOLD_SIDE_MIN}，整圈门限 {GOLD_RING_MIN}），"
+                           f"过门限 {len(over)}/{len(subjects)}")
+        if min(top, bottom) < GOLD_SIDE_MIN:
+            return False
         if ratio <= GOLD_RING_MIN:
             return False
         if page_wide:
