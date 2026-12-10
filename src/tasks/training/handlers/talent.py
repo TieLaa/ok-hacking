@@ -22,7 +22,7 @@
                                                （2026-11-07 实机触发 1 次，固定选第一个）
     handle_construction                        工地施工页「进行施工」，天赋「建设达人」
                                                （百目鬼剑；2026-11-13 实机触发 6 次）
-    handle_trpg_dice                           跑团丢骰子：台词二选一 → 「投掷」
+    handle_trpg_dice                           跑团丢骰子：投掷页「投掷」→ 结果页「确定」
                                                （羽濑川湊 / 近江奏；2026-12-10 实机触发）
 
 钓鱼/做饭事件的**第二页转盘**（「转一转」）不在本模块：它是通用 UI 机制，
@@ -852,25 +852,20 @@ class TalentHandlers:
     # ==================== 跑团丢骰子（天赋「跑团」：羽濑川湊 / 近江奏） ====================
 
     def handle_trpg_dice(self, texts):
-        """天赋「跑团」的丢骰子事件：台词二选一 → 点「投掷」。
+        """天赋「跑团」的丢骰子事件：投掷页点「投掷」，结果页点「确定」。
 
-        2026-12-10 实跑（第 1 周，咖啡厅背景，1463x823，`logs/1210-131454_接手`）：
-        - 第一屏是角色事件台词二选一「答应她们 / 拒绝她们」：两条等长（各 4 字）、
-          左边缘只差 2px，都在亮底板上。用户口径：这个事件先选第一个 → 「答应她们」。
-          这一屏通用的「整句选项」判据认不出来（等长 = 被当成段落），所以在
-          事件 handler 之前按事件本身认领。
-        - 第二屏「目标点数 5」+ 骰子 + 底部黄色大按钮「投掷」：点它，一页一拍，
-          投完自然翻页；OCR 漏读「投掷」时退到底部黄色大按钮（和结算页同一处判据）。
-        第二屏以前没人认领，未知页兜底按字数点了背景招牌 `COFFEE`（6 字 >
+        2026-12-10 实跑（第 1 周，咖啡厅背景，1463x823，`logs/1210-132629_接手`）：
+        这个事件是**两页**，两页都有「目标点数」，靠按钮区分：
+        - 第一页「目标点数 5」+ 骰子 + 底部黄色大按钮「投掷」→ 点投掷；
+        - 第二页（结果页）大字「成功 / 失败」+「目标点数 5」+ 掷出的点数 + 一句台词
+          （「虽然有些困难，但还是成功了！」）+ 底部「确定」→ 点确定。
+        第一页以前没人认领：未知页兜底按字数点了背景招牌 `COFFEE`（6 字 >
         「目标点数」4 字）51 下，看门狗 3/3 停任务
-        （`logs/1210-131454_接手/debug/1210-131637_clicks50`）。
+        （`logs/1210-131454_接手/debug/1210-131637_clicks50`）。结果页则被
+        handle_event_choice 当成事件选项 —— 它点的是标题「目标点数」本身，
+        154 拍没推进（`logs/1210-132629_接手/debug/1210-133003_clicks50`）。
+        OCR 漏读按钮文字时退到底部黄色大按钮（和结算页同一处判据）。
         """
-        opts = [t for t in texts if t.name.strip() in labels.TRPG_CHOICES]
-        if len(opts) >= 2:
-            pick = min(opts, key=lambda t: t.y)
-            self.click_box(pick, after_sleep=0.5)
-            self.log_info(f"跑团丢骰子：台词二选一 → 选「{pick.name.strip()}」")
-            return True
         if self.match_text(texts, labels.TRPG_TITLE) is None:
             return False
         roll = self.exact_text(texts, (labels.TRPG_ROLL,))
@@ -878,10 +873,15 @@ class TalentHandlers:
             self.click_box(roll, after_sleep=0.8)
             self.log_info("跑团丢骰子：点「投掷」")
             return True
+        confirm = self.exact_text(texts, labels.BUTTONS["confirm"])
+        if confirm is not None:
+            self.click_box(confirm, after_sleep=0.6)
+            self.log_info("跑团丢骰子：结果页点「确定」")
+            return True
         box = pages.bottom_advance_button(self)
         if box is None:
             return False
         bx, by, bw, bh = box
         self.click(int(bx + bw / 2), int(by + bh / 2), after_sleep=0.8)
-        self.log_info("跑团丢骰子：没读出「投掷」→ 点底部黄色大按钮")
+        self.log_info("跑团丢骰子：没读出按钮文字 → 点底部黄色大按钮")
         return True

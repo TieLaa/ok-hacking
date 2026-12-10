@@ -2945,21 +2945,11 @@ class DivinationEvent(unittest.TestCase):
 
 
 class TrpgDiceEvent(unittest.TestCase):
-    """天赋「跑团」（羽濑川湊）丢骰子事件（2026-12-10 实跑，logs/1210-131454_接手）。
+    """天赋「跑团」（羽濑川湊）丢骰子事件（2026-12-10 实跑，logs/1210-132629_接手）。
 
-    两屏：台词二选一「答应她们 / 拒绝她们」+ 「目标点数 5 / 投掷」。
+    两页：投掷页「目标点数 5 / 投掷」+ 结果页「成功 / 目标点数 5 / 掷出的点数 / 确定」。
     存档帧 1463x823，坐标归一化后放到 1920x1080。
     """
-
-    def test_choice_page_picks_first(self):
-        """两行等长（各 4 字）的选项：通用「整句选项」判据当段落，由事件自己认领。"""
-        texts = [box(1724, 121, "跳过", 85, 49),
-                 box(847, 399, "答应她们", 227, 67),
-                 box(849, 541, "拒绝她们", 221, 63)]
-        task = FakeTask(texts)
-        self.assertEqual(task.options_not_paragraph(texts), [])
-        self.assertTrue(task.handle_trpg_dice(texts))
-        self.assertEqual(task.actions[-1][1], "答应她们")
 
     def test_roll_page_clicks_roll(self):
         texts = [box(870, 316, "目标点数", 181, 54),
@@ -2969,7 +2959,23 @@ class TrpgDiceEvent(unittest.TestCase):
         self.assertTrue(task.handle_trpg_dice(texts))
         self.assertEqual(task.actions[-1][1], "投掷")
 
-    def test_not_claimed_without_event(self):
+    def test_result_page_clicks_confirm(self):
+        """结果页（大字「成功」+ 掷出的点数 + 台词）点「确定」。
+
+        2026-12-10 13:30 实跑：这页被 handle_event_choice 当成事件选项，
+        点的是标题「目标点数」，154 拍没推进。
+        """
+        texts = [box(809, 173, "成功", 299, 186),
+                 box(885, 338, "目标点数", 152, 45),
+                 box(942, 387, "5", 29, 50),
+                 box(893, 497, "13", 126, 112),
+                 box(726, 706, "虽然有些困难，但还是成功了！", 560, 51),
+                 box(907, 932, "确定", 98, 54)]
+        task = FakeTask(texts)
+        self.assertTrue(task.handle_trpg_dice(texts))
+        self.assertEqual(task.actions[-1][1], "确定")
+
+    def test_not_claimed_without_title(self):
         task = FakeTask([box(900, 300, "选择笔记", 200, 50)])
         self.assertFalse(task.handle_trpg_dice(task._texts))
 
@@ -11285,10 +11291,12 @@ class StartablePages(unittest.TestCase):
         task = FakeTask([box(400, 850, "VS", 90, 40), box(300, 60, "比分", 200, 40)])
         self.assertFalse(task.is_startable(task._texts))
 
-    def test_trpg_dice_pages_are_startable(self):
-        """2026-12-10：跑团丢骰子两屏都没有返回入口，但 handler 能处理，就地开始。
+    def test_event_pages_without_back_are_startable(self):
+        """2026-12-10：这两页都没有返回入口，但 handler 能处理，就地开始。
 
-        停在这页开跑时 `recover_to_lobby` 必然失败（无返回控件），
+        - 跑团丢骰子的投掷页（`handle_trpg_dice`）；
+        - 另一个角色事件的台词二选一「答应她们 / 拒绝她们」（`handle_event_choice`）。
+        停在这两页上开跑时 `recover_to_lobby` 必然失败（无返回控件），
         不加白名单会直接 `recover_failed` → 整轮起不来。
         """
         for texts in (
