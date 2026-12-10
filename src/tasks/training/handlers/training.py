@@ -579,17 +579,21 @@ class TrainingHandlers:
             self.log_warning("认不出任何训练科目")
             return False
 
-        # 候选科目 = **队友 / 金框 / 彩框 满足其一**（2026-12-10 用户口径）。
+        # 候选科目 = **彩框 / 金框 / 队友 满足其一**（2026-12-10 用户口径）。
+        # 判定顺序按「越好认的越靠前」：彩框 > 金框 > 小人。Python 的 `or`
+        # 从左到右短路，写在最前面的先求值、先满足；`ring_hit` 也放在
+        # `with_team` 前面，仅框的科目就不依赖更难认的小人识别。
         # 旧规则（2026-11-20「没有队友不能入选」）的前提是「队友=基数」；
         # 现在基数来自预览主+副（已含器材/等级），队友只是乘数，所以
         # 「只有金框/彩框、没有小人」的科目同样可能赢（实拍 71×1.25 > 25×1.4）。
-        icons = self.find_teammate_icons()
-        with_team = [n for n in boxes if self.has_teammate_icon(boxes[n], icons)]
         ring_hit = [n for n in boxes
-                    if self.has_gold_border(texts, subject=n, quiet=True)
-                    or self.has_crit_border(texts, subject=n, quiet=True)]
+                    if self.has_crit_border(texts, subject=n, quiet=True)
+                    or self.has_gold_border(texts, subject=n, quiet=True)]
+        rest = [n for n in boxes if n not in ring_hit]
+        icons = self.find_teammate_icons() if rest else []
+        with_team = [n for n in rest if self.has_teammate_icon(boxes[n], icons)]
         current = self.current_subject(texts)
-        candidates = [n for n in boxes if n in with_team or n in ring_hit]
+        candidates = [n for n in boxes if n in ring_hit or n in with_team]
         self.log_info("候选科目（小人 " + ("、".join(with_team) if with_team else "无")
                       + "｜圈亮 " + ("、".join(ring_hit) if ring_hit else "无")
                       + "｜当前 " + (current or "无") + "）：" + "、".join(candidates))
