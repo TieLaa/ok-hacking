@@ -22,12 +22,14 @@
                                                （2026-11-07 实机触发 1 次，固定选第一个）
     handle_construction                        工地施工页「进行施工」，天赋「建设达人」
                                                （百目鬼剑；2026-11-13 实机触发 6 次）
+    handle_trpg_dice                           跑团丢骰子：台词二选一 → 「投掷」
+                                               （羽濑川湊 / 近江奏；2026-12-10 实机触发）
 
 钓鱼/做饭事件的**第二页转盘**（「转一转」）不在本模块：它是通用 UI 机制，
 非天赋事件（如「球队经理的小帮助」）也触发同样的转盘，2026-11-05 起
 归 `handlers/wheel.py: handle_spin_wheel`。
 
-**还没触发过**的天赋（潜水/跑团/异世界碎片/演唱会/汉堡券/占卜/
+**还没触发过**的天赋（潜水/异世界碎片/演唱会/汉堡券/占卜/
 龙宫寺集团）已在 `docs/RULES.md` 里占位：没有实机截图，写不了判据；触发后
 按「实现一个新天赋事件」的步骤补——
 
@@ -40,6 +42,7 @@
 
 import time
 
+from src.tasks.training import pages
 from src.tasks.ui import labels
 
 # 做饭页同一页重复存证的间隔（秒）：点卡 → 点确定要 2~3 拍，别把一页刷成十几张图。
@@ -845,3 +848,40 @@ class TalentHandlers:
         return True
 
     # ==================== 占卜结束 ====================
+
+    # ==================== 跑团丢骰子（天赋「跑团」：羽濑川湊 / 近江奏） ====================
+
+    def handle_trpg_dice(self, texts):
+        """天赋「跑团」的丢骰子事件：台词二选一 → 点「投掷」。
+
+        2026-12-10 实跑（第 1 周，咖啡厅背景，1463x823，`logs/1210-131454_接手`）：
+        - 第一屏是角色事件台词二选一「答应她们 / 拒绝她们」：两条等长（各 4 字）、
+          左边缘只差 2px，都在亮底板上。用户口径：这个事件先选第一个 → 「答应她们」。
+          这一屏通用的「整句选项」判据认不出来（等长 = 被当成段落），所以在
+          事件 handler 之前按事件本身认领。
+        - 第二屏「目标点数 5」+ 骰子 + 底部黄色大按钮「投掷」：点它，一页一拍，
+          投完自然翻页；OCR 漏读「投掷」时退到底部黄色大按钮（和结算页同一处判据）。
+        第二屏以前没人认领，未知页兜底按字数点了背景招牌 `COFFEE`（6 字 >
+        「目标点数」4 字）51 下，看门狗 3/3 停任务
+        （`logs/1210-131454_接手/debug/1210-131637_clicks50`）。
+        """
+        opts = [t for t in texts if t.name.strip() in labels.TRPG_CHOICES]
+        if len(opts) >= 2:
+            pick = min(opts, key=lambda t: t.y)
+            self.click_box(pick, after_sleep=0.5)
+            self.log_info(f"跑团丢骰子：台词二选一 → 选「{pick.name.strip()}」")
+            return True
+        if self.match_text(texts, labels.TRPG_TITLE) is None:
+            return False
+        roll = self.exact_text(texts, (labels.TRPG_ROLL,))
+        if roll is not None:
+            self.click_box(roll, after_sleep=0.8)
+            self.log_info("跑团丢骰子：点「投掷」")
+            return True
+        box = pages.bottom_advance_button(self)
+        if box is None:
+            return False
+        bx, by, bw, bh = box
+        self.click(int(bx + bw / 2), int(by + bh / 2), after_sleep=0.8)
+        self.log_info("跑团丢骰子：没读出「投掷」→ 点底部黄色大按钮")
+        return True

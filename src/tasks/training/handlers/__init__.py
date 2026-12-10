@@ -99,6 +99,11 @@ HANDLERS = (
     # 天赋「占卜」（卧云真昼）：选牌页「占卜时间」+ 6 张背面牌，结果页「占卜时间 / 中吉 / 确定」。
     # 选牌页没有「确定」，旧版落到 unknown 点屏幕中央 → 接管 3 次停任务（2026-11-13 16:45 实跑）。
     TalentHandlers.handle_divination,
+    # 跑团丢骰子（天赋「跑团」，羽濑川湊 / 近江奏，2026-12-10 实跑）：
+    # 台词二选一「答应她们 / 拒绝她们」+ 「目标点数 / 投掷」两屏。
+    # 必须排在 handle_event_choice 之前：二选一是等长的两行，通用「整句选项」
+    # 判据会把它当段落排掉。
+    TalentHandlers.handle_trpg_dice,
     # 「选择憋气难度」页（2026-11-04 实跑）：标题 + 底部「确定」，没有别的判据。
     # 必须排在通用「确定/下一步」类 handler 之前，否则会被 popup 的「关闭/取消」抢走。
     TrainingHandlers.handle_breath_difficulty,
