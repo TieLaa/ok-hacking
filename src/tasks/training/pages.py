@@ -93,6 +93,10 @@ PRIORITY = {
     "park_detail": 91,
     "shop": 100,
     "story_arrow": 120,
+    # 钓鱼结算页（成功/大成功 + 小鱼也是鱼/满载而归）：**必须排在 popup 之前**，
+    # 否则会被「点击屏幕继续」这行字先归成 popup，交给通用兜底
+    # （2026-12-10 14:30 实跑：通用兜底被跨局计数误判，一拍没点就停任务）。
+    "fishing_result": 124,
     "popup": 125,
     # 训练日主界面最后：很多页面都有「训练」这个词，必须让专属页面先认
     "training_hub": 140,
@@ -111,6 +115,8 @@ PRIORITY = {
 EXPECTED_OVERLAPS = {
     frozenset(("register_player", "result")),
     frozenset(("match_result", "popup")),
+    # 钓鱼结算页本身带「点击屏幕继续」，popup 的判据也会命中它。
+    frozenset(("fishing_result", "popup")),
     frozenset(("park", "park_detail")),
 }
 
@@ -391,6 +397,15 @@ def _is_stamina_recover(task, texts):
         return True                                     # 详情层「使用道具」
     return (task.match_text(texts, labels.STAMINA_RECOVER_MARKS[1]) is not None
             and task.match_text(texts, "下次恢复") is not None)
+
+
+def _is_fishing_result(task, texts):
+    """钓鱼结算页：「成功/大成功」+ 钓鱼独有文案（小鱼也是鱼 / 满载而归）。
+
+    只看「点击屏幕继续」会把它归成 popup（通用兜底），业务上没有归口；
+    这页有专属 handler `handle_fishing_result`，按独有文案认领后点提示推进。
+    """
+    return task.match_text(texts, labels.FISHING_RESULT_MARKS) is not None
 
 
 def _is_popup(task, texts):
@@ -944,6 +959,7 @@ _ANCHORS = {
     "rest_confirm": _is_rest_confirm,
     "manuscript_submit": _is_manuscript_submit,
     "announcement": _is_announcement,
+    "fishing_result": _is_fishing_result,
     "popup": _is_popup,
     "park_detail": _is_park_detail,
     "vacation": _is_vacation,

@@ -7660,19 +7660,18 @@ class AffectionUpCutsceneHint(unittest.TestCase):
         self.assertEqual(task.actions[-1][0], "click_box")
         self.assertEqual(task.actions[-1][1], "点击任意区域继续")
 
-    def test_retries_second_tick_then_fallback(self):
-        """第 2 拍（整页粒子文字变了）仍然再点一次，第 3 拍才走兜底。
+    def test_retries_three_ticks_then_fallback(self):
+        """点击被吞最多给 3 拍；第 4 拍还在 = 真卡住，存证停。
 
-        旧计数键是整页文字集，粒子/顶栏每拍都变 → 每拍重置，2 拍上限永远到不了。
+        3 拍是用户 2026-12-10 定的上限：识别不到靠多拍没用。
         """
         task = FakeTask(list(self.TEXTS))
         seen = []
         task.blind_fallback = lambda texts, tag, finder=None: seen.append(tag)
-        self.assertTrue(task.tap_hint_advance(task._texts))
-        task._texts = list(self.TEXTS) + [box(320, 500, "★", 30, 30)]
-        self.assertTrue(task.tap_hint_advance(task._texts))
-        self.assertEqual(task.actions[-1][0], "click_box")
-        task._texts = list(self.TEXTS) + [box(320, 500, "4", 30, 30)]
+        for extra in ("★", "4", "5"):
+            self.assertTrue(task.tap_hint_advance(task._texts))
+            self.assertEqual(task.actions[-1][0], "click_box")
+            task._texts = list(self.TEXTS) + [box(320, 500, extra, 30, 30)]
         self.assertTrue(task.tap_hint_advance(task._texts))
         self.assertEqual(seen, ["tap_no_advance"])
 
@@ -7712,6 +7711,67 @@ class AffectionUpCutsceneHint(unittest.TestCase):
         self.assertTrue(task.tap_hint_advance(task._texts))
         self.assertEqual(seen, [])
         self.assertEqual(task.actions[-1][0], "click_box")
+
+
+class FishingGroundSettle(unittest.TestCase):
+    """2026-12-10 实跑三局：钓鱼场第一拍点卡 + 「确定」都白点（卡片还在滑入）。"""
+
+    TEXTS = [box(640, 100, "请选择1个钓鱼场", 300, 50),
+             box(300, 300, "家门口的小溪", 240, 60),
+             box(640, 300, "普通的钓鱼场", 240, 60),
+             box(980, 300, "专业的钓鱼场", 240, 60),
+             box(300, 560, "0", 60, 40),
+             box(640, 560, "10", 60, 40),
+             box(980, 560, "20", 60, 40),
+             box(640, 900, "确定", 120, 50)]
+
+    def test_first_tick_only_observes(self):
+        task = FakeTask(list(self.TEXTS))
+        self.assertTrue(task.handle_fishing_ground(task._texts))
+        self.assertEqual(task.actions, [])
+
+    def test_second_tick_clicks_card_and_confirm(self):
+        task = FakeTask(list(self.TEXTS))
+        task.handle_fishing_ground(task._texts)
+        task.actions.clear()
+        self.assertTrue(task.handle_fishing_ground(task._texts))
+        names = [a[0] for a in task.actions]
+        self.assertIn("click", names)
+        self.assertIn("click_box", names)
+
+
+class FishingResultAdvance(unittest.TestCase):
+    """2026-12-10 14:30 实跑：钓鱼成功结算页必须有自己的 handler。
+
+    这页原来只凭「点击屏幕继续」归成 popup，交给通用兜底；跨局计数误判时
+    一拍没点就停任务（logs/1210-142841_第2局_佐久间雨乃/debug/
+    1210-143030_tap_no_advance_miss）。
+    """
+
+    TEXTS = [box(580, 139, "成功", 233, 137),
+             box(585, 430, "小鱼也是鱼", 291, 72),
+             box(537, 539, "钓鱼不是只为结果，而是享受过程", 475, 36),
+             box(601, 652, "点击屏幕继续", 258, 48)]
+
+    def test_classified_as_fishing_result_not_popup(self):
+        from src.tasks.training.pages import classify_page
+        task = FakeTask(list(self.TEXTS))
+        self.assertEqual(classify_page(task, task._texts)[0], "fishing_result")
+
+    def test_clicks_hint_text(self):
+        task = FakeTask(list(self.TEXTS))
+        self.assertTrue(task.handle_fishing_result(task._texts))
+        self.assertEqual(task.actions[-1][0], "click_box")
+        self.assertEqual(task.actions[-1][1], "点击屏幕继续")
+
+    def test_hint_missing_clicks_measured_point(self):
+        """提示文字 OCR 漏读时，页面已由独有文案确认 → 按实测坐标点。"""
+        task = FakeTask([box(580, 139, "大成功", 233, 137),
+                         box(585, 430, "满载而归！", 291, 72)])
+        self.assertTrue(task.handle_fishing_result(task._texts))
+        self.assertEqual(task.actions[-1][0], "click")
+        self.assertLessEqual(abs(task.actions[-1][1] - 960), 3)
+        self.assertLessEqual(abs(task.actions[-1][2] - 886), 3)
 
 
 class DumpDebugOnceArrayFrame(unittest.TestCase):
@@ -9632,6 +9692,21 @@ class TalentStockEvent(unittest.TestCase):
         # 上一局攒到 90 多次的点击计数不能带进新的一局（否则开局就误判卡住）
         self.assertIsNone(task._day_key)
         self.assertEqual(task._day_clicks, 0)
+
+    def test_reset_run_state_clears_tap_counters(self):
+        """跨局残留的「点击屏幕继续」计数必须清：步号每局从 0 重数。
+
+        2026-12-10 14:30 实跑：上一局 `_tap_step=1109` 带进本局，
+        `97 - 1109` 被当成「相邻拍」→ 本局第一拍就判成第 3 拍，停任务。
+        """
+        task = FakeTask([])
+        task._tap_sig = ("点击屏幕继续", "popup")
+        task._tap_count = 3
+        task._tap_step = 1109
+        task.reset_run_state()
+        self.assertIsNone(task._tap_sig)
+        self.assertEqual(task._tap_count, 0)
+        self.assertEqual(task._tap_step, -99)
 
     def test_unknown_effect_falls_back_to_first_option(self):
         """收益读不出来但**另一个是纯回精力** → 必须选这个未知的（2026-10-30 口径）。

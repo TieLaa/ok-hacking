@@ -244,6 +244,10 @@ class TalentHandlers:
     # 三张卡的价格左→右递增，实测两局都是 0 / 10 / 20（2026-10-30、2026-11-12）。
     # 只在 OCR 读不到价格时兜底；读到了就用真值。
     GROUND_PRICES = (0, 10, 20)
+    # 头一拍只观察、不点：这一页卡片是滑入的，第一拍点下去不生效
+    # （2026-12-10 实跑三局，第一拍点卡 + 「确定」都白点，页面多出「请选择一个选项」）。
+    # 和炒股页 `STOCK_SETTLE_TICKS` 同一套机制：靠跳过一整拍躲动画，不叠加 sleep。
+    GROUND_SETTLE_TICKS = 1
 
     def handle_fishing_ground(self, texts):
         """钓鱼场三选一：挑**买得起的最贵**那张，再点「确定」。
@@ -269,6 +273,12 @@ class TalentHandlers:
         cards = [t for t in texts if t.name.strip() in self.GROUND_NAMES]
         if self.exact_text(texts, ("请选择1个钓鱼场",)) is None and len(cards) < 2:
             return False
+
+        ticks = getattr(self, "_ground_ticks", 0) + 1
+        self._ground_ticks = ticks
+        if ticks <= self.GROUND_SETTLE_TICKS:
+            self.log_debug(f"钓鱼场：第 {ticks} 拍只观察（躲滑入）")
+            return True
 
         money = self.read_money(texts)
 
@@ -325,6 +335,29 @@ class TalentHandlers:
             self.click(int(self.width * 0.5), int(self.height * 0.885),
                        after_sleep=0.9)
         self.log_info("钓鱼场：确定")
+        return True
+
+    FISHING_RESULT_MARKS = labels.FISHING_RESULT_MARKS
+    # 实拍「点击屏幕继续」框 (601,652,258,48) @1463x823 → 中心 (0.5w, 0.82h)。
+    # 只在提示文字 OCR 漏读、但页面已被独有文案确认时用。
+    FISHING_RESULT_HINT_POINT = (0.500, 0.821)
+
+    def handle_fishing_result(self, texts):
+        """钓鱼结算页（成功/大成功 + 小鱼也是鱼/满载而归）：点提示推进。
+
+        2026-12-10 14:30 实跑（logs/1210-142841_第2局_佐久间雨乃/debug/
+        1210-143030_tap_no_advance_miss）：这一页原来只凭「点击屏幕继续」
+        归成 popup，交给通用兜底；跨局计数误判时一拍没点就停任务。
+        现在按钓鱼独有文案认领（`pages._is_fishing_result` 同源），
+        提示文字漏读时也按实测坐标点一下，不再依赖那行字是否被 OCR 读到。
+        """
+        if self.match_text(texts, self.FISHING_RESULT_MARKS) is None:
+            return False
+        if self.match_text(texts, labels.TAP_TO_CONTINUE_HINTS) is not None:
+            return self.tap_hint_advance(texts)
+        x, y = self.FISHING_RESULT_HINT_POINT
+        self.click(int(self.width * x), int(self.height * y), after_sleep=0.5)
+        self.log_warning("钓鱼结算：没认出「点击屏幕继续」→ 按实测坐标点提示位置")
         return True
 
     # 「钓鱼啦！」那一页的转盘：见 handlers/wheel.py: handle_spin_wheel（通用机制）。

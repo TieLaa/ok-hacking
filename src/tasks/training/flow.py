@@ -549,6 +549,12 @@ class TrainingFlowMixin:
         # 「同一个 handler 连续命中」计数（STALL_LIMITS 用），换局必须清
         self._loop_handler = None
         self._loop_count = 0
+        # 「点击屏幕继续」的重试计数：**每局必须清**。步号每局从 0 重数，
+        # 上一局的 `_tap_step`（1000+）带进本局会算出负差、被当成「相邻拍」
+        # → 本局第一拍就判成第 3 拍，直接停任务（2026-12-10 14:30 钓鱼结算页实跑）。
+        self._tap_sig = None
+        self._tap_count = 0
+        self._tap_step = -99
         # 旁路页面分类的缓存：换局重新记录「页面变化」，不要把上一局最后一页带进来
         self._page_id = None
         self._page_conflict = ()

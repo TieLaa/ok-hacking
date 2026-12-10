@@ -41,6 +41,7 @@ PAGE_HANDLERS = {
     "izumi_question": "handle_izumi_question",
     "divination": "handle_divination",
     "stock_pick": "handle_stock_pick",
+    "fishing_result": "handle_fishing_result",
     "construction": "handle_construction",
     "event_choice": "handle_event_choice",
     "prepare": "handle_prepare",
