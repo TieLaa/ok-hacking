@@ -79,3 +79,6 @@ _game_data_/
 .cache/
 # 训练倍率纪录（长期保存的用户数据，不进版本库）
 newrecord/
+
+# 本地规划文档，不进版本库
+todo.md
