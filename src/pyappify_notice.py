@@ -28,8 +28,22 @@ def _versions(env):
     return app, starting
 
 
+def _write_marker(version, marker_path=None):
+    path = _marker_path(marker_path)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(version, encoding="utf-8")
+        return True
+    except OSError:
+        return False
+
+
 def prepare_pyappify_notice(env=None, marker_path=None):
-    """当前版本已提示过 → 把 starting 对齐到当前版本；须在 import ok 之前调用。"""
+    """当前版本已提示过 → 把 starting 对齐到当前版本；须在 import ok 之前调用。
+
+    首次看到新版本时也会立刻记下标记：提示可能只显示一次，但进程未必能
+    “正常退出”到 ``mark_pyappify_notice``（启动器可能直接结束它）。
+    """
     env = _env(env)
     app, starting = _versions(env)
     if not app or not starting or app == starting:
@@ -37,11 +51,12 @@ def prepare_pyappify_notice(env=None, marker_path=None):
     try:
         seen = _marker_path(marker_path).read_text(encoding="utf-8").strip()
     except OSError:
-        return False
-    if seen != app:
-        return False
-    env["PYAPPIFY_APP_STARTING_VERSION"] = app
-    return True
+        seen = ""
+    if seen == app:
+        env["PYAPPIFY_APP_STARTING_VERSION"] = app
+        return True
+    _write_marker(app, marker_path)
+    return False
 
 
 def mark_pyappify_notice(env=None, marker_path=None):
@@ -50,10 +65,4 @@ def mark_pyappify_notice(env=None, marker_path=None):
     app, starting = _versions(env)
     if not app or not starting:
         return False
-    path = _marker_path(marker_path)
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(app, encoding="utf-8")
-        return True
-    except OSError:
-        return False
+    return _write_marker(app, marker_path)

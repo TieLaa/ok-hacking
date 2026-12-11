@@ -26,10 +26,11 @@ class PyappifyNotice(unittest.TestCase):
             f.write(version)
 
     def test_first_launch_shows_then_is_marked(self):
-        """第一次更新后照常提示；正常退出记下版本，下一次启动被跳过。"""
+        """第一次更新后照常提示；看到新版本就先记标记，进程被强杀也不会重复提示。"""
         env = self._env()
         self.assertFalse(prepare_pyappify_notice(env, self.marker))
         self.assertEqual(env["PYAPPIFY_APP_STARTING_VERSION"], "v0.2.16")
+        self.assertTrue(os.path.exists(self.marker))
 
         self.assertTrue(mark_pyappify_notice(env, self.marker))
 
