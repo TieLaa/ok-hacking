@@ -3852,21 +3852,33 @@ class SubjectRanking(unittest.TestCase):
         key = subject_priority(task.subject_score(r), 1400, 1575, 100)
         self.assertEqual(key[0], 1.0)
 
-    def test_subject_value_is_base_times_people_and_ring_plus_manager(self):
-        """2026-12-10：基数 × (1+0.18·人+0.25·p) + 22 经理；器材已在基数里。"""
+    def test_subject_value_uses_style_table_plus_manager(self):
+        """2026-12-11：基数 × people_mult(人数, 流派) + 22 经理；训练流查训练表。"""
         task = FakeTask([])
-        # 人 = 2 队友 + 1 经理 + 1 队长 = 4，彩框 p=1 → 1 + 0.72 + 0.25
         r = {"mates": 2, "manager": 1, "gold": 0, "crit": True}
-        self.assertAlmostEqual(task.subject_value(r, 100), 100 * 1.97 + 22,
+        # 训练流 3 人 → 2.47；50×2.47 + 22 = 145.5
+        self.assertAlmostEqual(task.subject_value(r, 50, "训练流"), 145.5,
                                places=4)
-        # 金框 p=0.5、无经理：1 + 0.18 + 0.125
-        gold = {"mates": 0, "manager": 0, "gold": 1, "crit": False}
-        self.assertAlmostEqual(task.subject_value(gold, 100), 100 * 1.305,
+        # 其它流派 3 人 → 1.85；50×1.85 + 22 = 114.5
+        self.assertAlmostEqual(task.subject_value(r, 50, "商店流"), 114.5,
                                places=4)
-        # 无框、无经理：1 + 0.18
-        plain = {"mates": 0, "manager": 0, "gold": 0, "crit": False}
-        self.assertAlmostEqual(task.subject_value(plain, 100), 100 * 1.18,
+        # 框不影响评分（暴击已在面板里）
+        plain = {"mates": 2, "manager": 1, "gold": 0, "crit": False}
+        self.assertAlmostEqual(task.subject_value(plain, 50, "训练流"), 145.5,
                                places=4)
+        # 无经理：没有 22 项；训练流 2 人 → 1.64
+        no_mgr = {"mates": 2, "manager": 0, "gold": 0, "crit": False}
+        self.assertAlmostEqual(task.subject_value(no_mgr, 50, "训练流"), 82.0,
+                               places=4)
+
+    def test_people_mult_tables_and_extrapolation(self):
+        """两张人数表：n≤6 查表，n>6 按 训练 0.60 / 其它 0.35 外推。"""
+        task = FakeTask([])
+        self.assertEqual(task.people_mult(0, "训练流"), 1.00)
+        self.assertEqual(task.people_mult(6, "训练流"), 4.34)
+        self.assertAlmostEqual(task.people_mult(7, "训练流"), 4.94, places=4)
+        self.assertEqual(task.people_mult(3, "商店流"), 1.85)
+        self.assertAlmostEqual(task.people_mult(7, "商店流"), 3.29, places=4)
 
     def test_position_priority_table(self):
         from src.tasks.training import attributes
@@ -6456,16 +6468,13 @@ class StylePlanRules(unittest.TestCase):
         self.assertFalse(task.handle_training_plan(texts))
         self.assertEqual(task.actions, [])
 
-    # ---------- 识别队长（旧 handle_style_probe 已删除）----------
-    # 2026-11-01：识别改成**主动**做（daycycle._resolve_style_step）：
-    # 接手别人的局 → 点返回回到「带日历的页面」→ 点日历 → 抓名字 → 查表定流派；
-    # 认不出 → 弹窗「未能识别到队长」，**不许保底**。
-    # 旧的 handle_style_probe 只在训练日触发（要求「星期」+「休息」），
-    # 接手的局在周末永远点不了日历 → 扭蛋流跑成训练流（19:19 事故）。
-    # 覆盖见 StyleResolution 里的 test_path_b_*。
+    # ---------- 识别队长（2026-12-11：不再主动点日历）----------
+    # 旧 handle_style_probe / daycycle._resolve_style_step 已删除：
+    # 流派只在监控页/配置里定，缺失时开局提示并停止（不保底）。
+    # 游戏每天自动弹的「训练计划页」仍会读左上角队长，见 handle_training_plan。
 
     def test_start_training_resets_style(self):
-        """点「开始训练」= 新的一局：流派清空，等日历重新认队长。"""
+        """点「开始训练」= 新的一局：流派清空，等训练计划页/监控页重新定。"""
         texts = [box(700, 100, "确认编队", 300, 50),
                  box(900, 800, "开始训练", 240, 60)]
         task = FakeTask(texts)
@@ -6696,7 +6705,7 @@ class StylePlanRules(unittest.TestCase):
         self.assertFalse(any("训练「投射」" in m for m in task.logs))
 
     def test_timeline_lists_each_subject_condition_and_weights(self):
-        """「选科」每条 = <总分> 科目 基数 ×系数（人·框）；兜底写「没有基数」。"""
+        """「选科」每条 = <总分> 科目 基数 [基数归一]×[人数归一]；兜底写「没有基数」。"""
         task = self._subject_page_task({"投射": 0, "意识": 0})
         task.find_teammate_icons = lambda *a, **k: [(1820, 300), (1820, 420)]
         self.assertTrue(task.handle_subject_select(task._texts))
@@ -6708,8 +6717,8 @@ class StylePlanRules(unittest.TestCase):
         self.assertTrue(any("投射 兜底（没有基数）" in d for d in details),
                         details)
 
-    def test_timeline_shows_base_multiplier_and_ring(self):
-        """有基数：<总分> 科目 主M+副S=基数 ×系数（人N·框）（2026-12-10）。"""
+    def test_timeline_shows_base_multiplier(self):
+        """有基数：<总分> 主M+副S=基数 ×人数归一(人N)（2026-12-11）。"""
         task = self._subject_page_task({"投射": 0, "意识": 0})
         task.find_teammate_icons = lambda *a, **k: [(1820, 300), (1820, 420)]
         task.read_panel_gains = lambda texts, subject=None: (20, 5)
@@ -6717,8 +6726,8 @@ class StylePlanRules(unittest.TestCase):
         details = [e["detail"] for e in task.info["timeline"]
                    if e["event"] == "选科"]
         line = next(d for d in details if "投射 主20+副5=25" in d)
-        self.assertTrue(line.startswith("<29.5>"), line)
-        self.assertIn("×1.18（人1·无框）", line)
+        self.assertTrue(line.startswith("<25.00>"), line)
+        self.assertIn("×1.00（训练流·人0）", line)
         self.assertIn("★", line)
         self.assertTrue(any("意识" in d and "没读到基数" in d for d in details),
                         details)
@@ -6749,15 +6758,16 @@ class StylePlanRules(unittest.TestCase):
                     if e["event"] == "选科"]
 
         with mock.patch.object(attributes, "priority_attrs", return_value={"投射"}):
-            # 有基数：25 × (1+0.18×1) × 1.1
+            # 训练流 1 人 → 1.10；25×1.10=27.5，优先 ×1.1=30.25
             task = self._subject_page_task({"投射": 0, "意识": 0})
             task.find_teammate_icons = lambda *a, **k: [(1820, 300), (1820, 420)]
             task.analyze_preview = lambda t, subject=None: dict(base, mates=1)
             task.read_panel_gains = lambda texts, subject=None: (20, 5)
             self.assertTrue(task.handle_subject_select(task._texts))
             line = next(d for d in details(task) if "投射 主20+副5=25" in d)
-            # 人 = 1 队友 + 0 经理 + 1 队长 = 2 → ×(1+0.18×2)=1.36，再 ×1.1
-            self.assertTrue(line.startswith(f"<{25 * 1.36 * 1.1:.1f}>"), line)
+            # 训练流 1 人 → 1.10；25×1.10=27.5，优先 ×1.1=30.25
+            self.assertTrue(line.startswith("<30.25>"), line)
+            self.assertIn("×1.10（训练流·人1）", line)
             self.assertIn("★  优先", line)
 
             # 兜底（没基数）：1.00 × 1.1 = 1.10
@@ -10212,17 +10222,16 @@ class MonitorTimeline(unittest.TestCase):
 
 
 class StyleResolution(unittest.TestCase):
-    """流派来源：配置里的「指定队长」说了算（用户 2026-11-01 口径）。
+    """流派来源：监控页「指定流派」/ 配置队长（2026-12-11 口径）。
 
     事故（2026-11-01 19:19 实跑）：扭蛋流跑成了训练流。
     根因：旧逻辑只在 `is_lobby()` 时才套用配置队长，而**接手的局不是大厅**，
-    于是 `_style` 一直是空的 → `style` 兜底成「训练流」；
-    而日历只在训练日弹，周末（非训练日）永远读不到实际队长。
+    于是 `_style` 一直是空的 → `style` 兜底成「训练流」。
 
-    修法（2026-11-01 用户口径，**两条路径都不许保底**）：
-      A. 配置里有队长 → 查表定流派；查不到 → **弹窗「未能识别到队长」**。
-      B. 配置为空（快速接手）→ 点返回回到「带日历的页面」→ 点日历 →
-         抓队长名字 → 查表定流派；认不到 → **弹窗**。
+    现行规则（2026-12-11）：流派只在监控页/配置里定，不再回训练室点日历。
+      A. 有「指定流派」→ 直接用；
+      B. 没有流派但有队长 → 查表定流派；
+      C. 两者都没有 → **提示并停止本局**，让用户去监控页选流派。
     """
 
     def _task(self, config):
@@ -10245,17 +10254,14 @@ class StyleResolution(unittest.TestCase):
         self.assertEqual(task.style, "训练流")
         self.assertTrue(task.style_known)
 
-    def test_no_captain_waits_for_calendar(self):
-        """路径 B 的入口：配置为空 → 不定流派，走「点日历识别」那条路。
-
-        **不再保底「训练流」** —— 那是 19:19 事故的根因（扭蛋流跑成训练流）。
-        """
+    def test_no_captain_or_style_cannot_resolve(self):
+        """配置为空 → 不定流派；调用方（run/apply_style_choice）会提示并停止。"""
         task = self._task({"指定队长": ""})
         self.assertFalse(task.resolve_style_by_config())
         self.assertFalse(task.style_known)
 
-    def test_unknown_captain_falls_back_to_calendar(self):
-        """配置的名字不在角色表 → 不能瞎定流派，走路径 B。"""
+    def test_unknown_captain_cannot_resolve(self):
+        """配置的名字不在角色表 → 不能瞎定流派，交给调用方提示。"""
         task = self._task({"指定队长": "查无此人"})
         self.assertFalse(task.resolve_style_by_config())
         self.assertFalse(task.style_known)
@@ -10287,109 +10293,14 @@ class StyleResolution(unittest.TestCase):
         self.assertTrue(task.apply_style_choice())
         self.assertEqual(task.style, "商店流")
 
-    def test_empty_style_without_captain_goes_to_calendar(self):
-        """流派为空且没有指定队长 → 回日历路径（接手局只认一次）。"""
+    def test_clearing_style_stops_the_run(self):
+        """流派被清空且没有指定队长 → 提示并停止（不再回日历）。"""
         task = self._task({"指定队长": "", "指定流派": "扭蛋流"})
         task.apply_style_choice()
         task.config["指定流派"] = ""
         self.assertFalse(task.apply_style_choice())
-        self.assertTrue(task._style_pending)
-
-    def test_calendar_path_resolves_captain(self):
-        """路径 B：从日历读到队长名 → 查表定流派，并写死进配置。"""
-        task = self._task({"指定队长": ""})
-        self.assertTrue(task.resolve_style_by_calendar_name("野上泷"))
-        self.assertEqual(task.style, "扭蛋流")
-        self.assertEqual(task.config["指定流派"], "扭蛋流")
-        self.assertTrue(task.style_known)
-
-    def test_alert_when_captain_not_resolvable(self):
-        """认不出 → **弹窗**，不许保底。"""
-        task = self._task({"指定队长": ""})
-        calls = []
-        task.alert = lambda title, text: calls.append((title, text))
-        self.assertFalse(task.captain_alert())
-        self.assertEqual(calls[0][0], "认不出队长")
-        self.assertEqual(calls[0][1], "未能识别到队长")
-
-    # ---------- 路径 B：接手 → 点返回 → 点日历 → 抓名字 ----------
-
-    GATE = [box(30, 20, "第1周", 120, 40), box(200, 20, "星期五", 130, 40),
-            box(380, 16, "130/130", 210, 53),
-            box(721, 54, "北空之丘女子高校", 200, 40),
-            box(950, 560, "商店", 130, 50), box(1150, 700, "出行", 160, 70)]
-    MAP = [box(814, 461, "游戏厅", 148, 57), box(1538, 606, "公园", 102, 51),
-           box(258, 748, "餐厅", 104, 60), box(1010, 897, "步行街", 148, 58)]
-
-    def test_path_b_returns_until_calendar_page(self):
-        """路径 B 第一步：**点返回直到回到带日历的页面**。
-
-        「带日历的页面」= 训练室/校门口（有日期、不是地点内页/地图）。
-        判据不能靠「有休息」—— 校门口没有「休息」，
-        那样接手的局在周末永远点不了日历（2026-11-01 实测）。
-        """
-        task = self._task({"指定队长": ""})
-        task._style_pending = True
-        # 周末地图：有地点名 → 还不是「带日历的页面」→ 该点返回
-        self.assertFalse(task._looks_like_calendar_host(self.MAP))
-        # 校门口：有日期、没有地点名 → 就是它
-        self.assertTrue(task._looks_like_calendar_host(self.GATE))
-        # 日历页本身不该再点日历（再点就把它关了）
-        plan = [box(173, 60, "先斗", 184, 117),
-                box(334, 91, "的训练计划", 300, 74),
-                box(182, 171, "星期", 66, 36),
-                box(361, 164, "星期二", 93, 45),
-                box(200, 400, "弹跳训练", 120, 50),
-                box(400, 400, "意识训练", 120, 50)]
-        self.assertFalse(task._looks_like_calendar_host(plan))
-
-    def test_path_b_full_flow(self):
-        """路径 B 全流程：地图 → 返回 → 校门口 → 点日历 → 抓名字 → 定流派。
-
-        用**真实日历帧的 OCR 坐标**（logs/events/1101-122630_handle_training_plan.jpg：
-        「先斗」(173,60,184,117) + 「的训练计划」(334,91,300,74)）。
-        """
-        task = self._task({"指定队长": ""})
-        task._style_pending = True
-        plan = [box(173, 60, "先斗", 184, 117),
-                box(334, 91, "的训练计划", 300, 74),
-                box(182, 171, "星期", 66, 36),
-                box(361, 164, "星期二", 93, 45),
-                box(547, 171, "星期三", 90, 34),
-                box(200, 400, "弹跳训练", 120, 50),
-                box(400, 400, "意识训练", 120, 50),
-                box(600, 400, "体能训练", 120, 50)]
-
-        # 1) 在周末地图 → 点返回
-        task._resolve_style_step(self.MAP)
-        self.assertNotEqual(getattr(task, "_style_probe_state", None), "点日历")
-        self.assertEqual(task._style_return_tries, 1)
-
-        # 2) 到校门口 → 进「点日历」
-        task._resolve_style_step(self.GATE)
-        self.assertEqual(task._style_probe_state, "点日历")
-
-        # 3) 点日历 → 进「抓名字」
-        task._resolve_style_step(self.GATE)
-        self.assertEqual(task._style_probe_state, "抓名字")
-
-        # 4) 日历页 → 读到「先斗」→ 定流派「扭蛋流」
-        task._resolve_style_step(plan)
-        self.assertTrue(task.style_known)
-        self.assertEqual(task.style, "扭蛋流")
-        self.assertFalse(task.style_pending())
-
-    def test_path_b_alerts_when_calendar_unreachable(self):
-        """点满返回次数还没到带日历的页面 → 弹窗「未能识别到队长」。"""
-        task = self._task({"指定队长": ""})
-        calls = []
-        task.alert = lambda title, text: calls.append((title, text))
-        task._style_pending = True
-        task._style_return_tries = task.CAPTAIN_RETURN_MAX
-        task._resolve_style_step(self.MAP)
-        self.assertEqual(calls[0][1], "未能识别到队长")
-        self.assertFalse(task.style_pending())
-
+        self.assertIn("流派", task._abort_reason)
+        self.assertFalse(task.style_known)
 
 class QueueStyleSync(unittest.TestCase):
     """队列换队长：只在**真的换了人**时带出新流派（2026-11-23）。

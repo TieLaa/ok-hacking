@@ -654,7 +654,7 @@ class MonitorTab(CustomTab):
 
         改队长会把该队长的流派写进「指定流派」并立即生效；之后用户想换流派
         就在流派下拉里显式改。取消勾选（name 为空）时流派改回「未指定」，
-        接手时日历认出队长会再写回来（运行中本局 `_style` 不动）。
+        下次开局会要求先选流派（不再去点日历，运行中本局 `_style` 不动）。
         """
         task = self._task()
         if task is None:
@@ -676,14 +676,14 @@ class MonitorTab(CustomTab):
         if not value:
             # 取消勾选队长 = 无队长模式（接手一局没打完的训练）。
             # 用户 2026-11-11 口径：「刷到目标分」**保留** —— 勾了就是
-            # 「接手后按日历认出来的队长继续练到分停」，取消队长不能把
+            # 「接手后按训练计划页认出来的队长继续练到分停」，取消队长不能把
             # 这个设置吃掉；没勾的话本来就跑完这局就停。
             if task.config.get("刷到目标分"):
                 logger.info("监控页：取消指定队长 → 「刷到目标分」保留"
-                            "（接手后按日历认到的队长生效）")
-                self._notify("已取消指定队长：刷分设置保留，接手后按日历认出的队长继续")
-            # 2026-11-23 用户口径：取消队长 → 流派也回到「未指定」，
-            # 接手时日历认出队长才能写进流派；运行中本局的 `_style` 不动。
+                            "（接手后按训练计划页认到的队长生效）")
+                self._notify("已取消指定队长：刷分设置保留，接手后按训练计划页认出的队长继续")
+            # 2026-11-23 用户口径：取消队长 → 流派也回到「未指定」；
+            # 2026-12-11：下次开局会提示去流派下拉选一个（不再点日历）。
             if (task.config.get("指定流派") or "") != styles.UNSET_STYLE:
                 task.config["指定流派"] = styles.UNSET_STYLE
                 logger.info("监控页：取消指定队长 → 流派改回「未选择」")
@@ -821,7 +821,7 @@ class MonitorTab(CustomTab):
         （editingFinished）就写 `目标分`（set_score_target）。
 
         - 勾上：有队长 → 下次开局按 `"队长:目标分"` 建队列；
-          没队长（接手模式）→ 允许先勾，日历认出队长后由
+          没队长（接手模式）→ 允许先勾，训练计划页认出队长后由
           `flow.adopt_calendar_captain` 写回队长再生效。
         - 取消勾选：`刷到目标分=False`，一局结束判定时读到就停
           （本局跑完，不再开新局）。
@@ -845,13 +845,13 @@ class MonitorTab(CustomTab):
         target = self._read_target(task)
         if not captain:
             # 接手模式（不指定队长 = 接着跑一局没打完的训练）：
-            # 允许先勾，等局内日历认出队长后由 `adopt_calendar_captain` 写回。
+            # 允许先勾，等局内训练计划页认出队长后由 `adopt_calendar_captain` 写回。
             if target and int(task.config.get("目标分") or 0) != target:
                 task.config["目标分"] = target
             task.config["刷到目标分"] = True
-            logger.info("监控页：刷到目标分 → 开（接手模式：等日历认出队长后生效）")
+            logger.info("监控页：刷到目标分 → 开（接手模式：等训练计划页认出队长后生效）")
             self._notify("已开启「刷到目标分」：接手局跑起来、"
-                         "日历认出队长后自动按他刷分")
+                         "训练计划页认出队长后自动按他刷分")
             self._update_data()
             return
         if target and int(task.config.get("目标分") or 0) != target:

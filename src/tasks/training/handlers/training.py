@@ -274,7 +274,7 @@ class TrainingHandlers:
             self.log_info(f"训练计划：队长「{name}」→ 流派「{style}」", notify=True)
         elif name:
             # 名字看着像人名但角色表里没有（SR/R 卡没收录 / OCR 认错）：
-            # 先按训练流跑，但**允许再试**（最多 3 次，见 handle_style_probe）
+            # 先按训练流跑，下一天再弹训练计划时还会重试（style_known 仍为 False）。
             self._style_name = name
             self.log_warning(f"训练计划：队长「{name}」不在角色表里 → 先按「{self.style}」跑")
         else:
@@ -526,7 +526,7 @@ class TrainingHandlers:
                    width=20, height=y2 - y1)
 
     def handle_subject_select(self, texts):
-        """训练科目页：探测候选科目，按「基数 × 表情 × 暴击 + 经理帮助」选。
+        """训练科目页：探测候选科目，按「基数 × 人数倍率表 + 经理 22」选。
 
         实机（2026-10-26）：
         - 每点一个科目，被选中的科目会移到右上「大按钮」位，其余按钮整体上移，
@@ -625,13 +625,12 @@ class TrainingHandlers:
             r = results[current]
             base_info = ""
             if r.get("base_main") is not None:
-                base_info = f"｜主{r['base_main']}+副{r['base_sub']}={r['base_main']+r['base_sub']}"
-            score_shown = self.subject_value(
-                r, (r.get("base_main") or 0) + (r.get("base_sub") or 0))
+                base_info = (f"｜主{r['base_main']}+副{r['base_sub']}"
+                             f"={r['base_main']+r['base_sub']}")
             self.log_info(
                 f"当前已选「{current}」：队友 {r['mates']}｜经理 {r['manager']}"
                 f"｜装备 {r['equip']}｜满经验 {r['full']}｜金框 {r['gold']}"
-                f"｜彩虹 {int(r['crit'])}｜评分 {score_shown:.1f}"
+                f"｜彩虹 {int(r['crit'])}｜人 {self.subject_people(r)}"
                 f"｜训练后精力 {r['after'] if r['after'] is not None else '?'}"
                 f"｜失败率 {r['fail'] if r['fail'] is not None else '?'}%"
                 f"{base_info}")
@@ -653,13 +652,12 @@ class TrainingHandlers:
             r = results[name]
             base_info = ""
             if r.get("base_main") is not None:
-                base_info = f"｜主{r['base_main']}+副{r['base_sub']}={r['base_main']+r['base_sub']}"
-            score_shown = self.subject_value(
-                r, (r.get("base_main") or 0) + (r.get("base_sub") or 0))
+                base_info = (f"｜主{r['base_main']}+副{r['base_sub']}"
+                             f"={r['base_main']+r['base_sub']}")
             self.log_info(
                 f"探测「{name}」：队友 {r['mates']}｜经理 {r['manager']}"
                 f"｜装备 {r['equip']}｜满经验 {r['full']}｜金框 {r['gold']}"
-                f"｜彩虹 {int(r['crit'])}｜评分 {score_shown:.1f}"
+                f"｜彩虹 {int(r['crit'])}｜人 {self.subject_people(r)}"
                 f"｜训练后精力 {r['after'] if r['after'] is not None else '?'}"
                 f"｜失败率 {r.get('fail') if r.get('fail') is not None else '?'}%"
                 f"{base_info}")
@@ -715,21 +713,22 @@ class TrainingHandlers:
                 self.exit_page(after_sleep=0.15)
                 return True
             pool = [current] if current in boxes else list(boxes)
-        # 选科评分（2026-12-10 用户口径）：**不再分维归一化**，直接算期望点数。
-        #   score = 基数(主+副，已含器材) × (1 + e·人 + c·p) + 经理帮助
-        #   - 人 = 队友 + 经理 + 队长；表情随机，只按在场人数算，不读具体表情；
-        #   - p = 彩框 1 / 金框 0.5 / 无框 0（同一件器材的暴击，只差触发率）；
-        #   - 器材值已经写在预览主+副里，不单列；经理只有 1 个，帮助直接加。
+        # 选科评分（2026-12-11 用户口径）：基数(点) × people_mult(人数, 流派) + 22（经理）。
+        #   基数 = 预览主+副（含器材、暴击）；人数 = 队友 + 经理（队长不算）；
+        #   people_mult 训练流 / 其它流派两张表，n>6 按各自斜率外推，不封顶；
+        #   优先属性 ×1.1 仍放在最终分上（priority_tilt）。
         with_base = [n for n in pool
                      if (results.get(n) or {}).get("base_main") is not None]
+        base_of = {}
         if with_base:
-            ranked = {}
             for n in with_base:
                 r = results[n]
-                base = (r.get("base_main") or 0) + (r.get("base_sub") or 0)
-                ranked[n] = priority_tilt(n, self.subject_value(r, base))
+                base_of[n] = (r.get("base_main") or 0) + (r.get("base_sub") or 0)
+            ranked = {n: priority_tilt(
+                n, self.subject_value(results[n], base_of[n], self.style))
+                for n in with_base}
             self.log_debug("选科目打分：" + "、".join(
-                f"{n}{'*' if n in priority else ''}={ranked[n]:.1f}"
+                f"{n}{'*' if n in priority else ''}={ranked[n]:.2f}"
                 for n in sorted(ranked, key=ranked.get, reverse=True)))
         else:
             ranked = {n: rank(n) for n in pool}
@@ -779,13 +778,16 @@ class TrainingHandlers:
         value = attr_values.get(name)
         cap = caps.get(name)
         gap = cap - value if cap is not None and value is not None else None
-        # 评分 = 基数 × (1+0.18·人+0.25·p) + 经理帮助；优先属性 ×1.1 放在最终分上。
-        score_shown = self.subject_value(
-            r, (r.get("base_main") or 0) + (r.get("base_sub") or 0))
+        # 评分 = 基数(点) × people_mult(人数, 流派) + 22（经理）；优先 ×1.1 已进 ranked。
+        if with_base:
+            score_shown = self.subject_value(
+                r, base_of.get(name, 0), self.style)
+        else:
+            score_shown = self.subject_score(r)
         self.log_info(
             f"选科目「{name}」（队友 {r['mates']}｜经理 {r['manager']}｜装备 {r['equip']}"
             f"｜满经验 {r['full']}｜金框 {r['gold']}｜彩虹 {int(r['crit'])}"
-            f"｜评分 {score_shown:.1f}"
+            f"｜评分 {score_shown:.2f}"
             f"｜当前值 {value if value is not None else '?'}"
             f"/{cap if cap is not None else '?'}"
             f"（缺口 {gap if gap is not None else '?'}）"
@@ -810,9 +812,8 @@ class TrainingHandlers:
         self.log_info(f"训练「{name}」（失败率 "
                       f"{chosen_fail if chosen_fail is not None else '?'}%）")
         # 监控页「最近事件」：每个识别到的科目各写一条（用户 2026-12-10）。
-        # 格式：<总分> 主M+副S=基数 ×系数（人N·框） [+22经理] 标记
-        # 总分是实际参与排序的数：有基数 = `subject_value`（优先属性再 ×1.1）；
-        # 一个基数都没读到时走兜底，写 `subject_priority` 的排序分。
+        # 格式：<总分> 主M+副S=基数 ×人数倍率（流派·人N） [+22经理] 标记
+        # 总分 = `subject_value`（优先属性再 ×1.1）；没有基数的科目走兜底。
         rows = []
         for n in boxes:
             r = results.get(n)
@@ -844,7 +845,8 @@ class TrainingHandlers:
                     base = (r.get("base_main") or 0) + (r.get("base_sub") or 0)
                     cond = ("未参与排名（没读到基数）" if n in candidates
                             else "未入候选")
-                    rows.append((n, f"<—> {n} {self.subject_value_text(r, base)}"
+                    rows.append((n, f"<—> {n} "
+                                     f"{self.subject_value_text(r, base, self.style)}"
                                      f" -> {cond}{suffix}"))
                 continue
             if isinstance(key, tuple):
@@ -852,8 +854,9 @@ class TrainingHandlers:
                 rows.append((n, f"<{total:.2f}> {n} 兜底（没有基数）{suffix}"))
                 continue
             base = (r.get("base_main") or 0) + (r.get("base_sub") or 0)
-            rows.append((n, f"<{key:.1f}> {n} "
-                             f"{self.subject_value_text(r, base)}{suffix}"))
+            rows.append((n, f"<{key:.2f}> {n} "
+                             f"{self.subject_value_text(r, base, self.style)}"
+                             f"{suffix}"))
         # _ui_event 每写一条就插到最前；从低分往高分写，最优的排最上面。
         def order(n):
             key = ranked.get(n)

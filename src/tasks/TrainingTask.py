@@ -112,8 +112,6 @@ class TrainingTask(TrainingFlowMixin, TrainingParsersMixin, TrainingScoringMixin
         # 2026-11-23 起流派是独立存储值，选队长时带出一次，之后各改各的。
         self._style = None
         self._style_name = None         # 日历上读到的队长名（日志/复盘用）
-        # 2026-11-01：识别队长的计数器搬到 daycycle（_style_return_tries /
-        # _style_calendar_tries），旧的 _style_probe_* 随 handle_style_probe 删了。
 
     # 顺序见 training/handlers/__init__.py
     HANDLERS = HANDLERS

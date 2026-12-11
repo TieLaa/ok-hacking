@@ -159,11 +159,9 @@ class DryRunTask(TrainingTask):
         self._round_score_seen = False
         self._score_click_at = 0.0
         self._match_intro_at = 0.0
-        # 流派识别（2026-10-29）：None = 还不知道，等着开日历认队长
+        # 流派：只在监控页/配置里定；缺失时开局提示并停止，不再点日历（2026-12-11）
         self._style = None
         self._style_name = None
-        self._style_probe_tries = 0
-        self._style_probe_at = 0.0
 
     # ---------- 坐标换算 ----------
     def width_of_screen(self, ratio):

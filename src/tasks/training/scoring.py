@@ -12,12 +12,14 @@ from src.tasks.ui import labels
 
 class TrainingScoringMixin:
 
-    # 选科评分（2026-12-10 用户口径）：**不再分维归一化**，直接算期望点数。
-    #   score = 基数(预览主+副，已含器材) × (1 + e·人 + c·p) + 经理帮助
-    #   - 人 = 队友 + 经理 + 队长；表情随机，只按在场人数算，不读具体表情；
-    #   - p = 彩框 1 / 金框 0.5 / 无框 0（同一件器材的暴击，只差触发率）；
-    #   - 器材值已经写在预览主+副里，不单列；经理只有 1 个，帮助直接加 22。
-    # 常量在 `strategy/params.json` 的 `scoring`；旧的 five-weight 只给兜底用。
+    # 选科评分（2026-12-11 用户口径）：
+    #   score = 基数(点) × people_mult(人数, 流派) + manager_help（经理在场时）
+    #   - 基数 = 预览主+副（已含器材、暴击，不再单列）；
+    #   - 人数 = 队友 + 经理（队长不算）；表情随机，不读具体表情，只用人数；
+    #   - people_mult 查表：训练流 / 其它流派两张表（1:1:1 与 60% 同表情率枚举），
+    #     n>6 按各自斜率外推；不封顶，希雅等超人数上限直接算；
+    #   - 经理帮助 22 点是属性点，直接加、不乘人数，和基数分差同一量纲。
+    # 金框/彩框只决定候选资格，不进评分；旧的 five-weight 只给兜底用。
     @classmethod
     def _weights(cls):
         return params.scoring
@@ -28,50 +30,55 @@ class TrainingScoringMixin:
                 "gold": 0, "crit": False, "color": 0, "manager_crit": 0}
 
     @classmethod
-    def subject_factors(cls, r):
-        """(人数, 暴击率, 表情乘数, 暴击乘数)；主评分和日志共用这一份口径。"""
-        w = cls._weights()
-        n = (r.get("mates") or 0) + (r.get("manager") or 0) + 1
-        p = (w["crit_chance_color"] if r.get("crit")
-             else w["crit_chance_gold"] if r.get("gold") else 0.0)
-        return n, p, 1 + w["expr_per_mate"] * n, 1 + w["crit_gain"] * p
+    def subject_people(cls, r):
+        """参与表情加成的人数：队友 + 经理（队长不算，`read_scene` 已扣掉）。"""
+        return (r.get("mates") or 0) + (r.get("manager") or 0)
 
     @classmethod
-    def subject_value(cls, r, base):
-        """选科主评分（2026-12-10 用户口径）。
+    def people_mult(cls, n, style):
+        """人数倍率（2026-12-11 用户口径）：n≤6 查流派表，n>6 按斜率外推。"""
+        w = cls._weights()
+        if style == "训练流":
+            table = w["people_mult_training"]
+            slope = w["people_mult_slope_training"]
+        else:
+            table = w["people_mult_other"]
+            slope = w["people_mult_slope_other"]
+        if n < len(table):
+            return table[n]
+        return table[-1] + (n - len(table) + 1) * slope
 
-        `base` = 预览主+副（已经含器材，见用户 2026-12-10 的六张实拍）。
-        先按一阶式 `基数 × (1 + e·人 + c·p)` 算，再按经理帮助加点；
+    @classmethod
+    def subject_value(cls, r, base, style):
+        """选科主评分（2026-12-11 用户口径）。
+
+        `base` = 预览主+副（已含器材、暴击）；`style` = 当前流派（训练流单独一张表）。
+        人数倍率见 `people_mult`；经理 22 点直接加、不乘人数；人数不封顶。
         不乘优先属性的 1.1（那一步由调用方 `priority_tilt` 做）。
         """
-        w = cls._weights()
-        n, p, _expr, _crit = cls.subject_factors(r)
-        value = base * (1 + w["expr_per_mate"] * n + w["crit_gain"] * p)
+        value = base * cls.people_mult(cls.subject_people(r), style)
         if r.get("manager"):
-            value += w["manager_help"]
+            value += cls._weights()["manager_help"]
         return value
 
     @classmethod
-    def subject_value_text(cls, r, base):
-        """监控页「选科」行的人话展开：主M+副S=基数 ×系数（人N·框） [+22经理]。"""
-        w = cls._weights()
-        n, p, _expr, _crit = cls.subject_factors(r)
-        mult = 1 + w["expr_per_mate"] * n + w["crit_gain"] * p
+    def subject_value_text(cls, r, base, style):
+        """监控页「选科」行：主M+副S=基数 ×人数倍率（流派·人N） [+22经理]。"""
+        mult = cls.people_mult(cls.subject_people(r), style)
         main, sub = r.get("base_main"), r.get("base_sub")
-        ring = "彩框" if r.get("crit") else "金框" if r.get("gold") else "无框"
         text = (f"主{main if main is not None else '?'}"
                 f"+副{sub if sub is not None else '?'}={base}"
-                f" ×{mult:.2f}（人{n}·{ring}）")
+                f" ×{mult:.2f}（{style}·人{cls.subject_people(r)}）")
         if r.get("manager"):
-            text += f" +{w['manager_help']:.0f}经理"
+            text += f" +{cls._weights()['manager_help']:.0f}经理"
         return text
 
     @classmethod
     def subject_score(cls, r):
         """**兜底**：一个基数都没读到时用的旧五项权重（不参与正常选科）。
 
-        2026-12-10 起主路径改用 `subject_value`（器材已在基数、表情按人数、
-        金/彩只差概率）；这里保留给 `attributes.subject_priority` 的兜底排序。
+        2026-12-10 起主路径改用 `subject_value`（基数保留点数、人数倍率查表、
+        金/彩只作候选资格）；这里保留给 `attributes.subject_priority` 的兜底排序。
         """
         if not r:
             return 0.0

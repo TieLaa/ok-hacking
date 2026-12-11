@@ -274,38 +274,28 @@ class TrainingFlowMixin:
         if interaction is not None and hasattr(interaction, "abort_check"):
             interaction.abort_check = self.input_blocked
             self._gate_interaction = interaction      # 退出时按这个引用摘掉（见 run）
-        # 2026-11-01 修正（用户口径）：队长/流派**都不许保底**：
-        #   0. 2026-11-23：监控页选了明确「指定流派」→ 直接用它，不查队长、不点日历；
-        #   A. 否则配置里填了「指定队长」→ 查表定流派；
-        #      查得到 √，查不到 → **弹窗**。
-        #   B. 否则（快速接手）→ 点多次返回回到训练室/校门口（那里能看到日期），
-        #      点日历 → 抓队长名字 → 查表定流派；
-        #      认到了 √，认不到 → **弹窗**。
-        #
-        # 旧逻辑的毛病：认不出就静默兜底「训练流」，结果扭蛋流跑成训练流
-        # （实跑 2026-11-01 19:19），而且日志上看不出来。
-        #
-        # 这里只做「指定流派 / 路径 A」——路径 B 要点几次返回、跨几拍才能完成，
-        # 放在主循环里做（见 `_resolve_style_step`）。
+        # 2026-12-11 用户口径：流派只在监控页/配置里定，不再回训练室点日历。
+        #   0. 监控页选了「指定流派」→ 直接用它；
+        #   A. 否则配置了「指定队长」→ 查表定流派；
+        #   B. 两者都没有 → **提示并停止**，让用户在监控页选流派后再开始。
+        # 认不出就静默兜底「训练流」会让扭蛋流跑成训练流（2026-11-01 事故），
+        # 所以这里不保底，也不去猜。
         self.reset_style()
         if not self.resolve_style_by_config():
-            self._style_pending = True
-            self.log_info("未指定队长 → 回训练室/校门口点日历，识别队长")
-        else:
-            # 明确流派/配置队长已经把流派定下来了 → 明确关掉「待认队长」，
-            # 否则上一局留下的 True 会让这一局开局先去点日历（多角色换人时踩过）
-            self._style_pending = False
+            self.log_error(
+                "未指定流派：请在监控页选择流派（或指定队长）后再开始",
+                notify=True)
+            return False
         if (self.configured_style() and self.config.get("刷到目标分")
                 and not self.configured_captain()):
-            # 明确流派时不点日历 → 认不出队长 → 没有位置读评分。提前说清楚，
+            # 明确流派但没有指定队长 → 没有位置读评分。提前说清楚，
             # 别让用户以为「勾了刷分却只跑一局」是 bug。
             self.log_warning("已指定流派但没有指定队长：没有位置读不了评分 → "
                              "本次只跑一局（刷到目标分需要勾选队长）", notify=True)
         # 运行期状态每次开局都要清（2026-10-29 实机：连开第二把时任务秒退，
         # 因为 _register_stage 还停在上次的 "back"，run() 的终点判据立刻命中）
         self.reset_run_state()
-        self.log_info(f"流派：{self.style}"
-                      + ("" if self.style_known else "（待日历识别队长）"))
+        self.log_info(f"流派：{self.style}")
         # 用户 2026-11-04 口径：「2000 步的限制不要了」—— 正常运行**不封顶**。
         # 只有 MCP 的 tick harness（`tools/mcp/training_tick.py`）会用
         # `单局最大操作数` 注入一个临时上限（跑 N 拍就停），所以这里只在
@@ -437,15 +427,6 @@ class TrainingFlowMixin:
                 self._no_change = 0
                 self.sleep(interval)
                 continue
-
-            # ---- 队长/流派还没定 → 先专心认队长，不做别的 ----
-            # 2026-11-01 用户口径：接手别人的局时，点多次返回回到训练室/校门口，
-            # 点日历抓队长名字。识别期间**不跑别的动作** ——
-            # 认错队长 = 整局按错流派跑（比停下来更糟）。
-            if self.style_pending():
-                if self._resolve_style_step(texts):
-                    self.sleep(interval)
-                    continue
 
             # ---- 一局的终点：注册球员六步走完、**回到大厅**才算跑完 ----
             # 2026-10-27 用户补充：打完训练赛 → 注册球员 → 编队 → 保存 → 回大厅，
@@ -675,8 +656,7 @@ class TrainingFlowMixin:
         勾了「刷到目标分」就应该接到这个人身上继续练到分停。
         两个认识名字的地方都调这里：
 
-        - 日历：`handlers/training.handle_training_plan` /
-          `daycycle.resolve_style_by_calendar_name`；
+        - 日历：`handlers/training.handle_training_plan`（游戏每天自动弹的训练计划页）；
         - 选队长页：`handlers/entry.handle_captain`（游戏恢复的上次队长）。
 
         - 只在**接管模式**（配置里没有队长）生效 —— 用户自己指定过队长时
@@ -809,10 +789,8 @@ class TrainingFlowMixin:
         """
         previous = getattr(self, "_style_name", None)   # 上一局实际队长
         self.reset_style()
-        # **不是** True：`_style_pending` 的含义是「流派没定，要去点日历认队长」，
-        # 换队长的流派由下一局开头的 `resolve_style_by_config()` 直接用配置定，
-        # 置 True 会让新一局开局先去点日历（2026-11-04 写多角色队列时差点踩这个坑）。
-        self._style_pending = False
+        # 换队长的流派由下一局开头的 `resolve_style_by_config()` 直接用配置定；
+        # 没配置流派/队长时开局会提示用户去监控页选，不再去点日历。
         # 2026-11-23：真的换了队长才带出新流派。队列里「同一个队长再练一局」
         # 也会走这里（`advance_queue_after_round`），不能把用户手改的流派顶掉。
         if name != previous:
@@ -1378,44 +1356,37 @@ class TrainingFlowMixin:
     def style(self):
         """当前流派 —— 选队长时带出并存进「指定流派」，监控页可随时改。
 
-        快速接手流程：进训练时既没有流派也没有队长 → 点一次日历解析队长流派。
-        全自动流程（另一条流程，尚未实装）：开局自己把流派写进 `_style`。
-        还没定下来时按「训练流」跑（最保守）。
+        快速接手流程：进训练时既没有流派也没有队长 → 不再点日历，
+        开局直接提示去监控页选流派（2026-12-11 用户口径）。
+        还没定下来时仍按「训练流」兜底（只作为异常路径的默认值）。
         """
         return getattr(self, "_style", None) or "训练流"
 
     @property
     def style_known(self):
-        """流派定了没有？没定就要去开日历认队长。"""
+        """流派定了没有？没定说明配置/监控页都没选（或队长不在角色表）。"""
         return bool(getattr(self, "_style", None))
 
     def reset_style(self):
         """清空流派（新的一局 / 接管一局）：下一拍由 `resolve_style_by_config` 重新定。"""
         self._style = None
         self._style_name = None
-        # 状态机和计数器必须一起清：ok-script 复用同一个 Task 实例，
-        # 上一局停在「抓名字」且 tries 已到 3，新局会直接进「抓名字」→
-        # 一次读不到就放弃（2026-11-10 19:10 实跑：开新局 0.07 秒就报「未能识别到队长」）。
-        self._style_probe_state = None
-        self._style_return_tries = 0
-        self._style_calendar_tries = 0
 
     def apply_style_choice(self):
         """监控页改了「指定流派」→ **立即生效**（用户 2026-11-23 口径）。
 
         配置的流派直接换 `_style`，下一拍决策就用新流派。当天已经去过/买过
         的记录是事实，不回滚；剩余行程按新流派重算（`DayState.style` 每拍同步）。
-        流派为空（还没选）时：有队长就查表带出；没队长就置 `_style_pending`
-        回日历路径（接手局只认一次，结果写死进配置）。
+        流派为空（还没选）时：有队长就查表带出；两者都没有 → 提示并停止本局
+        （2026-12-11：不再回训练室点日历）。
         """
         name = getattr(self, "_style_name", None)   # 队长身份不是流派，保留
         self.reset_style()
         self._style_name = name
         if self.resolve_style_by_config():
-            self._style_pending = False
             return True
-        self._style_pending = True
-        self.log_info("流派：未选择 + 未指定队长 → 回训练室/校门口点日历识别")
+        self._abort_reason = "流派未选择：请在监控页选择流派（或指定队长）"
+        self.log_error(f"{self._abort_reason} → 停止本局", notify=True)
         return False
 
     def configured_captain(self):
@@ -1437,7 +1408,8 @@ class TrainingFlowMixin:
         旧代码的「指定队长」只用于在选择队长页挑卡（handlers/entry.py），
         从没写进 `_style`；而 `_style` 的唯一赋值点是日历解析
         （handlers/training.py:handle_training_plan）。于是只要队长不是从日历读的，
-        第一个训练日就必然触发 handle_style_probe 去点左上角日历，
+        第一个训练日就必然触发 `handle_style_probe` 去点左上角日历
+        （该主动点日历机制已于 2026-12-11 删除），
         跟「配置里填了队长就开局有流派」的注释完全不一致。
 
         2026-11-23：与 `resolve_style_by_config` 合并（原来两处同一套查表）。

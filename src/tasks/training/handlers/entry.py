@@ -659,10 +659,11 @@ class EntryHandlers:
             self.click_box(target, after_sleep=0.8)
         else:
             self.flow_click("confirm_start", after_sleep=0.8)
-        # 新的一局：队长可能换了 —— 明确流派/配置队长就按它写流派，否则等日历解析
+        # 新的一局：队长可能换了 —— 明确流派/配置队长就按它写流派，否则保持未定
+        # （2026-12-11：不再去点日历，开局检查会提示用户去监控页选流派）
         self.reset_style()
         # 配置的流派与队长无关，永远套用；没有流派时才按配置队长查一次表，
-        # 选的是别的卡（配置队长不在池子里）就等日历读实际队长。
+        # 选的是别的卡（配置队长不在池子里）就保持未定。
         if (getattr(self, "_captain_matched_config", False)
                 or self.configured_style()):
             self.apply_configured_captain()
@@ -670,7 +671,7 @@ class EntryHandlers:
         self._note_auto_done = False
         self._note_next_tries = 0
         self.log_info("开始训练（已扣专注，不可退）｜流派：" + self.style
-                      + ("" if self.style_known else "（待日历识别队长）"))
+                      + ("" if self.style_known else "（流派未定）"))
         return True
 
     def _vertical_choice(self, texts):
