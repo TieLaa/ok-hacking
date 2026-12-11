@@ -7,6 +7,13 @@ here, it falls back to that version's commit messages.
 Format: `## <version>` starts a version, `- ` starts one change. The About page
 lists the entries of **every** version between the installed one and the target.
 
+## v0.3.3
+
+- The update-success notice is shown only once: the first launch after an update still opens About, later launches go straight to the Monitor page.
+- Subject scoring now uses `preview main + secondary (equipment and crit included) × people multiplier + 22 (manager present)`; training and other styles use different people tables, values extrapolate beyond 6 people, and gold/color frames only decide candidate eligibility.
+- Failure-rate cap defaults to 20% for new configs (or when the key is missing); existing configs are not overwritten.
+- When no captain/style is available, startup shows a message and stops instead of going back to the training room to guess the captain from the calendar; only the daily auto-popup training-plan page still reads the captain.
+
 ## v0.3.2
 
 - Semi-automatic training can now continue: after taking over a training run already in progress, finishing one round starts the next automatically when "train until target score" is checked; without it the run still stops after that round.
