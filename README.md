@@ -84,8 +84,8 @@ k × C = (N − k) × W + R
 ## 它能做什么
 
 - **自动训练**：自动跑完一局养成——训练日选科目、周末活动、比赛日处理，循环到赛季结束
-- **监控页**：一屏看当前周次、精力、六维、分数预测；布局改 `configs/monitor_layout.json`、样式改 `assets/ui/monitor.*.qss`，存盘即生效不用重启
-- **29 项任务配置**：失败率上限、休息精力阈值、指定队长、公园选项、商店购买策略、扭蛋品质优先、比赛日处理、技能标签优先……全部在 GUI 里逐项可调，不用改代码
+- **监控页**：一屏看当前周次、精力、六维、分数预测；布局改 `configs/monitor_layout.json`，存盘即生效不用重启，主题跟随应用
+- **30+ 项任务配置**：失败率上限、休息精力阈值、指定队长、公园选项、商店购买策略、扭蛋品质优先、比赛日处理、技能标签优先……全部在 GUI 里逐项可调，不用改代码
 - **卡死自恢复**：点击后界面指纹不变会累计计数，同一天超限就接管；接管 3 次仍不动就停下存证
 - **MCP 开发循环**：改任务源码 → `reload_tasks` → 不重启 GUI 直接验证
 
@@ -156,9 +156,9 @@ Start-Process -FilePath ".\.venv\Scripts\python.exe" -ArgumentList "main_debug.p
 ## 使用
 
 1. 启动后先到「截图方式」页确认抓到了游戏画面（截一张图看看）；
-2. 到「任务」页展开「自动训练」，按需改配置。**队长留空 = 快速接手**：只跑你手动开好的局，遇到开局页面会停下，不替你开局；
+2. 到「任务」页展开「自动训练」，按需改配置。**队长留空 = 不指定人选**：会沿用游戏恢复的上次队长；勾「刷到目标分」会接着刷，没勾跑完这局就停；
 3. 点开始，切到「监控」页看进度；
-4. 卡住时先读文本：`logs/debug/<时间>_<tag>/` 里有 `ocr.txt`（文字+坐标）和 `actions.txt`，够判断卡在哪一步；只有 OCR 漏判（按钮没识别出来）时才需要看 `frame.jpg`。
+4. 卡住时先读文本：`logs/<局ID>/debug/<时间>_<tag>/` 里有 `ocr.txt`（文字+坐标）和 `actions.txt`，够判断卡在哪一步；只有 OCR 漏判（按钮没识别出来）时才需要看 `frame.jpg`。MCP 运行的在 `logs/mcp/<run_id>/<局ID>/`。
 
 运行时的配置以 `configs/TrainingTask.json` 为唯一真相（GUI 改的就是它）。
 
@@ -170,7 +170,7 @@ Start-Process -FilePath ".\.venv\Scripts\python.exe" -ArgumentList "main_debug.p
 | `src/tasks/training/` | 养成循环的全部业务代码（flow / parsers / scoring / handlers / places） |
 | `src/tasks/training/handlers/__init__.py` | handler 的**唯一**优先级表 |
 | `src/interaction/GirlsInteraction.py` | 本游戏专用的真鼠标输入后端（管理员 + 前台置前） |
-| `src/ui/` | 监控页（`MonitorTab.py` 取数据，`monitor_view.py` 渲染） |
+| `src/ui/` | 监控页（`MonitorTab.py` 取数据/基类，`MonitorKitTab.py` 装配，`monitor_kit_view.py` 渲染） |
 | `configs/` | 运行时配置（不入库） |
 | `docs/` | 工程文档；`docs/shots/` 是 handler 回归的期望帧 |
 | `tools/` | 运维与调试脚本（抓帧、看日志、MCP 探针）；不放业务判据 |

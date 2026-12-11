@@ -12,8 +12,8 @@ Automation for the Windows client of **Basketball Girls: Leap to the Top** (篮�
 ## What it does
 
 - **Training loop**: plays a full career run — picks subjects on training days, handles weekend activities, deals with match days — until the season ends
-- **Monitor page**: week, stamina, six stats and score prediction in one screen. Layout lives in `configs/monitor_layout.json`, styling in `assets/ui/monitor.*.qss`; both reload on save without restarting
-- **29 task options**: failure-rate cap, rest threshold, designated captain, park choice, shop strategy, gacha quality priority, match-day handling, skill tags… all adjustable in the GUI
+- **Monitor page**: week, stamina, six stats and score prediction in one screen. Layout lives in `configs/monitor_layout.json` and reloads on save without restarting; the theme follows the app
+- **30+ task options**: failure-rate cap, rest threshold, designated captain, park choice, shop strategy, gacha quality priority, match-day handling, skill tags… all adjustable in the GUI
 - **Stuck recovery**: counts frames that do not change after a click; takes over when a day exceeds the limit, and stops with evidence after three failed takeovers
 - **MCP dev loop**: edit task source → `reload_tasks` → verify without restarting the GUI
 
@@ -68,9 +68,9 @@ Start-Process -FilePath ".\.venv\Scripts\python.exe" -ArgumentList "main_debug.p
 ## Usage
 
 1. Open the capture page and confirm a screenshot of the game window works.
-2. On the task page, expand “自动训练” (Auto Training) and adjust options. **Leaving the captain empty means takeover-only**: it runs matches you started by hand and stops on setup screens instead of starting them.
+2. On the task page, expand “自动训练” (Auto Training) and adjust options. **Leaving the captain empty means no designated captain**: the run reuses the captain the game last restored; with “train until target score” checked it keeps going, otherwise it stops after that round.
 3. Press start and switch to the monitor page.
-4. When stuck, read text first: `logs/debug/<time>_<tag>/ocr.txt` (text + coordinates) and `actions.txt` usually show the blocking step; only look at `frame.jpg` when OCR misses a button.
+4. When stuck, read text first: `logs/<run>/debug/<time>_<tag>/ocr.txt` (text + coordinates) and `actions.txt` usually show the blocking step; only look at `frame.jpg` when OCR misses a button. MCP runs use `logs/mcp/<run_id>/<run>/`.
 
 `configs/TrainingTask.json` is the single source of truth for runtime config (the GUI writes it).
 
@@ -82,7 +82,7 @@ Start-Process -FilePath ".\.venv\Scripts\python.exe" -ArgumentList "main_debug.p
 | `src/tasks/training/` | All business logic of the training loop (flow / parsers / scoring / handlers / places) |
 | `src/tasks/training/handlers/__init__.py` | The single handler priority table |
 | `src/interaction/GirlsInteraction.py` | Real-mouse input backend for this game (elevated, brings window to front) |
-| `src/ui/` | Monitor page (`MonitorTab.py` collects data, `monitor_view.py` renders) |
+| `src/ui/` | Monitor page (`MonitorTab.py` collects data / base class, `MonitorKitTab.py` assembles it, `monitor_kit_view.py` renders) |
 | `configs/` | Runtime configuration (not tracked) |
 | `docs/` | Engineering docs; `docs/shots/` holds the expected frames for handler regression |
 | `tools/` | Ops and debugging scripts; no business judgement here |
