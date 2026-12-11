@@ -1725,37 +1725,27 @@ class FailRateBanner(unittest.TestCase):
         self.assertEqual(
             image_task(frame).read_fail_rate(texts, subject="弹跳"), 0)
 
-    def test_digits_from_cell_width(self):
-        """数字格宽度 = 位数上限（1463 宽实测：一位数 22px、两位 42、三位 62）。"""
-        if cv2 is None:
-            self.skipTest("没有 cv2")
-        task = image_task(np.zeros((823, 1463, 3), dtype=np.uint8))
-        self.assertEqual(task._fail_rate_digits((0, 0, 22, 10), 1463), 1)
-        self.assertEqual(task._fail_rate_digits((0, 0, 42, 10), 1463), 2)
-        self.assertEqual(task._fail_rate_digits((0, 0, 62, 10), 1463), 3)
-        self.assertIsNone(task._fail_rate_digits(None, 1463))
+    def test_leading_zero_vote_is_dropped(self):
+        """`09` 是 `0` 粘上被裁掉一半的 `%`，不是 9%：前导零整票作废。
 
-    def test_over_long_vote_is_dropped(self):
-        """2026-12-09 第4周周二：数字格只装得下一位时，`09` 整票作废。
-
-        只裁掉一半的 `%` 会被读成第二位数字，原彩 `09` / 白字 `0` 两票打平，
-        旧规则取原彩 → 9% > 1% 上限白休一天。作废后只剩白字 0。
+        2026-12-09：原彩 `09` / 白字 `0` 两票打平，旧规则取原彩 → 9% > 1%
+        白休一天；作废后只剩白字 0。
         """
         if cv2 is None:
             self.skipTest("没有 cv2")
         task = image_task(np.zeros((823, 1463, 3), dtype=np.uint8))
         queue = ["09", "0"]
 
-        def fake(img, max_digits=None):
-            return task._fail_rate_number(queue.pop(0), max_digits)
+        def fake(img):
+            return task._fail_rate_number(queue.pop(0))
 
         task._fail_rate_ocr = fake
         crop = np.ones((10, 10, 3), dtype=np.uint8)
-        self.assertEqual(task.fail_rate_from_banner(crop, None, 1), 0)
-        self.assertIsNone(task._fail_rate_number("09失败率", 1))
-        self.assertEqual(task._fail_rate_number("09失败率"), 9)
-        self.assertEqual(task._fail_rate_number("24%", 2), 24)
-        self.assertIsNone(task._fail_rate_number("100%", 2))
+        self.assertEqual(task.fail_rate_from_banner(crop, None), 0)
+        self.assertIsNone(task._fail_rate_number("09失败率"))
+        self.assertEqual(task._fail_rate_number("0%"), 0)
+        self.assertEqual(task._fail_rate_number("24%"), 24)
+        self.assertEqual(task._fail_rate_number("100%"), 100)
 
 
 class PanelGainImage(unittest.TestCase):

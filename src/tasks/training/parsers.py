@@ -1439,29 +1439,29 @@ class TrainingParsersMixin:
         return self.day_state()
 
     @staticmethod
-    def _fail_rate_number(text, max_digits=None):
-        """从 OCR 文本里取失败率；超出 0~100 视为误读（2026-12-08：999%）。
+    def _fail_rate_number(text):
+        """从 OCR 文本里取失败率；超出 0~100 或带前导零（`09`）视为误读。
 
-        `max_digits` = 药丸数字格的位数上限（`_fail_rate_digits`）。读数比格子
-        装得下的还长就是粘连（`0` 粘上被裁掉一半的 `%` 读成 `09`），整票作废；
-        不截断 —— 截断会把真的 `100%` 截成 `1%` 去开练。
+        百分比不会写成 `09`：这是 `0` 粘上被裁掉一半的 `%`（2026-12-09 实拍），
+        整票作废，不截断 —— 截断会把真的 `100%` 截成 `1%` 去开练。
         """
         m = re.search(r"(\d{1,3})", text or "")
         if not m:
             return None
-        if max_digits is not None and len(m.group(1)) > max_digits:
+        digits = m.group(1)
+        if len(digits) > 1 and digits.startswith("0"):
             return None
-        value = int(m.group(1))
+        value = int(digits)
         return value if 0 <= value <= 100 else None
 
-    def _fail_rate_ocr(self, img, max_digits=None):
+    def _fail_rate_ocr(self, img):
         """一张图 → 失败率数字；OCR 失败返回 None。"""
         try:
             texts = zoom_reread.run_ocr(self, zoom_reread.enlarge(img))
         except Exception:                                  # noqa: BLE001
             return None
         joined = "".join(t[0] for t in texts).replace(" ", "")
-        return self._fail_rate_number(joined, max_digits)
+        return self._fail_rate_number(joined)
 
     @staticmethod
     def _fail_rate_white(crop):
@@ -1480,7 +1480,7 @@ class TrainingParsersMixin:
                     return value
         return None
 
-    def fail_rate_from_banner(self, crop, text_vote=None, max_digits=None):
+    def fail_rate_from_banner(self, crop, text_vote=None):
         """药丸失败率：原彩裁图 / 白字 mask / 全帧文本三票取多数。
 
         2026-12-09 实拍：单独用白字 mask 会把 `0` 读成 `09`（
@@ -1488,16 +1488,12 @@ class TrainingParsersMixin:
         实际 0%，白字 mask 读 9；原彩裁图读 0，全帧文本也读 0）。所以不能
         只信一种预处理：原彩、白字、全帧文本各自是一票，多数一致才采用。
         没有多数时按「未处理的图 > 全帧文本 > 白字 mask」取，不做整页模糊搜索。
-
-        2026-12-09 19:00 第4周周二：防守那格三票互斥（原彩 `09` / 白字 `0` /
-        整帧只有孤立 `8`），两票打平时取了原彩的 9 → 超过 1% 上限白休一天。
-        `09` 是数字格装不下的读数（`0` 粘上被裁掉一半的 `%`），所以传
-        `max_digits` 来作废这种票，而不是让它去参与打平。
+        `09` 这种前导零读数由 `_fail_rate_number` 整票作废，不参与打平。
         """
         if crop is None or not getattr(crop, "size", 0):
             return text_vote
-        raw = self._fail_rate_ocr(crop, max_digits)
-        white = self._fail_rate_ocr(self._fail_rate_white(crop), max_digits)
+        raw = self._fail_rate_ocr(crop)
+        white = self._fail_rate_ocr(self._fail_rate_white(crop))
         votes = [v for v in (raw, white, text_vote) if v is not None]
         if not votes:
             return None
@@ -1506,58 +1502,6 @@ class TrainingParsersMixin:
                 return value
         return raw if raw is not None else (
             text_vote if text_vote is not None else white)
-
-    def _fail_rate_cell(self, texts, box, frame):
-        """用同一行「失败率」和「%」的框夹出数字格 `(x1, y1, x2, y2)`。
-
-        药丸里标签和数字贴得太近（实测标签右沿 1019、数字 1019~1041、
-        `%` 1041~1063），固定小框要么切掉三位数的百位，要么把「率」带进来。
-        这里用两个框的实际位置夹缝，1/2/3 位自适应；夹不出来返回 None，
-        由调用方退回整颗药丸。
-        """
-        if not texts or box is None or frame is None:
-            return None
-        h, w = frame.shape[:2]
-        pill_cy = (box["y"] + box["h"] / 2) * h
-        tol = box["h"] * h * 0.6
-        label = percent = None
-        for t in texts:
-            name = (t.name or "").replace(" ", "")
-            cy = t.y + t.height / 2
-            if abs(cy - pill_cy) > tol:
-                continue
-            if "败率" in name:
-                label = t
-            elif "%" in name or "％" in name:
-                # 数字和 `%` 粘成一框（`19%`）时，这个框的左沿是**数字**的位置，
-                # 不是 `%` 的位置：拿它夹出来的「数字格」只剩几像素，
-                # 会把真的两位数（19%）判成一位（2026-12-09 实拍）。
-                if re.search(r"\d", name):
-                    continue
-                if percent is None or t.x < percent.x:
-                    percent = t
-        if label is None or percent is None:
-            return None
-        x1 = label.x + label.width
-        x2 = percent.x
-        if x2 - x1 < max(8, int(w * 0.006)):
-            return None
-        y1 = max(label.y, percent.y)
-        y2 = min(label.y + label.height, percent.y + percent.height)
-        if y2 <= y1:
-            return None
-        return x1, y1, x2, y2
-
-    # 失败率药丸里的一个数字约 1.4% 屏宽（1463 宽实测 22px，三位数格约 62px）。
-    FAIL_DIGIT_W = 0.014
-
-    @classmethod
-    def _fail_rate_digits(cls, cell, width):
-        """数字格宽度 → 这格最多装几位；没有格子返回 None（不做位数限制）。"""
-        if cell is None or not width:
-            return None
-        return max(1, min(3, int(round((cell[2] - cell[0])
-                                       / (width * cls.FAIL_DIGIT_W)))))
 
     def read_fail_rate(self, texts, subject=None):
         """当前选中科目的失败率（0~100），读不到返回 None。
@@ -1574,19 +1518,37 @@ class TrainingParsersMixin:
             if box and frame is not None and getattr(frame, "any", lambda: True)():
                 text_vote = self._fail_rate_text_vote(texts)
                 h, w = frame.shape[:2]
-                cell = self._fail_rate_cell(texts, box, frame)
-                max_digits = self._fail_rate_digits(cell, w)
-                gap = None if cell is None else zoom_reread.crop_px(
-                    frame, cell[0], cell[1], cell[2], cell[3], pad=0)
-                if gap is not None:
-                    value = self.fail_rate_from_banner(gap, text_vote, max_digits)
-                    if value is not None:
-                        return value
+                # 只裁药丸的文字区：手框左边有一段空白背景，连它一起裁会把 0
+                # 读成 9（2026-12-12 实拍：同一颗 0% 药丸，从「失败率」左沿裁
+                # 原彩/白字都读 0；连左边空白一起裁原彩 9 / 白字 0）。
+                # 找不到标签时从手框右侧 65% 起裁，空背景同样不进 OCR。
+                pill_cy = (box["y"] + box["h"] / 2) * h
+                tol = box["h"] * h * 0.6
+                label = next((t for t in texts or []
+                              if "败率" in t.name.replace(" ", "")
+                              and abs((t.y + t.height / 2) - pill_cy) <= tol),
+                             None)
+                if label is not None:
+                    left = label.x - int(w * 0.005)
+                else:
+                    left = int((box["x"] + box["w"] * 0.35) * w)
+                left = max(int(box["x"] * w), left)
+                # 右沿跟着实际文字走：手框有时比药丸文字窄（1463 宽实测
+                # `失败率2%` 右沿 1072、手框右沿 1052），照着旧框裁会把 `%`
+                # 切掉一半读成 29。标签/百分号任何一个伸出去都要带上。
+                right = int((box["x"] + box["w"]) * w)
+                if label is not None:
+                    right = max(right, label.x + label.width + int(w * 0.005))
+                pct = next((t for t in texts or []
+                            if ("%" in t.name or "％" in t.name)
+                            and abs((t.y + t.height / 2) - pill_cy) <= tol),
+                           None)
+                if pct is not None:
+                    right = max(right, pct.x + pct.width + int(w * 0.005))
                 crop = zoom_reread.crop_px(
-                    frame, box["x"] * w, box["y"] * h,
-                    (box["x"] + box["w"]) * w, (box["y"] + box["h"]) * h,
-                    pad=0)
-                value = self.fail_rate_from_banner(crop, text_vote, max_digits)
+                    frame, left, box["y"] * h,
+                    right, (box["y"] + box["h"]) * h, pad=0)
+                value = self.fail_rate_from_banner(crop, text_vote)
                 if value is not None:
                     return value
                 # 手框就是完整药丸；读不到就返回 None（调用方按「读不到 → 休息」
@@ -1616,7 +1578,7 @@ class TrainingParsersMixin:
                 continue
             if not (right - label.width * 0.5 <= t.x <= right + label.width * 1.5):
                 continue
-            value = self._fail_rate_number(t.name.replace(" ", ""))
+            value = self._fail_rate_number((t.name or "").replace(" ", ""))
             if value is not None:
                 near = value
                 break
