@@ -10,6 +10,10 @@ lists the entries of **every** version between the installed one and the target.
 ## v0.3.5
 
 - Adapted to upstream OCRv6 changes: OCR recognition has been substantially strengthened, greatly reducing misreads.
+- Automatic training no longer supports a multi-captain queue: score farming applies to one captain, with a 10-round cap when "train until target score" is checked; old multi-captain/queue config keys are discarded.
+- At high stamina, an over-limit or unreadable failure rate no longer forces a rest: training continues while post-training stamina stays above 50.
+- The Monitor page is now split into two columns: preparation/events/current progress on the left, and "Recent training" on the right showing captain, score and time for the last 20 rounds, scrollable; layouts migrate v6→v7 automatically.
+- The events card now has an "Enhancements" title and aligned card/button rows.
 
 ## v0.3.4
 
