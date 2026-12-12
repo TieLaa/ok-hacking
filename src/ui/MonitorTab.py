@@ -144,7 +144,7 @@ DEFAULT_LAYOUT = {
              {"type": "cards", "height": 160, "items": [
                  {"id": "prep", "title": "准备页模式",
                   "options": ["自动选择", "半自动", "预配置"]},
-                 {"id": "race", "controls": [
+                 {"id": "race", "title": "增强功能", "controls": [
                      {"type": "switch", "label": "自动存图", "action": "auto_save",
                       "tooltip": "训练倍率破纪录（>500% 且超过上一次纪录）时，"
                                  "自动把当时的画面存到 newrecord/，并追加一条纪录。"

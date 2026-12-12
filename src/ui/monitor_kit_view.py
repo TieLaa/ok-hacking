@@ -561,11 +561,10 @@ class MonitorKitView(QWidget):
                 continue
             card = self._card(spec.get("height", 126))
             lay = QVBoxLayout(card)
-            lay.setContentsMargins(16, 14, 16, 10)
+            lay.setContentsMargins(16, 10, 16, 8)
             lay.setSpacing(9)
             if item.get("title"):
                 lay.addWidget(self._label(item["title"], "cardTitle"))
-                lay.addSpacing(4)
             for row_spec in item.get("rows", []):
                 row_frame, row_lay = self._row()
                 row_lay.addWidget(self._label(row_spec[0], "rowLeft"))
@@ -622,7 +621,6 @@ class MonitorKitView(QWidget):
         self._prep_hint = self._label(self._prep_hint_text, "hintText")
         head.addWidget(self._prep_hint)
         lay.addLayout(head)
-        lay.addSpacing(2)
 
         self._prep_radios = {}
         group = QButtonGroup(card)
