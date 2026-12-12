@@ -15,6 +15,7 @@ from ok.feature.Box import Box
 from src.tasks.ui import Defs
 from src.tasks.ui import labels
 from src.tasks.ui import zoom_reread
+from src.ocr_tuning import DET_LIMIT_SIDE_LEN
 from src.tasks.training import roster
 from src.tasks.training.constants import SHOP_ITEMS, STYLE_ALIASES
 
@@ -3373,44 +3374,39 @@ class TrainingParsersMixin:
         return found
 
     def reread_scene_names(self):
-        """整帧 OCR 漏读名字时，把 `scene_names` 区域单独放大重读一次。
+        """名字带单独裁出来放大重读一次（只 1 次 OCR）。
 
-        2026-12-03 标注训练：144 帧里 25 帧漏读（千圣/野上/羽濑川），
-        对名字区域单独裁剪 OCR 能补回 18/30 个漏读名字——整帧 OCR 对小字
-        漏检，不是字幕颜色的问题。只在正常结果少于 3 个名字时调用
-        （每科探测一次，成本约 0.1 秒）。
+        2026-12-03：整帧 OCR 对小字名字漏检，按名字带裁剪放大能补回。
+        2026-12-12（40 帧实拍）：整条带 1 次 OCR 与整帧 37/40 完全一致，
+        还多找回 1 个名字；旧的 20 个 9% 滑窗多出来的名字全是单字碎片
+        （「里」被补成「清水万里」），没有多读出一个真队友。所以不再滑窗。
 
-        用户框注（2026-12-03）：名字牌都在 y≈0.40-0.42、高 0.04-0.05；
-        整帧 OCR 漏的是**检测**这一步，窄窗放大 4x 后 31/31 漏读名字全部读回。
+        放大倍数按 OCR 的 det_limit 定：1463 宽时 1.4x；1920 宽时整条带
+        1.4x 会被 det_limit 缩回 1536，白放大，所以上限按 det_limit 算。
         """
         frame = self.frame
         if frame is None or not frame.any():
             return []
-        # 用户框注（2026-12-03）：名字牌都在 y≈0.40-0.44、高 0.04-0.05，
-        # x 随角色站位浮动 0.10-0.73；整帧 OCR 漏的是**检测**这一步，
-        # 按框裁剪放大 3x 后识别率 95%+。所以用整行滑窗 + 3x，不依赖单点坐标。
         h, w = frame.shape[:2]
+        # 用户框注（2026-12-03）：名字牌都在 y≈0.40-0.44、高 0.04-0.05，
+        # x 随角色站位浮动 0.10-0.73；整帧 OCR 漏的是**检测**这一步。
         x1, y1, x2, y2 = 0.04, 0.385, 0.76, 0.455
         band = frame[int(h * y1):int(h * y2), int(w * x1):int(w * x2)]
         if band.size == 0:
             return []
-        names = []
-        # 2026-12-03 用 31 个漏读名字验证：31/31 全部读回。
         bw = band.shape[1]
-        win, step = int(bw * 0.09), int(bw * 0.05)
-        for x in range(0, bw, step):
-            seg = band[:, x:x + win]
-            if seg.shape[1] < 30:
-                continue
-            try:
-                boxes = self.ocr(frame=cv2.resize(
-                    seg, None, fx=4, fy=4, interpolation=cv2.INTER_CUBIC)) or []
-            except Exception:                          # noqa: BLE001
-                continue
-            for t in boxes:
-                s = self.canon_scene_name(t.name)
-                if s:
-                    names.append(s)
+        scale = min(1.4, (DET_LIMIT_SIDE_LEN - 36) / bw)
+        big = band if scale <= 1.0 else cv2.resize(
+            band, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+        try:
+            boxes = self.ocr(frame=big) or []
+        except Exception:                              # noqa: BLE001
+            return []
+        names = []
+        for t in boxes:
+            s = self.canon_scene_name(t.name)
+            if s:
+                names.append(s)
         return list(dict.fromkeys(names))
 
     def read_captain_name(self, texts=None):

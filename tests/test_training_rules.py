@@ -1748,6 +1748,25 @@ class FailRateBanner(unittest.TestCase):
         self.assertEqual(task._fail_rate_number("100%"), 100)
 
 
+class SceneNameReread(unittest.TestCase):
+    """名字带重读：2026-12-12 起只跑 1 次 OCR。"""
+
+    def test_single_band_ocr(self):
+        """整条带 1 次 OCR；不再用 20 个滑窗（多出来的全是单字碎片）。"""
+        frame = np.ones((823, 1463, 3), dtype=np.uint8)
+        calls = []
+
+        def fake(img):
+            calls.append(img.shape)
+            return [box(0, 0, "球队经理", 80, 20),
+                    box(100, 0, "和歌初咲", 100, 20)]
+
+        task = image_task(frame, ocr=fake)
+        names = task.reread_scene_names()
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(names, ["球队经理", "和歌初咲"])
+
+
 class PanelGainImage(unittest.TestCase):
     """六维面板暴击 +45：红/金分色，不能被金色图标粘成 +458。"""
 
