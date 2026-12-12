@@ -1377,6 +1377,37 @@ class EventRules(unittest.TestCase):
         self.assertTrue(task.handle_result(texts))                 # 交给结算页
         self.assertEqual(task.actions[-1][1], "下一步")
 
+    def test_note_study_without_rating_not_event_choice(self):
+        """2026-12-12 实跑：OCR 漏读「评分」时，学习页被事件 handler 当二选一点。
+
+        `note_study` 分类器要求「契合度 + 评分」；漏读两个小「评分：」后整页落
+        `event_choice`，它的「整句选项」分支把左卡的「控卫/东部/运控上限」和
+        「契合度：极优」当成选项，点「控卫」→ 3.7 秒没变化 → 接管 3 次后停任务。
+        修法：签名表里 `note_study` 只认「契合度」，`handle_event_choice` 见到就
+        让位；「学习」只在 handle_note_study 里当点击条件（点完学习后的过场没有它）。
+        """
+        from src.tasks.training import page_signatures
+        # 坐标按用户实拍 1600x923 等比放大到夹具的 1920x1080
+        texts = [
+            box(642, 454, "控卫", 54, 27),
+            box(642, 496, "东部", 43, 28),
+            box(528, 525, "防守", 73, 44),
+            box(528, 572, "运控上限", 132, 36),
+            box(1144, 528, "体能", 71, 41),
+            box(1145, 573, "防守上限+142", 228, 36),
+            box(698, 721, "契合度：极优", 248, 68),
+            box(1619, 883, "学习", 206, 118),
+        ]
+        task = FakeTask(texts)
+        # 形态上确实像事件选项 —— 必须靠页面签名让位，不能靠几何判据
+        self.assertGreaterEqual(len(task.options_not_paragraph(texts)), 2)
+        self.assertTrue(page_signatures.page_is_other(task, texts, "event_choice"))
+        self.assertFalse(task.handle_event_choice(texts))
+        self.assertEqual(task.actions, [])
+        # 有「学习」按钮 → 点它（没按钮的过场帧由 NoteStudyPacing 测「只等不点」）
+        self.assertTrue(task.handle_note_study(texts))
+        self.assertIn("学习", str(task.actions[-1]))
+
     def test_weekend_movie_dialogue_not_choice(self):
         """2026-10-27 10:07 实机：周末前「和角色去看电影」的对话被当成竖向三选一。
 
@@ -2787,7 +2818,9 @@ class PageRegistry(unittest.TestCase):
                        "announcement", "captain", "confirm_team",
                        "equipment", "team", "stock_pick", "training_hub",
                        "stamina_recover"}
-        known_different = {"shop", "training_subject", "story_arrow"}
+        known_different = {"shop", "training_subject", "story_arrow", "note_study"}
+        # note_study：签名只认「契合度」（点完学习后的过场也要让位），页面锚点要
+        # 契合度+评分（认页要严）—— 2026-12-12 漏读评分被 event_choice 抢拍那次。
         # story_arrow：签名只覆盖「球星卡生效」这一种剧情变体（识别要严、排除要宽），
         # 页面锚点认的是「右下 ▼ + 长台词」的通用形态。
         known_two_forms = {"stage_list"}
@@ -6699,17 +6732,6 @@ class StylePlanRules(unittest.TestCase):
         self.assertFalse(task._force_rest)
         self.assertTrue(any("失败率：投射 96%、意识 0%" in m for m in task.logs),
                         task.logs)
-
-    def test_subject_page_with_tick_frame_no_array_truth_error(self):
-        """真实主循环的 `_tick_frame` 是 ndarray；禁止 `arr or frame` 这种写法。
-
-        2026-12-12 实跑：当前科目存复盘图时写成了
-        `getattr(self,"_tick_frame",None) or self.frame`，numpy 数组做布尔判断
-        直接 ValueError，handle_subject_select 每拍报错。
-        """
-        task = self._subject_page_task({"投射": 0, "意识": 0})
-        task._tick_frame = np.ones((1080, 1920, 3), dtype=np.uint8)
-        self.assertTrue(task.handle_subject_select(task._texts))
         self.assertTrue(any("训练「意识」（失败率 0%）" in m for m in task.logs),
                         task.logs)
         self.assertEqual(task.actions[-1], ("button", "decide"))

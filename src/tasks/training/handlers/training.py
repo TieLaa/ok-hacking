@@ -9,7 +9,7 @@ import time
 
 from ok.feature.Box import Box
 
-from src.tasks.training import attributes, ocr_review, page_signatures, params, records, roster
+from src.tasks.training import attributes, page_signatures, params, records, roster
 from src.tasks.training import pages as page_registry
 from src.tasks.training import results as round_results
 from src.tasks.ui import labels
@@ -634,11 +634,6 @@ class TrainingHandlers:
                 f"｜训练后精力 {r['after'] if r['after'] is not None else '?'}"
                 f"｜失败率 {r['fail'] if r['fail'] is not None else '?'}%"
                 f"{base_info}")
-            tick_frame = getattr(self, "_tick_frame", None)
-            if tick_frame is None:
-                tick_frame = self.frame
-            ocr_review.capture(
-                self, texts, current, results[current], tick_frame, "current")
 
         last_probed = None
         for name in candidates:

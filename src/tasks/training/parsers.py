@@ -17,7 +17,6 @@ from src.tasks.ui import labels
 from src.tasks.ui import zoom_reread
 from src.ocr_tuning import DET_LIMIT_SIDE_LEN
 from src.tasks.training import roster
-from src.tasks.training import ocr_review
 from src.tasks.training.constants import SHOP_ITEMS, STYLE_ALIASES
 
 # 科目按钮外圈「框」的判定门限（比例 = 环带上命中像素 / 环带总像素）。
@@ -2150,7 +2149,6 @@ class TrainingParsersMixin:
         # 0.15 刚好；不再等 0.4 秒、也不再连读两拍确认（F3 取消）。
         # 2026-12-10：徽章比横幅更慢，主 0 时由 `read_panel_gains_settled` 换帧重读。
         self.next_frame()
-        frame = self.frame
         texts = self._ocr_region()
         # 2026-12-12：六维文本从整帧 OCR 里取，不再单独裁一块 `attr_gains`
         # 重跑一次（省 1 次 OCR）；主增量为 0 时仍由 settled 换帧重读区域。
@@ -2163,7 +2161,6 @@ class TrainingParsersMixin:
         if gains is not None:
             preview["base_main"], preview["base_sub"] = gains
         self.dump_panel_crop(name)
-        ocr_review.capture(self, texts, name, preview, frame, "probe")
         return preview
 
     def dump_panel_crop(self, subject):

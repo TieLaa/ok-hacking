@@ -116,7 +116,7 @@ def main():
         data["_boxes"] = overlay(data)
         entries.append(data)
     if not entries:
-        print(f"没有找到复盘数据：{BASE}（先打开配置项「OCR复盘」跑一局）")
+        print(f"没有找到复盘数据：{BASE}（探针已移除，只能读已有的 logs/ocr_review）")
         return
     entries.sort(key=lambda d: (d.get("run") or "", d.get("time") or "",
                                  d.get("subject") or ""), reverse=True)
