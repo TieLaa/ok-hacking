@@ -7,6 +7,10 @@ here, it falls back to that version's commit messages.
 Format: `## <version>` starts a version, `- ` starts one change. The About page
 lists the entries of **every** version between the installed one and the target.
 
+## v0.3.5
+
+- Adapted to upstream OCRv6 changes: OCR recognition has been substantially strengthened, greatly reducing misreads.
+
 ## v0.3.4
 
 - The update-success notice is shown only once: later launches go straight to the Monitor page instead of opening About again.
