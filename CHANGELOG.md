@@ -7,6 +7,13 @@ here, it falls back to that version's commit messages.
 Format: `## <version>` starts a version, `- ` starts one change. The About page
 lists the entries of **every** version between the installed one and the target.
 
+## v0.3.4
+
+- The update-success notice is shown only once: later launches go straight to the Monitor page instead of opening About again.
+- Fixed failure rate 0% being read as 9%, which made the script rest even at full stamina.
+- Fixed the note-study page being mistaken for an event-choice page, where repeatedly tapping card names stopped the task.
+- Teammate-name recognition now uses one OCR pass per subject instead of up to 20, making each subject probe about one second faster.
+
 ## v0.3.3
 
 - The update-success notice is shown only once: the first launch after an update still opens About, later launches go straight to the Monitor page.
