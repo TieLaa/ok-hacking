@@ -17,6 +17,7 @@ from src.tasks.ui import labels
 from src.tasks.ui import zoom_reread
 from src.ocr_tuning import DET_LIMIT_SIDE_LEN
 from src.tasks.training import roster
+from src.tasks.training import ocr_review
 from src.tasks.training.constants import SHOP_ITEMS, STYLE_ALIASES
 
 # 科目按钮外圈「框」的判定门限（比例 = 环带上命中像素 / 环带总像素）。
@@ -2149,8 +2150,11 @@ class TrainingParsersMixin:
         # 0.15 刚好；不再等 0.4 秒、也不再连读两拍确认（F3 取消）。
         # 2026-12-10：徽章比横幅更慢，主 0 时由 `read_panel_gains_settled` 换帧重读。
         self.next_frame()
-        gains = self.read_panel_gains_settled(name)
+        frame = self.frame
         texts = self._ocr_region()
+        # 2026-12-12：六维文本从整帧 OCR 里取，不再单独裁一块 `attr_gains`
+        # 重跑一次（省 1 次 OCR）；主增量为 0 时仍由 settled 换帧重读区域。
+        gains = self.read_panel_gains_settled(name, texts=texts)
         self.log_debug(f"场上角色名：{self.scene_names(texts)}")
         self.dump_subject_frame(name, texts)
         preview = self.analyze_preview(texts, subject=name)
@@ -2159,6 +2163,7 @@ class TrainingParsersMixin:
         if gains is not None:
             preview["base_main"], preview["base_sub"] = gains
         self.dump_panel_crop(name)
+        ocr_review.capture(self, texts, name, preview, frame, "probe")
         return preview
 
     def dump_panel_crop(self, subject):
@@ -2738,20 +2743,24 @@ class TrainingParsersMixin:
             out[name] = value if value >= PANEL_GAIN_MIN else 0
         return out
 
-    def read_panel_gains_settled(self, subject, tries=3):
+    def read_panel_gains_settled(self, subject, tries=3, texts=None):
         """读预览增量；主增量读成 0 就换帧重读（预览徽章比横幅画得慢）。
 
         2026-12-10 三拍实拍：点完 0.15 秒，副行红字 `+12` 已经在，主行金 `⇈+14`
         还没出现（11:00 体能、12:20 意识、12:25 防守都这样）；整页还在滑入时
         两行都没有。被选中的科目必然有主增量（游戏最低 +4），所以主 0 只可能是
         没渲染完 —— 这不是该信的读数，换帧重读到出现为止。
+
+        2026-12-12：传 `texts`（同一帧的整帧 OCR）时第一次直接从它里面取六维
+        文本，不再单独裁 `attr_gains` 重跑一次；重读时仍用区域 OCR（便宜）。
         """
         gains = None
         for attempt in range(tries):
             if attempt:
                 self.next_frame()
-            gains = self.read_panel_gains(self._ocr_region("attr_gains"),
-                                          subject)
+                texts = None
+            panel = texts if texts is not None else self._ocr_region("attr_gains")
+            gains = self.read_panel_gains(panel, subject)
             if gains is None or gains[0]:
                 break
         return gains
