@@ -3249,7 +3249,7 @@ class CaptainFilterFlow(unittest.TestCase):
         self.assertEqual([a for a in task.actions if a[0] == "click"], [])
         self.assertTrue(any(a[0] == "click_and_expect" for a in task.actions))
         self.assertIn("闪堂电", task.config["指定队长"])
-        self.assertIsNotNone(task._queue)
+        self.assertTrue(task.config["刷到目标分"])
 
     def test_no_captain_empty_picks_first_card_then_next(self):
         """没有指定队长、底部也没有名字 → 点第一张卡兜底，再点下一步。"""
@@ -4168,28 +4168,19 @@ class ConfigSpecRules(unittest.TestCase):
         self.assertFalse(spec["刷到目标分"].default)
         self.assertEqual(spec["目标分"].default, 0)
 
-    def test_queue_spec_is_derived_from_config(self):
-        """队列串是**派生值**：设置改了重新算；CLI 注入优先。
-
-        用户 2026-11-09 纠正：一次性参数只限 CLI/MCP 启动时传的那个队列，
-        界面上的目标分/队长是设置，必须走 config（落盘）。
-        """
+    def test_target_score_is_read_from_config(self):
+        """刷分目标直接从配置读：没勾 → None；勾了 → 目标分（0 = 一直练）。"""
         task = FakeTask([])
         task.config["指定队长"] = "希雅·奥黛拉"
         task.config["刷到目标分"] = False
-        self.assertEqual(task.captain_queue_spec(), "",
-                         "没勾「刷到目标分」→ 单队长模式，不建队列")
+        self.assertIsNone(task.target_score(),
+                          "没勾「刷到目标分」→ 跑完一局就结束")
         task.config["刷到目标分"] = True
         task.config["目标分"] = 8000
-        self.assertEqual(task.captain_queue_spec(), "希雅·奥黛拉:8000")
+        self.assertEqual(task.target_score(), 8000)
         task.config["目标分"] = 0
-        self.assertEqual(task.captain_queue_spec(), "希雅·奥黛拉",
-                         "勾了刷分但没填分 → 只带队长（一直刷到手动停）")
-        task._launch_queue = "望月透:7500"
-        queue = task.init_captain_queue()
-        self.assertIsNotNone(queue)
-        self.assertEqual(queue.captain, "望月透",
-                         "CLI/MCP 注入的启动参数优先级高于配置派生")
+        self.assertEqual(task.target_score(), 0,
+                         "勾了刷分但没填分 → 一直练，由最大局数兜底")
 
     def test_trial_is_onetime(self):
         """试炼赛是一次性任务：启用状态只在内存，reload 不会写配置。
@@ -4222,7 +4213,7 @@ class ConfigSpecRules(unittest.TestCase):
         self.assertEqual(task.config["扭蛋清空精力阈值"], 30)
         self.assertEqual(task.config["训练流-周末野餐缺口"], 70)
         self.assertEqual(task.config["训练流-周末划船缺口"], 30)
-        self.assertEqual(task.config["最大局数"], 5)
+        self.assertEqual(task.config["最大局数"], 10)
         self.assertEqual(len(task.config), len(config_spec.ALL))
 
     def test_hidden_spec_is_default_but_not_rendered(self):
@@ -4235,8 +4226,6 @@ class ConfigSpecRules(unittest.TestCase):
         self.assertTrue(spec["点击无响应判定(秒)"].hidden)
         self.assertTrue(spec["操作间隔(秒)"].hidden)
         self.assertTrue(spec["单局最大操作数"].hidden)
-        self.assertTrue(spec["多角色队列"].hidden)
-        self.assertTrue(spec["队长队列"].hidden)
         self.assertTrue(spec["队长下拉选择"].hidden)
         for key in ("技能-彩色", "技能-金色", "技能-白色"):
             self.assertTrue(spec[key].hidden)
@@ -4432,6 +4421,26 @@ class ConfigSpecRules(unittest.TestCase):
         self.assertEqual(saved["小游戏流-游戏厅付费（预留开关）"], False)
         self.assertNotIn("允许进游戏厅", saved)
         self.assertNotIn("游戏厅付费", saved)
+
+    def test_legacy_multi_captain_queue_keys_are_dropped(self):
+        """2026-12-12：多角色队列删除，老存档的两个键直接丢弃（不搬值）。"""
+        import json
+        import os
+        import tempfile
+        from src.tasks.training import config_spec
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "TrainingTask.json")
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump({"多角色队列": True, "队长队列": "野上泷:7500"},
+                          f, ensure_ascii=False)
+            self.assertTrue(config_spec.migrate_saved_config("TrainingTask", folder))
+            with open(path, encoding="utf-8") as f:
+                saved = json.load(f)
+            self.assertFalse(config_spec.migrate_saved_config("TrainingTask", folder))
+
+        self.assertNotIn("多角色队列", saved)
+        self.assertNotIn("队长队列", saved)
 
 
 class PlaceModulesRules(unittest.TestCase):
@@ -10348,16 +10357,15 @@ class StyleResolution(unittest.TestCase):
         self.assertIn("流派", task._abort_reason)
         self.assertFalse(task.style_known)
 
-class QueueStyleSync(unittest.TestCase):
-    """队列换队长：只在**真的换了人**时带出新流派（2026-11-23）。
+class NextRoundStyleSync(unittest.TestCase):
+    """下一局带流派：只在**真的换了人**时带出新流派（2026-11-23）。
 
-    同一个队长再练一局也会走 `switch_captain`，不能把用户手改的流派顶掉。
+    同一个队长再练一局也会走 `prepare_next_round`，不能把用户手改的流派顶掉。
     """
 
     def _task(self):
         task = FakeTask([])
         task.log_info = lambda *a, **k: None
-        task._queue = None
         task.config["指定队长"] = "真崎辉世"
         task.config["指定流派"] = "商店流"
         task._style_name = "真崎辉世"
@@ -10365,12 +10373,13 @@ class QueueStyleSync(unittest.TestCase):
 
     def test_same_captain_keeps_manual_style(self):
         task = self._task()
-        task.switch_captain("真崎辉世")
+        task.prepare_next_round()
         self.assertEqual(task.config["指定流派"], "商店流")
 
     def test_new_captain_brings_out_style(self):
         task = self._task()
-        task.switch_captain("野上泷")
+        task.config["指定队长"] = "野上泷"
+        task.prepare_next_round()
         self.assertEqual(task.config["指定流派"], "扭蛋流")
 
 
@@ -10505,124 +10514,114 @@ class MonitorCaptainLogic(unittest.TestCase):
 
 
 class TrainingCaptainAdoption(unittest.TestCase):
-    """接手局认出队长：勾了刷分才写回「指定队长」并补建队列（用户 2026-11-11 口径）。"""
+    """接手局认出队长：勾了刷分才写回「指定队长」（用户 2026-11-11 口径）。"""
 
     @staticmethod
-    def _fake(captain="", score_stop=True, target=0, launch=None):
+    def _fake(captain="", score_stop=True, target=0):
         from src.tasks.training.flow import TrainingFlowMixin
-        from src.tasks.training.queue import CaptainQueue
 
         class _Fake(TrainingFlowMixin):
             def __init__(self):
                 self.config = {"指定队长": captain, "刷到目标分": score_stop,
                                "目标分": target, "队长下拉选择": ""}
-                self._launch_queue = launch
-                self._queue = None
+                self._run_captain = captain
+                self._run_target = target if score_stop else 0
+                self._round_no = 1
+                self._run_score = None
                 self.logs = []
-                self.queue_built = 0
+                self.next_rounds = 0
 
             def log_info(self, message="", **kwargs):
                 self.logs.append(message)
 
-            def init_captain_queue(self):
-                self.queue_built += 1
-                spec = self.captain_queue_spec()
-                self._queue = CaptainQueue(spec) if spec else None
-                return self._queue
+            log_warning = log_info
+
+            def prepare_next_round(self):
+                self.next_rounds += 1
 
         return _Fake()
 
-    def test_adopt_writes_captain_and_builds_queue(self):
+    def test_adopt_writes_captain(self):
         task = self._fake(target=7500)
         self.assertTrue(task.adopt_calendar_captain("野上泷"))
         self.assertEqual(task.config["指定队长"], "野上泷")
         self.assertEqual(task.config["队长下拉选择"], "野上泷")
-        self.assertEqual(task.queue_built, 1)
-        self.assertIsNotNone(task._queue)
-        self.assertEqual(task._queue.captain, "野上泷")
-        self.assertEqual(task._queue.target, 7500)
 
     def test_adopt_skipped_when_user_specified(self):
-        """用户自己指定过队长 → 日历不抢，配置和队列都不动。"""
+        """用户自己指定过队长 → 日历不抢，配置不动。"""
         task = self._fake(captain="近江奏")
         self.assertFalse(task.adopt_calendar_captain("野上泷"))
         self.assertEqual(task.config["指定队长"], "近江奏")
-        self.assertEqual(task.queue_built, 0)
 
     def test_adopt_skipped_without_score_stop(self):
         """没勾刷分 → 保持接手模式，不把「不指定队长」改成指定队长。"""
         task = self._fake(score_stop=False)
         self.assertFalse(task.adopt_calendar_captain("野上泷"))
         self.assertEqual(task.config["指定队长"], "")
-        self.assertEqual(task.queue_built, 0)
 
     def test_cancel_score_stop_stops_next_round(self):
         """一局结束读勾选：取消了就这局结束，不再开新局。"""
-        from src.tasks.training.queue import CaptainQueue
-
         task = self._fake(captain="野上泷", score_stop=False, target=7500)
-        task._queue = CaptainQueue("野上泷:7500")
-        self.assertFalse(task.advance_queue_after_round())
-        self.assertIsNone(task._queue)
+        task._run_score = 7000
+        self.assertFalse(task.continue_after_round())
+        self.assertEqual(task.next_rounds, 0)
 
     def test_score_stop_on_continues_after_round(self):
         """勾着且没达标 → 继续练同一个人。"""
-        from src.tasks.training.queue import CaptainQueue
-
         task = self._fake(captain="野上泷", score_stop=True, target=7500)
-        task._queue = CaptainQueue("野上泷:7500")
         task._run_score = 7000
-        task.switch_captain = lambda name: None
-        self.assertTrue(task.advance_queue_after_round())
+        self.assertTrue(task.continue_after_round())
+        self.assertEqual(task.next_rounds, 1)
+
+    def test_reaching_target_stops(self):
+        """本局评分达标 → 提前终止。"""
+        task = self._fake(captain="野上泷", score_stop=True, target=7500)
+        task._run_score = 7500
+        self.assertFalse(task.continue_after_round())
+        self.assertEqual(task.next_rounds, 0)
+
+    def test_unreadable_score_is_not_met(self):
+        """读不到评分 → 按未达标，再练一局（不假达标）。"""
+        task = self._fake(captain="野上泷", score_stop=True, target=7500)
+        task._run_score = None
+        self.assertTrue(task.continue_after_round())
 
     def test_change_captain_between_rounds(self):
         """局末发现界面换了队长 → 本局按旧队长记分，下一局按新队长。"""
-        from src.tasks.training.queue import CaptainQueue
-
         task = self._fake(captain="野上泷", score_stop=True, target=7500)
-        task._queue = CaptainQueue("野上泷:7500")
         task._run_score = 7000
         task.config["指定队长"] = "近江奏"
-        task.switch_captain = lambda name: setattr(task, "_switched", name)
-        self.assertTrue(task.advance_queue_after_round())
-        self.assertEqual(task._queue.captain, "近江奏")
-        self.assertEqual(task._queue.target, 7500)
-        self.assertEqual(task._switched, "近江奏")
+        self.assertTrue(task.continue_after_round())
+        self.assertEqual(task.configured_captain(), "近江奏")
+        self.assertEqual(task._run_target, 7500)
+        self.assertEqual(task.next_rounds, 1)
 
     def test_change_target_between_rounds(self):
         """局末改了目标分 → 下一局按新目标分。"""
-        from src.tasks.training.queue import CaptainQueue
-
         task = self._fake(captain="野上泷", score_stop=True, target=7500)
-        task._queue = CaptainQueue("野上泷:7500")
         task._run_score = 7000
         task.config["目标分"] = 8000
-        task.switch_captain = lambda name: None
-        self.assertTrue(task.advance_queue_after_round())
-        self.assertEqual(task._queue.target, 8000)
+        self.assertTrue(task.continue_after_round())
+        self.assertEqual(task._run_target, 8000)
 
     def test_clear_captain_between_rounds_stops(self):
         """局末发现队长已取消 → 这局跑完就停，不再按旧队长续跑。"""
-        from src.tasks.training.queue import CaptainQueue
-
-        task = self._fake(captain="", score_stop=True, target=7500)
-        task._queue = CaptainQueue("野上泷:7500")
+        task = self._fake(captain="野上泷", score_stop=True, target=7500)
         task._run_score = 7000
-        self.assertFalse(task.advance_queue_after_round())
-        self.assertIsNone(task._queue)
+        task.config["指定队长"] = ""     # _run_captain 仍是本局开始时的「野上泷」
+        self.assertFalse(task.continue_after_round())
+        self.assertEqual(task.next_rounds, 0)
 
-    def test_handover_round_without_queue_continues_when_score_stop(self):
-        """接手一局进行中的训练：这局没经过选队长页、没有队列，
-        勾了刷分就再开一局，下一局在训练核心页认队长（2026-12-10）。"""
+    def test_handover_round_continues_when_score_stop(self):
+        """接手一局进行中的训练：这局没有队长，
+        勾了刷分就再开一局，下一局在选队长页认队长（2026-12-10）。"""
         task = self._fake(captain="", score_stop=True, target=9500)
-        self.assertIsNone(task._queue)
-        self.assertTrue(task.advance_queue_after_round())
+        self.assertTrue(task.continue_after_round())
 
-    def test_handover_round_without_queue_stops_without_score_stop(self):
+    def test_handover_round_stops_without_score_stop(self):
         """没勾刷分 → 仍是单队长模式，接手这局跑完就停。"""
         task = self._fake(captain="", score_stop=False, target=9500)
-        self.assertIsNone(task._queue)
-        self.assertFalse(task.advance_queue_after_round())
+        self.assertFalse(task.continue_after_round())
 
 
 class MonitorButtonActions(unittest.TestCase):
@@ -10801,18 +10800,14 @@ class MonitorButtonActions(unittest.TestCase):
     def test_switch_captain_keeps_score_stop_state(self):
         """换队长要**保留**「刷到目标分」的勾选和目标分（用户 2026-11-08 口径）。
 
-        2026-11-09 起这两项是**配置键**（落盘），换队长只改 `指定队长`，
-        队列由 `captain_queue_spec()` 下次 run 重新派生 —— 设置不会被抹掉。
+        这两项是**配置键**（落盘），换队长只改 `指定队长`，设置不会被抹掉。
         """
-        from src.tasks.training.flow import TrainingFlowMixin
         from src.ui.MonitorTab import MonitorTab
 
         class _FakeTask:
             def __init__(self):
                 self.config = {"指定队长": "望月透", "刷到目标分": False, "目标分": 0,
                                "队长下拉选择": "望月透"}
-                self._launch_queue = None
-                self._queue = None
 
             def reset_style(self):
                 pass
@@ -10829,8 +10824,7 @@ class MonitorButtonActions(unittest.TestCase):
         tab.set_captain("近江奏")        # 换队长
         self.assertTrue(task.config["刷到目标分"])              # 勾选保留
         self.assertEqual(task.config["目标分"], 8000)           # 目标分保留
-        self.assertEqual(TrainingFlowMixin.captain_queue_spec(task),
-                         "近江奏:8000")                        # 派生值换成新队长
+        self.assertEqual(task.config["指定队长"], "近江奏")
 
     def test_score_stop_without_captain_waits_for_calendar(self):
         """没指定队长（接手模式）勾「刷到目标分」→ **允许**，等日历认出队长后生效。
@@ -10845,8 +10839,6 @@ class MonitorButtonActions(unittest.TestCase):
         class _FakeTask:
             def __init__(self):
                 self.config = {"指定队长": "", "刷到目标分": False, "目标分": 0}
-                self._launch_queue = None
-                self._queue = None
 
         tab = MonitorTab.__new__(MonitorTab)
         task = _FakeTask()

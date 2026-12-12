@@ -1,11 +1,10 @@
-"""多角色队列 / 专注恢复的纯逻辑测试（不启动游戏、不跑 OCR）。
+"""专注恢复 / 局末评分的纯逻辑测试（不启动游戏、不跑 OCR）。
 
-覆盖两条 2026-11-04 用户口径：
+覆盖：
 
-    ① 多角色队列：野上泷 7500 → 亚理纱·贾斯敏 7300 → 近江奏 7300，
-       每局结束在「注册球员 / 训练奖励」页读该球员评分，达标才换下一个。
-    ② 专注恢复：大厅顶栏「+」→ 恢复页；三张卡只点整词「使用」，
+    ① 专注恢复：大厅顶栏「+」→ 恢复页；三张卡只点整词「使用」，
        **钻石购买那一行永远不点**；差多少补多少（够用里取最小）。
+    ② 局末评分：训练评分页 / 注册球员页按队长位置读个人评分。
 
 运行：
     .venv\\Scripts\\python.exe -m unittest discover -s tests -p "test_queue_stamina.py" -v
@@ -13,7 +12,6 @@
 
 import os
 import sys
-import tempfile
 import unittest
 
 import numpy as np
@@ -23,8 +21,7 @@ sys.path.insert(0, ROOT)
 
 from ok.feature.Box import Box  # noqa: E402
 from tools.check_handlers import DryRunTask  # noqa: E402
-from src.tasks.training.queue import (CaptainQueue, parse_queue,  # noqa: E402
-                                      position_of)
+from src.tasks.training.roster import position_of  # noqa: E402
 from src.tasks.training.handlers.stamina import pick_stamina_bottle  # noqa: E402
 
 
@@ -90,93 +87,13 @@ def award_page():
     ]
 
 
-class QueueParsing(unittest.TestCase):
-
-    def test_parse_default_spec(self):
-        items = parse_queue("野上泷:7500,亚理纱·贾斯敏:7300,近江奏:7300")
-        self.assertEqual([i["name"] for i in items], ["野上泷", "亚理纱·贾斯敏", "近江奏"])
-        self.assertEqual([i["target"] for i in items], [7500, 7300, 7300])
-
-    def test_parse_tolerates_chinese_separators_and_spaces(self):
-        items = parse_queue(" 野上泷：7500 ；亚理纱·贾斯敏 = 7300\n近江奏 7300，")
-        self.assertEqual([i["name"] for i in items], ["野上泷", "亚理纱·贾斯敏", "近江奏"])
-        self.assertEqual([i["target"] for i in items], [7500, 7300, 7300])
-
-    def test_name_without_target_is_kept(self):
-        items = parse_queue("野上泷")
-        self.assertEqual(items, [{"name": "野上泷", "target": None}])
-
-    def test_empty_spec(self):
-        self.assertEqual(parse_queue(""), [])
-        self.assertEqual(parse_queue(None), [])
+class CaptainPosition(unittest.TestCase):
 
     def test_position_of_handles_rarity_prefix(self):
         self.assertEqual(position_of("野上泷"), "大前")
         self.assertEqual(position_of("SR-近江奏"), "分卫")
         self.assertEqual(position_of("亚理纱贾斯敏"), "中锋")     # 间隔点被吃掉
         self.assertIsNone(position_of("查无此人"))
-
-
-class QueueProgress(unittest.TestCase):
-
-    def setUp(self):
-        self.dir = tempfile.mkdtemp()
-        self.path = os.path.join(self.dir, "queue.json")
-
-    def make(self, spec="野上泷:7500,亚理纱·贾斯敏:7300,近江奏:7300"):
-        return CaptainQueue(spec, path=self.path, resume=False)
-
-    def test_not_met_keeps_same_captain(self):
-        q = self.make()
-        self.assertFalse(q.record(7400))
-        self.assertEqual(q.captain, "野上泷")
-
-    def test_met_advances_cursor(self):
-        q = self.make()
-        self.assertTrue(q.record(7500))
-        self.assertEqual(q.captain, "亚理纱·贾斯敏")
-        self.assertEqual(q.position, "中锋")
-
-    def test_unreadable_score_is_not_met(self):
-        q = self.make()
-        self.assertFalse(q.record(None))
-        self.assertEqual(q.captain, "野上泷")
-
-    def test_no_target_never_meets(self):
-        q = CaptainQueue("野上泷", path=self.path, resume=False)
-        self.assertFalse(q.record(99999))
-        self.assertEqual(q.captain, "野上泷")
-
-    def test_finishes_after_all_targets(self):
-        q = self.make()
-        q.record(7500)
-        q.record(7300)
-        q.record(7300)
-        self.assertTrue(q.finished)
-        self.assertIsNone(q.captain)
-
-    def test_progress_survives_restart(self):
-        q = self.make()
-        q.record(7500)
-        again = CaptainQueue("野上泷:7500,亚理纱·贾斯敏:7300,近江奏:7300",
-                             path=self.path, resume=True)
-        self.assertEqual(again.captain, "亚理纱·贾斯敏")
-        self.assertEqual(len(again.runs), 1)
-
-    def test_changed_spec_does_not_resume(self):
-        q = self.make()
-        q.record(7500)
-        other = CaptainQueue("近江奏:7300", path=self.path, resume=True)
-        self.assertEqual(other.cursor, 0)
-        self.assertEqual(other.captain, "近江奏")
-
-    def test_in_memory_queue_records_without_path(self):
-        """纯内存队列（2026-11-07 起默认）：path=None 时 record/save 不炸、游标照走。"""
-        q = CaptainQueue("野上泷:7500,亚理纱·贾斯敏:7300")
-        self.assertIsNone(q.path)
-        self.assertFalse(q.record(7400))          # 未达标 → 原地
-        self.assertTrue(q.record(7500))           # 达标 → 游标前进
-        self.assertEqual(q.captain, "亚理纱·贾斯敏")
 
 
 class StaminaBottleChoice(unittest.TestCase):
@@ -385,11 +302,10 @@ class TrainingScorePage(unittest.TestCase):
 
     def make(self, texts, target=7400, captain="近江奏"):
         task = task_with(texts)
-        task.config["多角色队列"] = True
-        from src.tasks.training.queue import CaptainQueue
-        task._queue = CaptainQueue(f"{captain}:{target}",
-                                   path=os.path.join(tempfile.gettempdir(),
-                                                     "_q_test.json"), resume=False)
+        task.config["指定队长"] = captain
+        task.config["刷到目标分"] = True
+        task.config["目标分"] = target
+        task._run_target = target
         return task
 
     def test_reads_personal_score_and_rating(self):
@@ -485,13 +401,12 @@ class SquadRatings(unittest.TestCase):
     def test_captain_score_lookup_uses_position(self):
         texts = award_page()
         task = task_with(texts, size=(1307, 735))
-        task.config["多角色队列"] = True
-        task.config["队长队列"] = "野上泷:7500"
-        task._queue = CaptainQueue("野上泷:7500", path=os.path.join(
-            tempfile.mkdtemp(), "q.json"), resume=False)
-        self.assertEqual(task._queue.position, "大前")
+        task.config["指定队长"] = "野上泷"
+        task.config["刷到目标分"] = True
+        task.config["目标分"] = 7500
+        self.assertEqual(position_of("野上泷"), "大前")
         self.assertEqual(task.note_run_score(texts), 2917)
-        self.assertFalse(task._queue.target_met(task._run_score))
+        self.assertLess(task._run_score, task.config["目标分"])
 
     def test_award_points_are_not_read_as_scores(self):
         """「训练奖励」那一行的 300/500/800/1000 不能被当球员评分。"""

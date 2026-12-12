@@ -10,7 +10,7 @@
 页面识别、按钮位置全在 `parsers.read_stamina_recover_options`（纯识别），
 这里只做**决策**：先看差多少 → 挑最小的够用瓶 → 点「使用」。
 
-配套的 `flow` 侧：`note_run_score` / `finish_run` / 多角色队列在 `flow.py`。
+配套的 `flow` 侧：`note_run_score` / `finish_run` / 刷到目标分在 `flow.py`。
 """
 
 from src.tasks.training import pages as page_registry

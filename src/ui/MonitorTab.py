@@ -88,7 +88,7 @@ class MonitorActions:
         pass
 
     def set_score_stop(self, enabled):
-        """「刷到目标分」勾选框：开着就反复练到目标分（复用多角色队列的提前终止）。"""
+        """「刷到目标分」勾选框：开着就同一队长反复练到目标分。"""
         pass
 
     def set_score_target(self, target):
@@ -541,7 +541,7 @@ class MonitorTab(CustomTab):
             "auto_save": bool(config.get("自动存图")),
             # 第二栏的「刷到目标分 / 目标分」是**配置项**（2026-11-09 用户口径：
             # 落盘、启动装载），不再借 `task._score_stop_on` 这个内存开关。
-            # 队列参数由 `TrainingFlowMixin.captain_queue_spec()` 从这三个键派生。
+            # 刷分目标由 `TrainingFlowMixin.target_score()` 从这两个键读。
             "score_stop": bool(config.get("刷到目标分")),
             "score_target": str(config.get("目标分") or ""),
             "stamina_allowed": bool(config.get("自动恢复专注")),
@@ -646,11 +646,7 @@ class MonitorTab(CustomTab):
 
         **换队长时「刷到目标分」的勾选和目标分保留**（用户 2026-11-08 口径）：
         它们现在是配置键（`刷到目标分` / `目标分`），换队长只改 `指定队长`，
-        队列由 `captain_queue_spec()` 下次 run 重新派生 —— 不需要再手工重建参数。
-
-        **CLI / MCP 注入的队列参数要清**（用户 2026-11-07 口径）：
-        「每次指定新队长，旧的安排就清掉，不管单个指定还是传参进来的队列」
-        —— 界面改队长 = 作废这次注入的 `_launch_queue`（配置派生值不受影响）。
+        下一次 run 按新配置读 —— 不需要再手工重建任何参数。
 
         改队长会把该队长的流派写进「指定流派」并立即生效；之后用户想换流派
         就在流派下拉里显式改。取消勾选（name 为空）时流派改回「未指定」，
@@ -670,9 +666,6 @@ class MonitorTab(CustomTab):
                 logger.info("监控页：取消指定队长 → 清空变量")
         if remember and (task.config.get("队长下拉选择") or "") != remember:
             task.config["队长下拉选择"] = remember
-        if getattr(task, "_launch_queue", None):
-            task._launch_queue = None
-            logger.info("监控页：界面指定队长 → 本次注入的多角色队列参数已作废")
         if not value:
             # 取消勾选队长 = 无队长模式（接手一局没打完的训练）。
             # 用户 2026-11-11 口径：「刷到目标分」**保留** —— 勾了就是
@@ -806,11 +799,10 @@ class MonitorTab(CustomTab):
     # ---------- 目标分停 / 专注药（用户 2026-11-05；2026-11-09 改落盘设置） ----------
     #
     # 「刷到目标分」「目标分」都是**配置键**（落盘、启动装载，2026-11-09 用户
-    # 口径）。任务下一次 `run()` 的 `init_captain_queue()` 用
-    # `captain_queue_spec()` 从这两个键 + `指定队长` 派生队列；界面不再往
-    # `task._queue_spec` 之类内存字段里挂参数（那个通道只留给 CLI/MCP 注入）。
+    # 口径）。任务下一次 `run()` 的 `run_rounds()` 直接从这两个键 + `指定队长`
+    # 读；界面不再往任务内存字段里挂参数。
     # 达标判定和提前终止由 `handlers/match.handle_training_score`（训练评分页）
-    # 和 `flow.advance_queue_after_round`（注册球员页）做。
+    # 和 `flow.continue_after_round`（局末）做。
     # - 「允许吃专注药」= `自动恢复专注`。钻石购买在 `handlers/stamina.py`
     #   是结构性禁止（钻石行没有「使用」按钮 → `forbidden`）。
 
@@ -820,13 +812,13 @@ class MonitorTab(CustomTab):
         **先勾后填也允许**：目标分可以之后填 —— 输入框一填数字
         （editingFinished）就写 `目标分`（set_score_target）。
 
-        - 勾上：有队长 → 下次开局按 `"队长:目标分"` 建队列；
+        - 勾上：有队长 → 下次开局就按这个队长刷分；
           没队长（接手模式）→ 允许先勾，训练计划页认出队长后由
           `flow.adopt_calendar_captain` 写回队长再生效。
         - 取消勾选：`刷到目标分=False`，一局结束判定时读到就停
           （本局跑完，不再开新局）。
 
-        **本局已开始才勾**：界面只提示「下次【开始】生效」，不偷偷补建队列
+        **本局已开始才勾**：界面只提示「下次【开始】生效」，不偷偷改本局状态
         （用户 2026-11-11 口径：开始/停止的语义不动，界面只做监控和提示）。
         """
         task = self._task()
@@ -857,10 +849,10 @@ class MonitorTab(CustomTab):
         if target and int(task.config.get("目标分") or 0) != target:
             task.config["目标分"] = target
         task.config["刷到目标分"] = True
-        # 本局已开始且没有队列（开局前没勾）→ 只能下次开始生效；
-        # 不在这里补建（那是开始/停止的语义，界面不碰）。
+        # 本局已开始且开局前没勾（没有刷分目标）→ 只能下次开始生效；
+        # 不在这里改本局状态（那是开始/停止的语义，界面不碰）。
         running_without_queue = (getattr(task, "running", False)
-                                 and not getattr(task, "_queue", None))
+                                 and not getattr(task, "_run_target", None))
         if running_without_queue:
             logger.info("监控页：刷到目标分 → 开（本局已开始，下次 run 生效）")
             self._notify("已开启「刷到目标分」：本局已开始，刷分从下次【开始】生效")
@@ -1080,8 +1072,7 @@ class MonitorTab(CustomTab):
 
         所以这里只 `disable()` + 清暂停标志（下一次【开始】不会卡在挂起态）：
         - 执行器、截图会话、试炼赛**都不碰**（执行器归第一栏）；
-        - 配置和「本次注入的队列参数」**不清**（任务卡的 Stop 也不清）。
-          想让注入的队列作废，改一次队长即可（`set_captain` 会清 `_launch_queue`）。
+        - 配置**不清**（任务卡的 Stop 也不清）。
         """
         task = self._task()
         if task is None:

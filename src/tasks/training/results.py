@@ -1,7 +1,7 @@
 """每局训练结果的记录与汇总（2026-11-21）。
 
 - 数据源：`handlers/match.handle_training_score` 读到的评分/评级；
-- 单队长模式也要记（不再依赖 `CaptainQueue`）；
+- 单队长模式也记；
 - 停止时写 `logs/reports/training_results_<run>.json/.txt`，GUI 额外弹汇总；
 - MCP 只写文件，不弹模态（会卡住 runner）。
 """
@@ -24,9 +24,6 @@ def _captain(task):
 
 
 def _target(task):
-    queue = getattr(task, "_queue", None)
-    if queue is not None:
-        return queue.target
     try:
         return int(task.config.get("目标分") or 0) or None
     except (AttributeError, TypeError, ValueError):

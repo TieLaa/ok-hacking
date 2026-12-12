@@ -1329,6 +1329,8 @@ runtime，reload_tasks 只刷新已注册任务模块。
   一次性通道只剩 `task._launch_queue`（`tools/mcp/training.py` 注入）。
   队列串变成派生值（`flow.captain_queue_spec()`），不再有「一个字段两条通道」；
   但本条仍然成立：**任务侧只读不写，清空只在界面/注入方**。
+  （2026-12-12 多角色队列已删除，上面提到的 `_launch_queue` / `captain_queue_spec`
+  都不存在了；这条教训本身仍然适用于「界面设置 vs 任务内存状态」的分工。）
 
 ### `ok.Logger` 的 `info/warning` 只收一个 message：`notify=True` 会静默失效
 

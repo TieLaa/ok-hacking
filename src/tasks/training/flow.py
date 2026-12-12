@@ -8,9 +8,8 @@ import time
 
 from ok.task.exceptions import TaskDisabledException
 
-from src.tasks.training import pages, params, prep, results
+from src.tasks.training import pages, params, prep, results, roster
 from src.tasks.training.handlers.match import new_match_flags
-from src.tasks.training.queue import CaptainQueue
 from src.tasks.training.strategy import styles
 from src.tasks.ui import labels
 from src.util.emergency_stop import STOP
@@ -141,13 +140,10 @@ class TrainingFlowMixin:
             self.log_info("已继续 → 恢复挂机")
 
     def run(self):
-        """一次 run = 把**多角色队列**里的角色依次练到目标分（用户 2026-11-04 口径）。
+        """一次 run：跑一局；勾了「刷到目标分」就同一队长接着开，直到达标或撞上兜底。
 
-        队列有两个来源：CLI/MCP 注入的 `_launch_queue`（一次性，不落盘）
-        或由配置派生（`指定队长` + `刷到目标分`/`目标分`，落盘、重启还在）。
-        都没有 → 老行为，按界面「指定队长」跑完一局就结束（`run_one_round`
-        返回 True 即任务完成）。有队列 → 每一局跑完回来记一次分、必要时换队长，
-        直到**全部达标提前终止**，或撞上 `最大局数` 兜底。
+        没勾刷分 → 老行为，跑完一局就结束（`run_one_round` 返回 True 即任务完成）。
+        勾了 → 每局结束读一次评分，未达标再开一局，`最大局数` 兜底防止无限刷。
         """
         results.begin_run(self)
         try:
@@ -160,27 +156,22 @@ class TrainingFlowMixin:
             self.release_input_gate()
 
     def run_rounds(self):
-        self.init_captain_queue()
+        self._run_score = None           # 上一局的分不能带进这次 run
+        self._run_captain = ""
+        self._run_target = self.target_score() or 0
         max_runs = max(1, int(self.config.get("最大局数")))
-        # 队列在**上次运行**里就已经全部达标（进度存在 logs/training_queue.json）→
-        # 直接收工，不要再白跑一局（2026-11-04：达标却还开新局跑）
-        if self._queue is not None and self._queue.finished:
-            self.log_info(self.queue_finished_message(self._queue), notify=True)
-            return True
         runs = 0
         while True:
             runs += 1
-            self._round_no = runs        # 局ID 里的「第N局」（只在队列模式出现）
+            self._round_no = runs        # 局ID 里的「第N局」
+            self._run_captain = self.configured_captain()   # 本局开局时的队长
             if not self.run_one_round():
                 return False
-            if not self.advance_queue_after_round():
+            if not self.continue_after_round():
                 return True
             if runs >= max_runs:
-                queue = getattr(self, "_queue", None)
-                goal = ("目标分" if queue is None or len(queue.items) == 1
-                        else "全部目标")
-                self.log_error(f"连跑 {runs} 局仍未达成{goal}（最大局数 {max_runs}）→ 停止",
-                               notify=True)
+                self.log_error(f"连跑 {runs} 局仍未达成目标分"
+                               f"（最大局数 {max_runs}）→ 停止", notify=True)
                 return False
 
     def release_input_gate(self):
@@ -239,7 +230,7 @@ class TrainingFlowMixin:
         # 整场运行没有日志落盘。这里每次开局确认一次，没有就由我们补一个
         # 写 logs/run.log 的 handler（细节见 src/util/log_fallback.py）。
         ensure_run_log()
-        # 暂停中不要开新局（队列模式会在两局之间回来）：等着，继续后接着开
+        # 暂停中不要开新局（刷分模式会在两局之间回来）：等着，继续后接着开
         self.wait_while_paused()
         # MCP / GUI 双入口：定本次运行的产物根。MCP 的 runner 已经 reset+verify 过，
         # GUI/CLI 走这里自己恢复基线（失败只告警，不打断用户手动起的任务）。
@@ -319,7 +310,7 @@ class TrainingFlowMixin:
             # 本局已经收账（「训练评分」页读到达标分 / 注册球员流程走完）→ 回大厅开下一局
             if getattr(self, "_round_done", False):
                 self._round_done = False
-                self.log_info("本局结束（评分已收账）→ 交给队列判定/提前终止", notify=True)
+                self.log_info("本局结束（评分已收账）→ 交给局末判定/提前终止", notify=True)
                 return True
             if STOP.consume():
                 self.log_warning(f"按下紧急停止键（{STOP.last_press or STOP.label}）→ 立即中断，鼠标已释放",
@@ -571,86 +562,22 @@ class TrainingFlowMixin:
             info.pop("skill_gained", None)
             info.pop("skill_last", None)
 
-    # ---------- 多角色队列（2026-11-04 用户口径） ----------
+    # ---------- 刷到目标分（2026-12-12：多角色队列已删除） ----------
 
-    def captain_queue_spec(self) -> str:
-        """从**配置**派生队列参数（唯一入口）：`指定队长` + `刷到目标分`/`目标分`。
+    def target_score(self):
+        """刷分目标；没勾「刷到目标分」→ None（跑完一局就结束）。
 
-        2026-11-09 用户口径：第二栏的勾选框/下拉/目标分都是**设置**，落盘、
-        启动装载；队列串本身不落盘 —— 它是从这三个键算出来的派生值，
-        每次 run 重新算，配置一改自然就换计划。
-
-        返回 `"队长:目标分"`（有目标分）或 `"队长"`（勾了刷分但还没填分），
-        没指定队长 / 没勾「刷到目标分」→ 空串（单队长模式）。
+        勾了但没填分（0）→ 一直练，由 `最大局数` 兜底。
         """
-        captain = (self.config.get("指定队长") or "").strip()
-        if not captain or not self.config.get("刷到目标分"):
-            return ""
-        target = int(self.config.get("目标分") or 0)
-        return f"{captain}:{target}" if target else captain
-
-    def init_captain_queue(self):
-        """定下这一次 run 要练的角色顺序。
-
-        两个来源，优先级从高到低：
-        1. **启动参数**（`self._launch_queue`，CLI / MCP 的 `next_captain.json`
-           注入）—— 一次性，不写 configs、进程结束即失效；
-        2. **配置派生**（`captain_queue_spec()`：指定队长 + 刷到目标分/目标分）
-           —— 落盘的设置，重启后照旧生效。
-
-        清空的职责在**界面侧**：`MonitorTab.set_captain()` 在用户改队长时清
-        `_launch_queue`（「本次注入的安排作废」）；配置派生值不用清 ——
-        用户改队长/目标分，下一次 run 重新派生即可。
-        `多角色队列` 配置键已废弃（保留在 default_config 里只为不炸老存档）。
-
-        **暂停→继续不丢进度**：`self._queue` 还挂在任务实例上、游标在内存里。
-        这里**先看活着的队列**：还在且指纹没变 → 接着跑，不重建。
-        """
-        self._run_score = None
-        spec = (getattr(self, "_launch_queue", "") or "").strip()
-        if not spec:
-            spec = self.captain_queue_spec()
-        living = getattr(self, "_queue", None)
-        if not spec:
-            # 没队列参数（正常单队长模式，或界面改队长时刚被清掉）
-            if living is not None:
-                self.log_info("队列参数已空（界面改过队长）→ 单队长模式")
-            self._queue = None
+        if not self.config.get("刷到目标分"):
             return None
-        if living is not None and not living.empty:
-            # 暂停后继续（或 run() 正常返回又进来）：队列对象还活着 → 接着跑。
-            # 指纹对不上 = 队列参数被换过 → 重建。
-            if living.signature() == CaptainQueue(spec).signature():
-                self._queue = living
-                self.log_info(f"多角色队列继续（暂停后续跑）：{living.summary()}")
-                return self._queue
-            self.log_info("队列参数已变更 → 重建多角色队列")
-        self._queue = None
-        queue = CaptainQueue(spec)
-        if queue.empty:
-            self.log_warning("队列参数解析为空 → 按单队长跑")
-            self._launch_queue = None
-            return None
-        self._queue = queue
-        if getattr(self, "_launch_queue", None) and queue.captain:
-            # 注入队列 = 新的队长安排 → 第一个队长**变了**才带出流派
-            # （同一个人不顶掉用户在流派下拉里手改的值，2026-11-23）
-            current = (self.config.get("指定队长") or "").strip()
-            if queue.captain != current:
-                self.sync_style_for_captain(queue.captain)
-        if len(queue.items) == 1:
-            item = queue.items[0]
-            target = item.get("target")
-            self.log_info(f"刷分队列：{item['name']} → "
-                          f"{target if target else '一直刷到手动停止'}")
-        else:
-            self.log_info(f"多角色队列（本次运行参数）：{queue.summary()}")
-        self.log_info(f"当前队长：{queue.captain}｜位置 {queue.position}"
-                      f"｜目标 {queue.target}｜已跑 {len(queue.runs_for())} 局")
-        return queue
+        try:
+            return int(self.config.get("目标分") or 0)
+        except (TypeError, ValueError):
+            return 0
 
     def adopt_calendar_captain(self, name):
-        """接手局认出队长 → 勾了「刷到目标分」时记下队长并补建队列。
+        """接手局认出队长 → 勾了「刷到目标分」时记下队长。
 
         用户 2026-11-11 口径：不指定队长 = 接手一局没打完的训练；
         勾了「刷到目标分」就应该接到这个人身上继续练到分停。
@@ -662,9 +589,7 @@ class TrainingFlowMixin:
         - 只在**接管模式**（配置里没有队长）生效 —— 用户自己指定过队长时
           这里不抢（`handle_captain` 走自己的筛选流程）；
         - 只在**勾了刷到目标分**时写配置 —— 没勾就跑完当前这局结束，
-          没必要把「不指定队长」变成「指定队长」（下次还想接手）；
-        - 写完立刻 `init_captain_queue()`：`captain_queue_spec()` 现在能派生
-          `"队长:目标分"`，这一局结束就有队列可记分、未达标继续同一个人。
+          没必要把「不指定队长」变成「指定队长」（下次还想接手）。
         """
         name = (name or "").strip()
         if not name:
@@ -675,7 +600,6 @@ class TrainingFlowMixin:
             return False
         self.config["指定队长"] = name
         self.config["队长下拉选择"] = name
-        self.init_captain_queue()
         target = int(self.config.get("目标分") or 0)
         self.log_info(f"接手局：认出队长「{name}」→ 已写入指定队长，"
                       f"随后练到 {target} 分（未填则一直练）", notify=True)
@@ -684,123 +608,80 @@ class TrainingFlowMixin:
     def note_run_score(self, texts):
         """在「恭喜获得 / 训练奖励」页读**这一局要判定的球员评分**（每局只记第一次）。
 
-        队长 → 位置（`roster.position_by_name`）→ 那一列的四位数评分。
-        读不到就返回 None 且**不改** `_run_score`：`target_met(None)` 恒为 False，
-        这一局按「未达标」处理，同一个队长再练一局（宁可多练，不许假达标）。
+        队长 → 位置（`roster.position_of`）→ 那一列的四位数评分。
+        读不到就返回 None 且**不改** `_run_score`：这一局按「未达标」处理，
+        同一个队长再练一局（宁可多练，不许假达标）。
         """
-        queue = getattr(self, "_queue", None)
-        if queue is None:
-            return None
         if getattr(self, "_run_score", None) is not None:
             return self._run_score
+        captain = self.configured_captain()
+        if not captain:
+            return None
         ratings = self.read_squad_ratings(texts)
-        pos = queue.position
+        pos = roster.position_of(captain)
         score = ratings.get(pos) if pos else None
         if score is None:
             # 页面淡入的第一拍 OCR 必读不到（2026-11-10 实跑 4/4 都是下一拍才成功），
             # 这里报 warning 会每次都吓人一跳；真读不到由局末收账补一条。
-            self.log_debug(f"读不到队长「{queue.captain}」（位置 {pos}）的评分"
+            self.log_debug(f"读不到队长「{captain}」（位置 {pos}）的评分"
                            f"——这一页读到 {ratings or '空'}，下一拍再读")
             return None
         self._run_score = score
-        self.log_info(f"本局评分：{queue.captain}（{pos}）{score}"
-                      f" / 目标 {queue.target}")
+        self.log_info(f"本局评分：{captain}（{pos}）{score}"
+                      f" / 目标 {getattr(self, '_run_target', 0) or '未填'}")
         return score
 
-    def advance_queue_after_round(self):
-        """一局结束：记分 → 达标就换下一个队长。返回 True = 还要接着跑下一局。
+    def continue_after_round(self):
+        """一局结束：刷到目标分就再开一局。返回 True = 接着跑。
 
-        用户 2026-11-04 口径：「跑完当前局再换」——所以判定点在一局终点
+        用户 2026-11-04 口径：「跑完当前局再换」——判定点在一局终点
         （`注册球员 → 回大厅`），不在训练中途；中途达标的也不打断这一局。
         """
-        queue = getattr(self, "_queue", None)
-        if queue is None:
-            # 接手一局进行中的训练（没经过训练核心选队长）时没有队长/队列：
-            # 勾了「刷到目标分」就再开一局，下一局在训练核心页认出游戏恢复的
-            # 队长后再补建队列（2026-12-10）；没勾仍是单队长模式，跑完即停。
-            if not self.config.get("刷到目标分"):
-                return False
-            self.log_info("接手局没有队长/队列 → 再开一局，下一局在选队长页认队长",
-                          notify=True)
-            return True
         # 用户 2026-11-11 口径：一局结束读一次「刷到目标分」——
         # 中途取消 = 这局跑完就停，不再开新局。只在结束判定读，不碰开局。
         if not self.config.get("刷到目标分"):
-            self.log_info("「刷到目标分」已取消 → 跑完这局就停，不再开新局", notify=True)
-            self._queue = None
+            if getattr(self, "_run_target", 0):
+                self.log_info("「刷到目标分」已取消 → 跑完这局就停，不再开新局", notify=True)
             return False
-        captain = queue.captain
+        target = self.target_score() or 0
+        self._run_target = target
+        captain = self.configured_captain()
         score = getattr(self, "_run_score", None)
-        if score is None:
-            self.log_warning(f"整局都没读到队长「{captain}」的评分 → 本局按未达标算")
-        target = queue.target
         results.record(self, score)
-        met = queue.record(score)
-        self.log_info(f"第 {len(queue.runs)} 局收账：{captain} 评分 {score}"
-                      f" / 目标 {target} → {'达标' if met else '未达标，再练一局'}"
-                      f"（{queue.summary()}）")
-        if queue.finished:
-            self.log_info(self.queue_finished_message(queue), notify=True)
+        if score is None:
+            self.log_warning(f"整局都没读到队长「{captain or '接手局'}」的评分 → 本局按未达标算")
+        if target and score is not None and score >= target:
+            self.log_info(f"第 {self._round_no} 局收账：{captain} 评分 {score}"
+                          f" / 目标 {target} → 达标", notify=True)
+            self.log_info(f"已刷到目标分 {target} → 提前终止", notify=True)
             return False
-        # 用户 2026-11-11 口径：界面派生的单队长队列，局末按**界面当前值**
-        # 重算下一局刷谁 —— 中途换队长/改目标分，本局不变，下一局就换。
-        # MCP/CLI 注入的队列（`_launch_queue`）走队列自己的推进，不读界面。
-        if not getattr(self, "_launch_queue", None):
-            current = (self.config.get("指定队长") or "").strip()
-            target = int(self.config.get("目标分") or 0)
-            if not current:
+        if not captain:
+            if getattr(self, "_run_captain", ""):
                 self.log_info("「指定队长」已取消 → 跑完这局就停，不再开新局", notify=True)
-                self._queue = None
                 return False
-            if current != queue.captain or target != (queue.target or 0):
-                self.log_info(f"界面改了队长/目标分 → 下一局改刷「{current}」"
-                              f"（目标 {target or '未填'}）", notify=True)
-                self.init_captain_queue()
-                queue = getattr(self, "_queue", None)
-                if queue is None or queue.empty:
-                    return False
-                self.switch_captain(queue.captain)
-                return True
-        self.switch_captain(queue.captain)
+            # 接手一局进行中的训练（没经过选队长页）：下一局再去认出游戏恢复的队长。
+            self.log_info("还没有指定队长 → 再开一局，下一局在选队长页认队长", notify=True)
+        else:
+            self.log_info(f"第 {self._round_no} 局收账：{captain} 评分 {score}"
+                          f" / 目标 {target or '未填（一直练）'} → 未达标，再练一局", notify=True)
+        self.prepare_next_round()
         return True
 
-    def queue_finished_message(self, queue):
-        """队列跑完时的那句提示（用户看的通知）。
-
-        为什么不再一律说「多角色队列」（2026-11-10 用户反馈：只选了一个队长，
-        提示却说多角色队列）：第二栏勾「刷到目标分」时，`captain_queue_spec`
-        派生出的是**只有一项**的队列（`队长:目标分`），机制相同但说法该按项数分岔。
-        """
-        if len(queue.items) == 1:
-            item = queue.items[0]
-            target = item.get("target")
-            if target:
-                return f"已刷到目标分 {target} → 提前终止（{queue.summary()}）"
-            return f"本队列已跑完 → 提前终止（{queue.summary()}）"
-        return f"多角色队列全部达标 → 提前终止（{queue.summary()}）"
-
-    def switch_captain(self, name):
-        """换队长（只在内存里换）：清流派 + 清上一局的运行期状态。
-
-        **不写 config**（用户 2026-11-07 口径）：`指定队长` 是界面上的用户设定，
-        任务运行时改它会把用户的选择顶掉、还随框架存盘。队列内部的「现在练谁」
-        由 `self._queue.cursor` 记账；进度文件 `logs/training_queue.json`
-        本来就跟着队列走，不需要污染配置。
-        """
-        previous = getattr(self, "_style_name", None)   # 上一局实际队长
+    def prepare_next_round(self):
+        """下一局前清流派与运行期状态；队长只认配置（界面改了从下一局生效）。"""
+        previous = getattr(self, "_style_name", None) or ""
         self.reset_style()
         # 换队长的流派由下一局开头的 `resolve_style_by_config()` 直接用配置定；
-        # 没配置流派/队长时开局会提示用户去监控页选，不再去点日历。
-        # 2026-11-23：真的换了队长才带出新流派。队列里「同一个队长再练一局」
-        # 也会走这里（`advance_queue_after_round`），不能把用户手改的流派顶掉。
-        if name != previous:
-            if not self.sync_style_for_captain(name):
-                self.log_warning(f"队长「{name}」不在角色表 → 流派保持"
+        # 2026-11-23：真的换了队长才带出新流派，同一个人再练不顶掉用户手改的值。
+        captain = self.configured_captain()
+        if captain and captain != previous:
+            if not self.sync_style_for_captain(captain):
+                self.log_warning(f"队长「{captain}」不在角色表 → 流派保持"
                                  f"「{self.config.get('指定流派') or '未选择'}」")
         self._run_score = None
         self.reset_run_state()                 # 含 _register_stage / 卡死计数 / 六维快照
-        self.log_info(f"换队长 → {name}（位置 {self._queue.position if self._queue else '?'}"
-                      f"｜目标 {self._queue.target if self._queue else '?'}）→ 回大厅开新局",
+        self.log_info(f"下一局 → {captain or '（接手）'}"
+                      f"｜目标 {getattr(self, '_run_target', 0) or '未填'} → 回大厅开新局",
                       notify=True)
 
     def snap_event(self, handler_name, texts, frame=None):
@@ -1390,15 +1271,7 @@ class TrainingFlowMixin:
         return False
 
     def configured_captain(self):
-        """这次 run 的「指定队长」：本次队列优先，否则界面配置。
-
-        队列（`_launch_queue` 注入或配置派生）当前队到的队长**就是**这次的
-        「指定队长」——流派、选人页都按它走；界面配置只在没队列时生效。
-        只读，绝不写回 config（用户 2026-11-07 口径）。
-        """
-        queue = getattr(self, "_queue", None)
-        if queue is not None and queue.captain:
-            return queue.captain
+        """本次 run 的「指定队长」：只读界面配置，绝不写回（用户 2026-11-07 口径）。"""
         return (self.config.get("指定队长") or "").strip()
 
     def apply_configured_captain(self):

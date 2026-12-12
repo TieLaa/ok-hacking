@@ -12,17 +12,12 @@ sys.path.insert(0, ROOT)
 from src.tasks.training import results  # noqa: E402
 
 
-class FakeQueue:
-    target = 9000
-
-
 class FakeTask:
 
     def __init__(self, mcp=False, with_results=True):
         self.config = {"目标分": 9000}
         self.mcp_driven = mcp
         self._round_no = 1
-        self._queue = FakeQueue()
         self._style_name = "望月透"
         self.logs = []
         self.alerts = []

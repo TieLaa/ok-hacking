@@ -71,3 +71,13 @@ def style_by_name():
 def position_by_name():
     """`{名字: 位置}`，取代 `constants.POSITION_BY_NAME`。"""
     return {n: r["position"] for n, r in all_rows().items() if r.get("position")}
+
+
+def position_of(name):
+    """角色名 → 场上位置（间隔点被 OCR 吃掉、带 `SR-` 前缀都算同一个）。"""
+    from src.tasks.ui import labels
+
+    for known, pos in position_by_name().items():
+        if labels.name_matches(known, name):
+            return pos
+    return None

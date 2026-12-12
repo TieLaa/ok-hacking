@@ -412,7 +412,7 @@ class MonitorKitView(QWidget):
             self._check_score_stop = QCheckBox("刷到目标分")
             self._check_score_stop.setToolTip(
                 "勾上后反复练同一队长，直到一局结束的「训练评分」≥ 目标分才停"
-                "（复用多角色队列的提前终止；取消勾选 = 跑完一局就结束）")
+                "（同一队长反复练到目标分；取消勾选 = 跑完一局就结束）")
             self._check_score_stop.toggled.connect(self._on_score_stop)
             lay.addWidget(self._check_score_stop)
 
