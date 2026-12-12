@@ -33,7 +33,7 @@ def _flat_cards(items, version, hero_height=204):
 
 class MonitorLayoutMigration(unittest.TestCase):
     def test_v2_drops_shop_card_and_keeps_hand_added(self):
-        """v2 → v3：商店卡换成赛事卡，手工加的卡片项保留，默认布局不被就地改。"""
+        """v2 → v8：商店卡换成赛事卡，手工加的卡片项保留，默认布局不被就地改。"""
         snapshot = copy.deepcopy(DEFAULT_LAYOUT)
         layout = _flat_cards([
             {"id": "prep", "title": "准备页模式", "options": ["自动选择"]},
@@ -49,6 +49,7 @@ class MonitorLayoutMigration(unittest.TestCase):
         self.assertEqual(data["version"], DEFAULT_LAYOUT["version"])
         items = _side_cards(data, "left")["items"]
         self.assertEqual([i["id"] for i in items], ["prep", "race", "mine"])
+        self.assertEqual(items[1].get("title"), "增强功能")
         self.assertEqual([c["action"] for c in items[1]["controls"]],
                          ["auto_save", "national_cup", "trial"])
         self.assertEqual([i["id"] for i in _side_cards(data, "right")["items"]],
@@ -57,7 +58,7 @@ class MonitorLayoutMigration(unittest.TestCase):
         self.assertEqual(DEFAULT_LAYOUT, snapshot)
 
     def test_v1_gets_prep_card_and_collapses_into_split(self):
-        """v1 → v7：插准备页卡、删「连接」栏、时间线改名，最后收进左右分栏。"""
+        """v1 → v8：插准备页卡、删「连接」栏、时间线改名，最后收进左右分栏。"""
         layout = {
             "version": 1,
             "sections": [

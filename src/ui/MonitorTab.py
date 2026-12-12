@@ -130,7 +130,7 @@ def _render(template: str, data: dict) -> tuple[str, bool]:
 
 
 DEFAULT_LAYOUT = {
-    "version": 7,
+    "version": 8,
     "sections": [
         {"type": "captain", "height": 54,
          "label": "指定队长",
@@ -334,6 +334,7 @@ class MonitorTab(CustomTab):
         v5 → v6：「今日计划」卡换成「最近训练」（最近几局的最终结果，最新在上）。
         v6 → v7：改成左右分栏 —— 左列放准备页/赛事按钮 + 当前进度，
                  右列整列放最近训练；hero 高度 204 → 184（四行排版）。
+        v7 → v8：赛事卡补「增强功能」标题（旧布局已到 v7，不会自动拿到新默认值）。
         其它 section 和手工加的卡片项保留；用户对默认卡片自身的改动会被覆盖。
         """
         if not isinstance(data, dict):
@@ -433,6 +434,21 @@ class MonitorTab(CustomTab):
                     else:
                         new_sections.append(s)
                 data["sections"] = new_sections
+        if version < 8:
+            # v7 已经把 cards 收进 split；这里把旧布局的赛事卡补上新默认标题
+            card_sections = []
+            for section in data.get("sections") or []:
+                if section.get("type") == "cards":
+                    card_sections.append(section)
+                elif section.get("type") == "split":
+                    for key in ("left", "right"):
+                        for sub in section.get(key) or []:
+                            if sub.get("type") == "cards":
+                                card_sections.append(sub)
+            for section in card_sections:
+                for item in section.get("items") or []:
+                    if item.get("id") == "race" and not item.get("title"):
+                        item["title"] = "增强功能"
         data["version"] = DEFAULT_LAYOUT["version"]
         return data, True
 
