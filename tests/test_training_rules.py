@@ -6749,6 +6749,36 @@ class StylePlanRules(unittest.TestCase):
                         task.logs)
         self.assertEqual(task.actions[-1], ("button", "decide"))
 
+    def _fail_after_task(self, after, fail=9):
+        """最优科目失败率 9%、训练后精力 after 的科目页。"""
+        base = {"names": [], "mates": 0, "manager": 0, "equip": 0, "full": 0,
+                "gold": 0, "crit": False, "color": 0, "manager_crit": 0}
+        task = self._subject_page_task({"投射": 0, "意识": 0})
+        task.config["失败率上限(%)"] = 1
+        task.probe_subject = lambda name: dict(
+            base, mates=1, after=after, fail=fail)
+        return task
+
+    def test_high_fail_high_after_continues(self):
+        """2026-12-12 用户口径：失败率超限/未知但训练后精力 >50 → 继续训练。
+
+        昨晚第7周星期二 129 精力、运控药丸读成 ? 就白休一天；高精力下失败率
+        超限多半是识别抖动，只要「剩余精力」这个条件不一起失效就继续。
+        """
+        task = self._fail_after_task(60)
+        self.assertTrue(task.handle_subject_select(task._texts))
+        self.assertFalse(task._force_rest)
+        self.assertTrue(any("按高精力继续训练" in m for m in task.logs),
+                        task.logs)
+        self.assertEqual(task.actions[-1], ("button", "decide"))
+
+    def test_high_fail_low_after_still_rests(self):
+        """训练后精力 ≤50 时仍按老规则休息（两个条件不能只靠精力兜底）。"""
+        task = self._fail_after_task(50)
+        self.assertTrue(task.handle_subject_select(task._texts))
+        self.assertTrue(task._force_rest)
+        self.assertTrue(any("超过上限 1%" in m for m in task.logs), task.logs)
+
     def test_current_without_teammate_is_not_candidate(self):
         """2026-11-19：current 没有队友标志时，不再靠「当前已选」进候选池。"""
         task = self._subject_page_task({"投射": 0, "意识": 0})
