@@ -11,6 +11,7 @@ lists the entries of **every** version between the installed one and the target.
 
 - The update-success notice is shown only once: later launches go straight to the Monitor page instead of opening About again.
 - Fixed failure rate 0% being read as 9%, which made the script rest even at full stamina.
+- Failure-rate cap default is back to 1% (it was raised to 20% while 0% was misread as 9%); existing configs keep their own value.
 - Fixed the note-study page being mistaken for an event-choice page, where repeatedly tapping card names stopped the task.
 - Teammate-name recognition now uses one OCR pass per subject instead of up to 20, making each subject probe about one second faster.
 
