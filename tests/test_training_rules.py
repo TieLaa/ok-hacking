@@ -6699,6 +6699,17 @@ class StylePlanRules(unittest.TestCase):
         self.assertFalse(task._force_rest)
         self.assertTrue(any("失败率：投射 96%、意识 0%" in m for m in task.logs),
                         task.logs)
+
+    def test_subject_page_with_tick_frame_no_array_truth_error(self):
+        """真实主循环的 `_tick_frame` 是 ndarray；禁止 `arr or frame` 这种写法。
+
+        2026-12-12 实跑：当前科目存复盘图时写成了
+        `getattr(self,"_tick_frame",None) or self.frame`，numpy 数组做布尔判断
+        直接 ValueError，handle_subject_select 每拍报错。
+        """
+        task = self._subject_page_task({"投射": 0, "意识": 0})
+        task._tick_frame = np.ones((1080, 1920, 3), dtype=np.uint8)
+        self.assertTrue(task.handle_subject_select(task._texts))
         self.assertTrue(any("训练「意识」（失败率 0%）" in m for m in task.logs),
                         task.logs)
         self.assertEqual(task.actions[-1], ("button", "decide"))
