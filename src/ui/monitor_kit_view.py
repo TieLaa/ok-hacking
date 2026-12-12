@@ -13,12 +13,13 @@ from __future__ import annotations
 
 import os
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QPropertyAnimation, Qt, QTimer
 from PySide6.QtGui import QIntValidator
 from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
     QFrame,
+    QGraphicsOpacityEffect,
     QGridLayout,
     QHBoxLayout,
     QLabel,
@@ -27,6 +28,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QRadioButton,
     QScrollArea,
+    QScrollBar,
     QSizePolicy,
     QVBoxLayout,
     QWidget,
@@ -82,6 +84,44 @@ STATE_COLOR = {
 ROW_HEIGHT = 32
 
 
+class FadeScrollBar(QScrollBar):
+    """会淡出的滚动条（2026-12-12 用户口径）：滚动或悬停时淡入，停 1.2 秒后淡出。"""
+
+    FADE_MS = 200
+    IDLE_MS = 1200
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._effect = QGraphicsOpacityEffect(self)
+        self._effect.setOpacity(0.0)
+        self.setGraphicsEffect(self._effect)
+        self._anim = QPropertyAnimation(self._effect, b"opacity", self)
+        self._anim.setDuration(self.FADE_MS)
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.setInterval(self.IDLE_MS)
+        self._timer.timeout.connect(lambda: self._animate(0.0))
+        self.valueChanged.connect(self.reveal)
+
+    def reveal(self, *_args):
+        self._timer.start()
+        self._animate(1.0)
+
+    def _animate(self, target: float):
+        self._anim.stop()
+        self._anim.setStartValue(self._effect.opacity())
+        self._anim.setEndValue(target)
+        self._anim.start()
+
+    def enterEvent(self, event):
+        self.reveal()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self._timer.start()
+        super().leaveEvent(event)
+
+
 class MonitorKitView(QWidget):
     """按 layout 描述生成卡片树，并在 `update_data(data)` 时刷新。"""
 
@@ -112,7 +152,8 @@ class MonitorKitView(QWidget):
         self._edit_target: QLineEdit | None = None
         self._check_stamina: QCheckBox | None = None
         self._prep_radios: dict[str, QRadioButton] | None = None
-        self._prep_wait: QLabel | None = None
+        self._prep_hint: QLabel | None = None
+        self._prep_hint_text = "队友/笔记/器材"
         self._syncing_prep = False
         self._syncing_extras = False
         self._train_text: tuple[str, str] = ("开始", "暂停")
@@ -153,20 +194,48 @@ class MonitorKitView(QWidget):
     # ---------- 构建 ----------
 
     def _build(self):
+        self._target = self.vBox
         for section in self.layout_spec.get("sections", []):
-            if section.get("_hidden"):
-                continue
-            kind = section.get("type")
-            if kind == "connection":
-                self._build_connection(section)
-            elif kind == "hero":
-                self._build_hero(section)
-            elif kind == "cards":
-                self._build_cards(section)
-            elif kind == "captain":
-                self._build_captain(section)
-            elif kind == "timeline":
-                self._build_timeline(section)
+            self._build_section(section)
+
+    def _build_section(self, section: dict):
+        if section.get("_hidden"):
+            return
+        kind = section.get("type")
+        if kind == "connection":
+            self._build_connection(section)
+        elif kind == "hero":
+            self._build_hero(section)
+        elif kind == "cards":
+            self._build_cards(section)
+        elif kind == "captain":
+            self._build_captain(section)
+        elif kind == "timeline":
+            self._build_timeline(section)
+        elif kind == "split":
+            self._build_split(section)
+
+    def _build_split(self, spec: dict):
+        """左右分栏：左列（准备页/按钮 + 当前进度）和右列（最近训练）等高。"""
+        outer = self._target
+        row = QHBoxLayout()
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(12)
+        ratio = (list(spec.get("ratio") or [2, 1]) + [1, 1])[:2]
+        sides = (("left", ratio[0], spec.get("left")),
+                 ("right", ratio[1], spec.get("right")))
+        for _key, stretch, sections in sides:
+            col = QVBoxLayout()
+            col.setContentsMargins(0, 0, 0, 0)
+            col.setSpacing(12)
+            self._target = col
+            for section in sections or []:
+                self._build_section(section)
+            holder = QWidget()
+            holder.setLayout(col)
+            row.addWidget(holder, int(stretch))
+        self._target = outer
+        outer.addLayout(row)
 
     def _card(self, height: int | None = None) -> Card:
         card = Card()
@@ -269,18 +338,21 @@ class MonitorKitView(QWidget):
             lay.addWidget(self._btn_conn)
 
         lay.addWidget(self._button("重新检测", self._slot_refresh))
-        self.vBox.addWidget(card)
+        self._target.addWidget(card)
 
     def _build_hero(self, spec: dict):
-        card = self._card(spec.get("height", 176))
+        card = self._card(spec.get("height", 184))
         lay = QHBoxLayout(card)
-        lay.setContentsMargins(16, 16, 16, 16)
-        lay.setSpacing(20)
+        lay.setContentsMargins(14, 16, 14, 16)
+        lay.setSpacing(16)
 
+        # 左半边（2026-12-12 用户口径）：当前进度 / 流派+零用钱 / 精力 / 已运行 四行。
         left = QVBoxLayout()
+        left.setContentsMargins(0, 0, 0, 0)
         left.setSpacing(6)
         head_row = QHBoxLayout()
-        head_row.setSpacing(10)
+        head_row.setContentsMargins(0, 0, 0, 0)
+        head_row.setSpacing(6)
         head_row.addWidget(self._label(spec.get("kicker", "当前进度"), "kicker"))
         head_row.addWidget(self._bind(
             self._label("", "heroText"),
@@ -288,41 +360,50 @@ class MonitorKitView(QWidget):
         head_row.addStretch(1)
         left.addLayout(head_row)
 
-        stats = QHBoxLayout()
-        stats.setSpacing(28)
-        for stat in spec.get("stats", []):
-            box = QVBoxLayout()
-            box.setSpacing(3)
-            box.addWidget(self._label(stat.get("label", ""), "statKey"))
-            value_row = QHBoxLayout()
-            value_row.setSpacing(2)
-            value = self._label("", "statValue")
-            value_row.addWidget(self._bind(value, stat.get("value", "")))
-            if stat.get("suffix"):
-                value_row.addWidget(self._bind(
-                    self._label("", "statSuffix"), stat["suffix"]), 0,
-                    Qt.AlignmentFlag.AlignBottom)
-            box.addLayout(value_row)
-            if stat.get("bar"):
-                bar = QProgressBar()
-                bar.setRange(0, 100)
-                bar.setValue(0)
-                bar.setTextVisible(False)
-                bar.setFixedHeight(6)
-                bar.setFixedWidth(int(stat.get("bar_width", 150)))
-                self._stat_bars[stat.get("bar_key", stat.get("label", "bar"))] = bar
-                box.addWidget(bar)
-            box.addStretch(1)
-            stats.addLayout(box)
-        stats.addStretch(1)
-        left.addLayout(stats)
+        line = QHBoxLayout()
+        line.setContentsMargins(0, 0, 0, 0)
+        line.setSpacing(6)
+        line.addWidget(self._label("流派", "statKey"))
+        line.addWidget(self._bind(self._label("", "statValue"), "{style}"))
+        line.addSpacing(28)
+        line.addWidget(self._label("零用钱", "statKey"))
+        line.addWidget(self._bind(self._label("", "statValue"), "{coin}"))
+        line.addStretch(1)
+        left.addLayout(line)
+
+        sta = QHBoxLayout()
+        sta.setContentsMargins(0, 0, 0, 0)
+        sta.setSpacing(8)
+        sta.addWidget(self._label("精力", "statKey"))
+        bar = QProgressBar()
+        bar.setRange(0, 100)
+        bar.setValue(0)
+        bar.setTextVisible(False)
+        bar.setFixedHeight(6)
+        bar.setFixedWidth(96)
+        self._stat_bars["stamina_pct"] = bar
+        sta.addWidget(bar)
+        sta.addWidget(self._bind(self._label("", "statValue"), "{stamina}"))
+        sta.addWidget(self._bind(self._label("", "statSuffix"), "/{stamina_max}"), 0,
+                       Qt.AlignmentFlag.AlignBottom)
+        sta.addStretch(1)
+        left.addLayout(sta)
+
+        run = QHBoxLayout()
+        run.setContentsMargins(0, 0, 0, 0)
+        run.setSpacing(10)
+        run.addWidget(self._label("已运行", "statKey"))
+        run.addWidget(self._bind(self._label("", "statValue"), "{uptime}"))
+        run.addStretch(1)
+        left.addLayout(run)
         left.addStretch(1)
 
         left_box = QWidget()
         left_box.setLayout(left)
-        left_box.setMinimumWidth(int(spec.get("left_min_width", 280)))
+        left_box.setMinimumWidth(int(spec.get("left_min_width", 240)))
 
         right = QVBoxLayout()
+        right.setContentsMargins(0, 0, 0, 0)
         right.setSpacing(8)
         head = QHBoxLayout()
         head.setSpacing(10)
@@ -346,6 +427,7 @@ class MonitorKitView(QWidget):
         grid.setVerticalSpacing(4)
         for idx, name in enumerate(spec.get("attrs") or ATTR_PANEL_ORDER):
             cell = QHBoxLayout()
+            cell.setContentsMargins(0, 0, 0, 0)
             cell.setSpacing(6)
             attr_icon = self._attr_icon(name)
             if attr_icon is not None:
@@ -370,7 +452,7 @@ class MonitorKitView(QWidget):
 
         lay.addWidget(left_box, 1)
         lay.addWidget(right_box)
-        self.vBox.addWidget(card)
+        self._target.addWidget(card)
 
     def _build_captain(self, spec: dict):
         card = self._card(spec.get("height", 54))
@@ -463,7 +545,7 @@ class MonitorKitView(QWidget):
             combo.setEnabled(False)
             self._captain_check.setEnabled(False)
 
-        self.vBox.addWidget(card)
+        self._target.addWidget(card)
 
     def _build_cards(self, spec: dict):
         row = QHBoxLayout()
@@ -480,7 +562,7 @@ class MonitorKitView(QWidget):
             card = self._card(spec.get("height", 126))
             lay = QVBoxLayout(card)
             lay.setContentsMargins(16, 14, 16, 10)
-            lay.setSpacing(0)
+            lay.setSpacing(9)
             if item.get("title"):
                 lay.addWidget(self._label(item["title"], "cardTitle"))
                 lay.addSpacing(4)
@@ -524,21 +606,23 @@ class MonitorKitView(QWidget):
                         self._action_buttons[action] = (btn, text)
                     row_lay.addWidget(btn)
                 lay.addWidget(row_frame)
+            lay.addStretch(1)
             row.addWidget(card, 1)
-        self.vBox.addLayout(row)
+        self._target.addLayout(row, 0 if spec.get("height") else 1)
 
     def _build_prep(self, spec: dict, item: dict):
         card = self._card(spec.get("height", 160))
         lay = QVBoxLayout(card)
-        lay.setContentsMargins(14, 12, 14, 10)
-        lay.setSpacing(0)
+        lay.setContentsMargins(14, 10, 14, 8)
+        lay.setSpacing(9)
 
         head = QHBoxLayout()
         head.addWidget(self._label(item.get("title", "准备页模式"), "cardTitle"))
         head.addStretch(1)
-        head.addWidget(self._label("队友/笔记/器材", "hintText"))
+        self._prep_hint = self._label(self._prep_hint_text, "hintText")
+        head.addWidget(self._prep_hint)
         lay.addLayout(head)
-        lay.addSpacing(4)
+        lay.addSpacing(2)
 
         self._prep_radios = {}
         group = QButtonGroup(card)
@@ -565,11 +649,6 @@ class MonitorKitView(QWidget):
                 row.addWidget(btn)
             lay.addWidget(row_frame)
 
-        wait = self._label("", "hintText")
-        wait.setStyleSheet("color:#f0a44a;")
-        wait.setVisible(False)
-        self._prep_wait = wait
-        lay.addWidget(wait)
         lay.addStretch(1)
         return card
 
@@ -583,9 +662,13 @@ class MonitorKitView(QWidget):
 
     def _build_recent(self, spec: dict, item: dict):
         """「最近训练」卡：最近几局的最终结果（队长 / 分数 / 结束时间），最新在最上面。"""
-        card = self._card(spec.get("height", 160))
+        height = int(spec.get("height") or 0)
+        card = self._card(height or None)
+        if not height:
+            # 右列通栏：高度由分栏里左列决定，自身 sizeHint 不参与（否则会比左列高）。
+            card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored)
         lay = QVBoxLayout(card)
-        lay.setContentsMargins(16, 14, 16, 10)
+        lay.setContentsMargins(12, 14, 12, 10)
         lay.setSpacing(0)
 
         lay.addWidget(self._label(item.get("title", "最近训练"), "cardTitle"))
@@ -598,7 +681,7 @@ class MonitorKitView(QWidget):
         inner.setObjectName("scrollContents")
         inner.setAutoFillBackground(False)
         box = QVBoxLayout(inner)
-        box.setContentsMargins(0, 0, 0, 0)
+        box.setContentsMargins(0, 0, 14, 0)
         box.setSpacing(0)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
@@ -606,6 +689,18 @@ class MonitorKitView(QWidget):
         scroll.setAutoFillBackground(False)
         scroll.viewport().setAutoFillBackground(False)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        # 滚动条：保留 8px 宽度（内容不跳动），不滚动时淡出到全透明
+        scroll.setVerticalScrollBar(FadeScrollBar(scroll))
+        scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
+        # 滚动条调淡（2026-12-12 用户口径）：8px 半透明灰，别抢卡片内容的注意力
+        scroll.setStyleSheet(
+            "QScrollBar:vertical { background: transparent; width: 8px; margin: 2px 0; }"
+            "QScrollBar::handle:vertical { background: rgba(128, 128, 128, 80);"
+            " border-radius: 3px; min-height: 24px; }"
+            "QScrollBar::handle:vertical:hover { background: rgba(128, 128, 128, 110); }"
+            "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }"
+            "QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: none; }"
+        )
         scroll.setWidget(inner)
         lay.addWidget(scroll, 1)
         self._recent_box = box
@@ -626,7 +721,7 @@ class MonitorKitView(QWidget):
         lay.addStretch(1)
         self._timeline_box = box
         self._timeline_spec = spec
-        self.vBox.addWidget(card, 1)
+        self._target.addWidget(card, 1)
 
     # ---------- 槽 ----------
 
@@ -862,10 +957,14 @@ class MonitorKitView(QWidget):
                     radio.setChecked(mode == current)
             finally:
                 self._syncing_prep = False
-        if self._prep_wait is not None:
+        if self._prep_hint is not None:
             page = data.get("prep_wait") or ""
-            self._prep_wait.setText(f"等待用户：{page}" if page else "")
-            self._prep_wait.setVisible(bool(page))
+            if page:
+                self._prep_hint.setText(f"等待用户：{page}")
+                self._prep_hint.setStyleSheet("color:#f0a44a;")
+            else:
+                self._prep_hint.setText(self._prep_hint_text)
+                self._prep_hint.setStyleSheet("")
 
     def _sync_score(self, data: dict):
         if self._score_value is not None:
@@ -973,7 +1072,7 @@ class MonitorKitView(QWidget):
             widget = item.widget()
             if widget:
                 widget.deleteLater()
-        limit = int(self._timeline_spec.get("max_rows", 8))
+        limit = int(self._timeline_spec.get("max_rows", 9))
         for ev in events[:limit]:
             row = QWidget()
             lay = QHBoxLayout(row)
@@ -1006,16 +1105,25 @@ class MonitorKitView(QWidget):
             box.addStretch(1)
             return
         limit = int(self._recent_spec.get("max_rows", 20))
+        name_w = int(self._recent_spec.get("name_width", 64))
+        score_w = int(self._recent_spec.get("score_width", 66))
         for rec in rows[:limit]:
             row, lay = self._row()
-            lay.addWidget(self._label(str(rec.get("captain") or "—"), "rowLeft"))
+            name = self._label(str(rec.get("captain") or "—"), "rowLeft")
+            name.setFixedWidth(name_w)
+            name.setToolTip(str(rec.get("captain") or ""))
+            lay.addWidget(name)
             score = rec.get("score")
-            lay.addWidget(self._label(
-                f"{score} 分" if score is not None else MISSING, "rowRight"))
+            value = self._label(
+                f"{score} 分" if score is not None else MISSING, "rowRight")
+            value.setFixedWidth(score_w)
+            value.setAlignment(Qt.AlignmentFlag.AlignRight
+                               | Qt.AlignmentFlag.AlignVCenter)
+            lay.addWidget(value)
             lay.addStretch(1)
             at = str(rec.get("at") or "")
             stamp = self._label(at[5:16] if len(at) >= 16 else at, "hintText")
-            stamp.setFixedWidth(int(self._recent_spec.get("time_width", 82)))
+            stamp.setFixedWidth(int(self._recent_spec.get("time_width", 80)))
             stamp.setAlignment(Qt.AlignmentFlag.AlignRight
                                | Qt.AlignmentFlag.AlignVCenter)
             lay.addWidget(stamp)

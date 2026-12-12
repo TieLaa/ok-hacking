@@ -14,34 +14,50 @@ def _section(layout, kind):
     return next(s for s in layout["sections"] if s.get("type") == kind)
 
 
+def _side_cards(layout, side):
+    split = _section(layout, "split")
+    return next(s for s in split[side] if s.get("type") == "cards")
+
+
+def _flat_cards(items, version, hero_height=204):
+    return {
+        "version": version,
+        "sections": [
+            {"type": "captain", "height": 54},
+            {"type": "cards", "height": 160, "items": items},
+            {"type": "hero", "height": hero_height},
+            {"type": "timeline", "title": "最近事件"},
+        ],
+    }
+
+
 class MonitorLayoutMigration(unittest.TestCase):
     def test_v2_drops_shop_card_and_keeps_hand_added(self):
         """v2 → v3：商店卡换成赛事卡，手工加的卡片项保留，默认布局不被就地改。"""
         snapshot = copy.deepcopy(DEFAULT_LAYOUT)
-        layout = copy.deepcopy(DEFAULT_LAYOUT)
-        layout["version"] = 2
-        _section(layout, "cards")["items"] = [
+        layout = _flat_cards([
             {"id": "prep", "title": "准备页模式", "options": ["自动选择"]},
             {"id": "shop", "title": "商店",
              "rows": [["今日已逛", "{shop_today}"]]},
             {"id": "mine", "title": "手工卡", "rows": [["a", "b"]]},
-        ]
+        ], version=2)
         _section(layout, "captain")["show_quick_match"] = True
 
         data, changed = MonitorTab._migrate_layout(layout)
 
         self.assertTrue(changed)
         self.assertEqual(data["version"], DEFAULT_LAYOUT["version"])
-        items = _section(data, "cards")["items"]
-        self.assertEqual([i["id"] for i in items], ["prep", "recent", "race", "mine"])
-        self.assertEqual([c["action"] for c in items[2]["controls"]],
+        items = _side_cards(data, "left")["items"]
+        self.assertEqual([i["id"] for i in items], ["prep", "race", "mine"])
+        self.assertEqual([c["action"] for c in items[1]["controls"]],
                          ["auto_save", "national_cup", "trial"])
+        self.assertEqual([i["id"] for i in _side_cards(data, "right")["items"]],
+                         ["recent"])
         self.assertNotIn("show_quick_match", _section(data, "captain"))
         self.assertEqual(DEFAULT_LAYOUT, snapshot)
 
-    def test_v1_gets_prep_card_and_hero_move(self):
-        """v1 → v5：准备页卡插到最左、hero 移到 cards 下面，旧风险/商店卡不残留，
-        「连接」第一栏按 2026-12-08 口径删除，时间线改名「最近事件」。"""
+    def test_v1_gets_prep_card_and_collapses_into_split(self):
+        """v1 → v7：插准备页卡、删「连接」栏、时间线改名，最后收进左右分栏。"""
         layout = {
             "version": 1,
             "sections": [
@@ -60,24 +76,50 @@ class MonitorLayoutMigration(unittest.TestCase):
         self.assertTrue(changed)
         self.assertEqual(data["version"], DEFAULT_LAYOUT["version"])
         self.assertEqual([s["type"] for s in data["sections"]],
-                         ["cards", "hero", "timeline"])
-        self.assertEqual([i["id"] for i in _section(data, "cards")["items"]],
-                         ["prep", "recent", "race"])
+                         ["split", "timeline"])
+        self.assertEqual([i["id"] for i in _side_cards(data, "left")["items"]],
+                         ["prep", "race"])
+        self.assertEqual([i["id"] for i in _side_cards(data, "right")["items"]],
+                         ["recent"])
         self.assertEqual(_section(data, "timeline")["title"], "最近事件")
 
     def test_v5_today_card_becomes_recent(self):
         """v5 → v6：「今日计划」卡换成「最近训练」，位置不变、手工卡保留。"""
-        layout = copy.deepcopy(DEFAULT_LAYOUT)
-        layout["version"] = 5
-        items = _section(layout, "cards")["items"]
-        items[1] = {"id": "today", "title": "今日计划", "rows": [["a", "b"]]}
-        items.append({"id": "mine", "title": "手工卡"})
+        layout = _flat_cards([
+            {"id": "prep", "title": "准备页模式", "options": ["自动选择"]},
+            {"id": "today", "title": "今日计划", "rows": [["a", "b"]]},
+            {"id": "race", "controls": []},
+            {"id": "mine", "title": "手工卡"},
+        ], version=5)
 
         data, changed = MonitorTab._migrate_layout(layout)
 
         self.assertTrue(changed)
-        self.assertEqual([i["id"] for i in _section(data, "cards")["items"]],
-                         ["prep", "recent", "race", "mine"])
+        self.assertEqual([i["id"] for i in _side_cards(data, "left")["items"]],
+                         ["prep", "race", "mine"])
+        self.assertEqual([i["id"] for i in _side_cards(data, "right")["items"]],
+                         ["recent"])
+
+    def test_v6_cards_split_and_hero_shrinks(self):
+        """v6 → v7：最近训练移到右列，hero 缩到 184，旧 stats 键去掉。"""
+        layout = _flat_cards([
+            {"id": "prep", "title": "准备页模式", "options": ["自动选择"]},
+            {"id": "recent", "title": "最近训练"},
+            {"id": "race", "controls": []},
+        ], version=6)
+        _section(layout, "hero")["stats"] = [{"label": "精力"}]
+
+        data, changed = MonitorTab._migrate_layout(layout)
+
+        self.assertTrue(changed)
+        split = _section(data, "split")
+        self.assertEqual([i["id"] for i in _side_cards(data, "left")["items"]],
+                         ["prep", "race"])
+        self.assertEqual([i["id"] for i in _side_cards(data, "right")["items"]],
+                         ["recent"])
+        hero = next(s for s in split["left"] if s.get("type") == "hero")
+        self.assertEqual(hero["height"], 184)
+        self.assertNotIn("stats", hero)
 
     def test_current_version_untouched(self):
         """已经是当前版本：原样返回，不重写文件。"""

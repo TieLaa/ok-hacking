@@ -17,13 +17,14 @@
 
 ```
 ┌ 队长栏（captain）      ☐ 指定队长 [▼ 真崎辉世] [开始/暂停] [■]  ☐ 刷到目标分 [目标分] ☐ 允许吃专注药
-├ 主状态卡（hero）      当前进度 第N周 星期X | 精力 120/130 | 六维 | 分数预测 | 技能
-├ 卡片（cards）         准备页模式 / 最近训练（队长·分数·结束时间，最新在上）/ 自动存图·全国大赛·试炼赛
+├ 左列（left）           准备页模式 | 自动存图·全国大赛·试炼赛
+│                        当前进度 第N周 星期X · 流派/零用钱/精力/已运行 · 六维 · 分数预测
+├ 右列（right）          最近训练（队长 | 分数 | 结束时间，最新在上，可滚 20 条，整列通栏）
 └ 最近事件（timeline）  时间 | 事件 | 详情 | 结果
 ```
 
-> 默认布局 v4 已删掉「连接」第一栏（3.0 顶栏 run bar 已有状态点/分辨率/执行器开关）；
-> 旧自定义布局里的 `connection` 区块仍能渲染，但不再出现在默认界面。
+> 默认布局 v7 改为左右分栏：左列决定高度，右列「最近训练」跟左列上下边对齐。
+> v6 及更早的布局会自动迁移。
 
 > 「最近事件」只记**一次性节点**（2026-12-09 用户口径：每拍的都去掉）：
 >
@@ -63,8 +64,9 @@
 | --- | --- |
 | `connection` | `height` `title` `meta` `show_run` `run_text` `stop_text`（`starting_text` 已是遗留键，不再使用） |
 | `captain` | `height` `label` `hint` `show_auto_training` `start_text` `pause_text` `show_stop` `stop_size` `show_score_stop` `show_stamina_toggle` `target_width` `combo_width` |
-| `hero` | `height` `kicker` `title` `fallback` `stats[]`（`label`/`value`/`suffix`/`bar`/`bar_key`/`bar_width`） |
-| `cards` | `height` `items[]`（`id`/`title`（可省略，省略则不占表头行）/`rows[]`，每行 `[标签, 模板]`/`controls[]`；`id: "recent"` 额外支持 `max_rows` `time_width`，数据取 `recent`） |
+| `hero` | `height` `kicker` `title` `fallback` `left_min_width` `right_width`（左半边固定四行：当前进度 / 流派+零用钱 / 精力 / 已运行） |
+| `cards` | `height`（省略时按分栏剩余高度撑满） `items[]`（`id`/`title`（可省略，省略则不占表头行）/`rows[]`，每行 `[标签, 模板]`/`controls[]`；`id: "recent"` 额外支持 `max_rows` `name_width` `score_width` `time_width`，数据取 `recent`） |
+| `split` | `ratio`（如 `[2, 1]`） `left[]` `right[]`（左右列各是一串 section；左列决定行高，右侧撑满对齐） |
 | `timeline` | `title` `max_rows` `time_width` `event_width` |
 
 文案里的 `{key}` 是数据占位符（见下方「可用字段」）；`fallback` 是整句兜底，

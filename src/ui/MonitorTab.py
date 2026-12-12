@@ -130,45 +130,48 @@ def _render(template: str, data: dict) -> tuple[str, bool]:
 
 
 DEFAULT_LAYOUT = {
-    "version": 6,
+    "version": 7,
     "sections": [
         {"type": "captain", "height": 54,
          "label": "指定队长",
          "hint": "取消勾选 = 不接开局，只跑已有局",
          "show_auto_training": True,
          "start_text": "开始", "pause_text": "暂停"},
-        {"type": "cards", "height": 160, "items": [
-            {"id": "prep", "title": "准备页模式",
-             "options": ["自动选择", "半自动", "预配置"]},
-            {"id": "recent", "title": "最近训练",
-             "max_rows": 20, "time_width": 82},
-            {"id": "race", "controls": [
-                {"type": "switch", "label": "自动存图", "action": "auto_save",
-                 "tooltip": "训练倍率破纪录（>500% 且超过上一次纪录）时，"
-                            "自动把当时的画面存到 newrecord/，并追加一条纪录。"
-                            "关闭后只记数字、不存截图。默认开。"},
-                {"type": "button", "label": "全国大赛", "action": "national_cup",
-                 "text": "开始",
-                 "tooltip": "自动进全国大赛连续挑战：能跳过就跳过，跳不了进比赛快进，"
-                            "挑战券用完自动停。"},
-                {"type": "button", "label": "试炼赛", "action": "trial",
-                 "text": "开始",
-                 "tooltip": "活动试炼赛连刷：先手动进一关再点开始，满星回到活动地图页自动停；"
-                            "已经在地图页时点开始会立即停止（不替你选关）。"},
-            ]},
-        ]},
-        {"type": "hero", "height": 204,
-         "kicker": "当前进度",
-         "title": "第 {week} 周 {day}",
-         "fallback": "等待开始",
-         "stats": [
-             {"label": "精力", "value": "{stamina}", "suffix": "/{stamina_max}",
-              "bar": True, "bar_key": "stamina_pct", "bar_width": 150},
-             {"label": "零用钱", "value": "{coin}"},
-             {"label": "流派", "value": "{style}"},
-             {"label": "已运行", "value": "{uptime}"},
+        # 左右分栏（2026-12-12 用户口径）：左列放准备页/赛事按钮 + 当前进度，
+        # 右列整列放最近训练，D 的上下边自然跟左列对齐。
+        {"type": "split", "ratio": [2, 1],
+         "left": [
+             {"type": "cards", "height": 160, "items": [
+                 {"id": "prep", "title": "准备页模式",
+                  "options": ["自动选择", "半自动", "预配置"]},
+                 {"id": "race", "controls": [
+                     {"type": "switch", "label": "自动存图", "action": "auto_save",
+                      "tooltip": "训练倍率破纪录（>500% 且超过上一次纪录）时，"
+                                 "自动把当时的画面存到 newrecord/，并追加一条纪录。"
+                                 "关闭后只记数字、不存截图。默认开。"},
+                     {"type": "button", "label": "全国大赛", "action": "national_cup",
+                      "text": "开始",
+                      "tooltip": "自动进全国大赛连续挑战：能跳过就跳过，跳不了进比赛快进，"
+                                 "挑战券用完自动停。"},
+                     {"type": "button", "label": "试炼赛", "action": "trial",
+                      "text": "开始",
+                      "tooltip": "活动试炼赛连刷：先手动进一关再点开始，满星回到活动地图页自动停；"
+                                 "已经在地图页时点开始会立即停止（不替你选关）。"},
+                 ]},
+             ]},
+             {"type": "hero", "height": 184,
+              "kicker": "当前进度",
+              "title": "第 {week} 周 {day}",
+              "fallback": "等待开始",
+              "left_min_width": 240, "right_width": 232},
+         ],
+         "right": [
+             {"type": "cards", "items": [
+                 {"id": "recent", "title": "最近训练", "max_rows": 20,
+                  "name_width": 96, "score_width": 66, "time_width": 80},
+             ]},
          ]},
-        {"type": "timeline", "title": "最近事件", "max_rows": 8,
+        {"type": "timeline", "title": "最近事件", "max_rows": 9,
          "time_width": 62, "event_width": 80},
     ],
 }
@@ -329,10 +332,25 @@ class MonitorTab(CustomTab):
                  （2026-12-08 用户口径）。
         v4 → v5：时间线标题「最近动作」改名「最近事件」（比赛信息不再写入）。
         v5 → v6：「今日计划」卡换成「最近训练」（最近几局的最终结果，最新在上）。
+        v6 → v7：改成左右分栏 —— 左列放准备页/赛事按钮 + 当前进度，
+                 右列整列放最近训练；hero 高度 204 → 184（四行排版）。
         其它 section 和手工加的卡片项保留；用户对默认卡片自身的改动会被覆盖。
         """
         if not isinstance(data, dict):
             return data, False
+
+        def _default_items():
+            items = []
+            for s in DEFAULT_LAYOUT["sections"]:
+                if s.get("type") == "cards":
+                    items.extend(s.get("items") or [])
+                elif s.get("type") == "split":
+                    for key in ("left", "right"):
+                        for sub in s.get(key) or []:
+                            if sub.get("type") == "cards":
+                                items.extend(sub.get("items") or [])
+            return items
+
         try:
             version = int(data.get("version", 1))
         except (TypeError, ValueError):
@@ -357,11 +375,10 @@ class MonitorTab(CustomTab):
                 sections.insert(idx + 1, hero)
             data["sections"] = sections
         if version < 3 and cards is not None:
-            default = next(s for s in DEFAULT_LAYOUT["sections"]
-                           if s.get("type") == "cards")
-            replaced = {item["id"] for item in default["items"]} | {"shop", "risk"}
+            default_items = _default_items()
+            replaced = {item["id"] for item in default_items} | {"shop", "risk"}
             extra = [i for i in cards.get("items") or [] if i.get("id") not in replaced]
-            cards["items"] = copy.deepcopy(default["items"]) + extra
+            cards["items"] = copy.deepcopy(default_items) + extra
         captain = next((s for s in sections if s.get("type") == "captain"), None)
         if version < 3 and captain is not None:
             captain.pop("show_quick_match", None)
@@ -377,15 +394,45 @@ class MonitorTab(CustomTab):
                 if s.get("type") == "timeline" and s.get("title") == "最近动作":
                     s["title"] = "最近事件"
         if version < 6 and cards is not None:
-            default_cards = next(s for s in DEFAULT_LAYOUT["sections"]
-                                 if s.get("type") == "cards")
-            recent_card = next(i for i in default_cards["items"]
-                               if i.get("id") == "recent")
+            recent_card = next(i for i in _default_items() if i.get("id") == "recent")
             items = [copy.deepcopy(recent_card) if i.get("id") == "today" else i
                      for i in cards.get("items") or []]
             if not any(i.get("id") == "recent" for i in items):
                 items.insert(1 if items else 0, copy.deepcopy(recent_card))
             cards["items"] = items
+        if version < 7:
+            recent_card = next(i for i in _default_items() if i.get("id") == "recent")
+            top_cards = next((s for s in data.get("sections") or []
+                              if s.get("type") == "cards"), None)
+            if top_cards is not None:
+                hero = next((s for s in data.get("sections") or []
+                             if s.get("type") == "hero"), None)
+                items = top_cards.get("items") or []
+                right_items = [i for i in items if i.get("id") == "recent"]
+                left_items = [i for i in items if i.get("id") != "recent"]
+                if not right_items:
+                    right_items = [copy.deepcopy(recent_card)]
+                split = {
+                    "type": "split",
+                    "ratio": [2, 1],
+                    "left": [{"type": "cards",
+                              "height": int(top_cards.get("height") or 160),
+                              "items": left_items}],
+                    "right": [{"type": "cards", "items": right_items}],
+                }
+                if hero is not None:
+                    hero["height"] = min(int(hero.get("height") or 184), 184)
+                    hero.pop("stats", None)
+                    split["left"].append(hero)
+                new_sections = []
+                for s in data.get("sections") or []:
+                    if s is top_cards:
+                        new_sections.append(split)
+                    elif s is hero:
+                        continue
+                    else:
+                        new_sections.append(s)
+                data["sections"] = new_sections
         data["version"] = DEFAULT_LAYOUT["version"]
         return data, True
 
