@@ -112,6 +112,30 @@ class ResultsTest(unittest.TestCase):
             self.assertIsNone(results.finish_run(task, folder=folder))
         self.assertEqual(task.alerts, [])
 
+    def test_recent_returns_newest_first_across_runs(self):
+        """「最近训练」卡的数据：跨 run 读文件，最新的局排最前。"""
+        with tempfile.TemporaryDirectory() as folder:
+            for run_id, rounds in (
+                    ("20260101-100000", [
+                        {"round": 1, "captain": "甲", "score": 7000,
+                         "at": "2026-01-01 10:10:00"},
+                        {"round": 2, "captain": "甲", "score": 7100,
+                         "at": "2026-01-01 10:20:00"},
+                    ]),
+                    ("20260102-100000", [
+                        {"round": 1, "captain": "乙", "score": 9000,
+                         "at": "2026-01-02 10:10:00"},
+                    ])):
+                path = os.path.join(folder, f"training_results_{run_id}.json")
+                with open(path, "w", encoding="utf-8") as f:
+                    json.dump({"run_id": run_id, "results": rounds}, f)
+                os.utime(path, (int(run_id[:8]) * 100000,
+                                int(run_id[:8]) * 100000))
+
+            rows = results.recent(3, folder=folder)
+
+        self.assertEqual([r["score"] for r in rows], [9000, 7100, 7000])
+
     def test_quickmatch_without_results_is_ignored(self):
         task = FakeTask(with_results=False)
         self.assertIsNone(results.record(task, 9100, persist=False))

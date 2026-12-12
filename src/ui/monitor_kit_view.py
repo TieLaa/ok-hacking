@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QRadioButton,
+    QScrollArea,
     QSizePolicy,
     QVBoxLayout,
     QWidget,
@@ -74,6 +75,11 @@ STATE_COLOR = {
     "paused": "#f0a44a",
     "idle": "#6f6f6f",
 }
+
+# 卡片内每一行的统一高度（2026-12-12）：带按钮/开关的行本来会被 28px 控件撑高，
+# 和纯文字行错开，三张卡的行距看起来不一样。都固定成这个值后三张卡逐行对齐；
+# 32 = 按钮 28 + 上下各 2px，同时保证准备页卡「等待用户」那行仍塞得进 160 高的卡片。
+ROW_HEIGHT = 32
 
 
 class MonitorKitView(QWidget):
@@ -124,6 +130,9 @@ class MonitorKitView(QWidget):
         self._bindings: list[tuple[QLabel, str, str | None]] = []
         self._timeline_box: QVBoxLayout | None = None
         self._timeline_spec: dict = {}
+        self._recent_box: QVBoxLayout | None = None
+        self._recent_spec: dict = {}
+        self._recent_seen: list | None = None
         self._stat_bars: dict[str, QProgressBar] = {}
         self._dot: QLabel | None = None
 
@@ -167,6 +176,15 @@ class MonitorKitView(QWidget):
 
     def _label(self, text: str = "", role: str = "") -> QLabel:
         return Label(text, ROLE.get(role, "body"))
+
+    def _row(self) -> tuple[QFrame, QHBoxLayout]:
+        """卡片内一行：高度固定成 `ROW_HEIGHT`，按钮行和文字行不再各撑各的。"""
+        frame = QFrame()
+        frame.setFixedHeight(ROW_HEIGHT)
+        lay = QHBoxLayout(frame)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(8)
+        return frame, lay
 
     def _bind(self, label: QLabel, template: str, fallback: str | None = None):
         self._bindings.append((label, template, fallback))
@@ -456,6 +474,9 @@ class MonitorKitView(QWidget):
             if item.get("id") == "prep":
                 row.addWidget(self._build_prep(spec, item), 1)
                 continue
+            if item.get("id") == "recent":
+                row.addWidget(self._build_recent(spec, item), 1)
+                continue
             card = self._card(spec.get("height", 126))
             lay = QVBoxLayout(card)
             lay.setContentsMargins(16, 14, 16, 10)
@@ -464,10 +485,7 @@ class MonitorKitView(QWidget):
                 lay.addWidget(self._label(item["title"], "cardTitle"))
                 lay.addSpacing(4)
             for row_spec in item.get("rows", []):
-                row_frame = QFrame()
-                row_lay = QHBoxLayout(row_frame)
-                row_lay.setContentsMargins(0, 5, 0, 5)
-                row_lay.setSpacing(8)
+                row_frame, row_lay = self._row()
                 row_lay.addWidget(self._label(row_spec[0], "rowLeft"))
                 row_lay.addStretch(1)
                 right = self._label("", "rowRight")
@@ -477,10 +495,7 @@ class MonitorKitView(QWidget):
                     row_lay.addWidget(right)
                 lay.addWidget(row_frame)
             for ctrl in item.get("controls", []):
-                row_frame = QFrame()
-                row_lay = QHBoxLayout(row_frame)
-                row_lay.setContentsMargins(0, 5, 0, 5)
-                row_lay.setSpacing(8)
+                row_frame, row_lay = self._row()
                 row_lay.addWidget(self._label(ctrl.get("label", ""), "rowLeft"))
                 row_lay.addStretch(1)
                 kind = ctrl.get("type")
@@ -530,8 +545,7 @@ class MonitorKitView(QWidget):
         group.setExclusive(True)
         tags = {"自动选择": "默认", "半自动": "等人", "预配置": "阶段1占位"}
         for mode in item.get("options", ["自动选择", "半自动", "预配置"]):
-            row = QHBoxLayout()
-            row.setContentsMargins(0, 5, 0, 5)
+            row_frame, row = self._row()
             row.setSpacing(6)
             radio = QRadioButton(mode)
             radio.setToolTip(self._prep_tooltip(mode))
@@ -549,7 +563,7 @@ class MonitorKitView(QWidget):
                                    tooltip="阶段 1 暂未实现（先留接口）")
                 btn.setEnabled(False)
                 row.addWidget(btn)
-            lay.addLayout(row)
+            lay.addWidget(row_frame)
 
         wait = self._label("", "hintText")
         wait.setStyleSheet("color:#f0a44a;")
@@ -566,6 +580,37 @@ class MonitorKitView(QWidget):
             "半自动": "有空位停下来等你选，填满后自动下一步",
             "预配置": "按队伍表选人（阶段 1 暂未实现，等同自动选择）",
         }.get(mode, "")
+
+    def _build_recent(self, spec: dict, item: dict):
+        """「最近训练」卡：最近几局的最终结果（队长 / 分数 / 结束时间），最新在最上面。"""
+        card = self._card(spec.get("height", 160))
+        lay = QVBoxLayout(card)
+        lay.setContentsMargins(16, 14, 16, 10)
+        lay.setSpacing(0)
+
+        lay.addWidget(self._label(item.get("title", "最近训练"), "cardTitle"))
+        lay.addSpacing(4)
+
+        # 固定卡片高度里放可滚动列表：全局 QSS 已给 QScrollArea/QScrollBar 配了主题。
+        # 内容层必须叫 scrollContents：kit QSS 靠这个 id 把它设为透明，
+        # 否则滚动区会用自身浅色调色板铺底，和卡片底色对不上。
+        inner = QWidget()
+        inner.setObjectName("scrollContents")
+        inner.setAutoFillBackground(False)
+        box = QVBoxLayout(inner)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.setSpacing(0)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setAutoFillBackground(False)
+        scroll.viewport().setAutoFillBackground(False)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setWidget(inner)
+        lay.addWidget(scroll, 1)
+        self._recent_box = box
+        self._recent_spec = item
+        return card
 
     def _build_timeline(self, spec: dict):
         card = self._card()
@@ -795,6 +840,9 @@ class MonitorKitView(QWidget):
         if self._timeline_box is not None:
             self._fill_timeline(data.get("timeline") or [])
 
+        if self._recent_box is not None:
+            self._fill_recent(data.get("recent") or [])
+
         if self._captain_check is not None:
             self._sync_captain(data.get("captain") or "",
                                data.get("captain_memory") or "")
@@ -940,3 +988,36 @@ class MonitorKitView(QWidget):
             lay.addWidget(self._label(str(ev.get("detail", "")), "tlDetail"), 1)
             lay.addWidget(self._label(str(ev.get("result", "")), "tlResult"))
             box.addWidget(row)
+
+    def _fill_recent(self, rows: list):
+        # 每拍都重建会把用户的滚动位置顶回顶部，只在数据变了才重画
+        signature = [(r.get("captain"), r.get("score"), r.get("at")) for r in rows]
+        if signature == self._recent_seen:
+            return
+        self._recent_seen = signature
+        box = self._recent_box
+        while box.count():
+            item = box.takeAt(0)
+            widget = item.widget()
+            if widget:
+                widget.deleteLater()
+        if not rows:
+            box.addWidget(self._label("暂无训练结果", "hintText"))
+            box.addStretch(1)
+            return
+        limit = int(self._recent_spec.get("max_rows", 20))
+        for rec in rows[:limit]:
+            row, lay = self._row()
+            lay.addWidget(self._label(str(rec.get("captain") or "—"), "rowLeft"))
+            score = rec.get("score")
+            lay.addWidget(self._label(
+                f"{score} 分" if score is not None else MISSING, "rowRight"))
+            lay.addStretch(1)
+            at = str(rec.get("at") or "")
+            stamp = self._label(at[5:16] if len(at) >= 16 else at, "hintText")
+            stamp.setFixedWidth(int(self._recent_spec.get("time_width", 82)))
+            stamp.setAlignment(Qt.AlignmentFlag.AlignRight
+                               | Qt.AlignmentFlag.AlignVCenter)
+            lay.addWidget(stamp)
+            box.addWidget(row)
+        box.addStretch(1)

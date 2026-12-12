@@ -33,7 +33,7 @@ class MonitorLayoutMigration(unittest.TestCase):
         self.assertTrue(changed)
         self.assertEqual(data["version"], DEFAULT_LAYOUT["version"])
         items = _section(data, "cards")["items"]
-        self.assertEqual([i["id"] for i in items], ["prep", "today", "race", "mine"])
+        self.assertEqual([i["id"] for i in items], ["prep", "recent", "race", "mine"])
         self.assertEqual([c["action"] for c in items[2]["controls"]],
                          ["auto_save", "national_cup", "trial"])
         self.assertNotIn("show_quick_match", _section(data, "captain"))
@@ -62,8 +62,22 @@ class MonitorLayoutMigration(unittest.TestCase):
         self.assertEqual([s["type"] for s in data["sections"]],
                          ["cards", "hero", "timeline"])
         self.assertEqual([i["id"] for i in _section(data, "cards")["items"]],
-                         ["prep", "today", "race"])
+                         ["prep", "recent", "race"])
         self.assertEqual(_section(data, "timeline")["title"], "最近事件")
+
+    def test_v5_today_card_becomes_recent(self):
+        """v5 → v6：「今日计划」卡换成「最近训练」，位置不变、手工卡保留。"""
+        layout = copy.deepcopy(DEFAULT_LAYOUT)
+        layout["version"] = 5
+        items = _section(layout, "cards")["items"]
+        items[1] = {"id": "today", "title": "今日计划", "rows": [["a", "b"]]}
+        items.append({"id": "mine", "title": "手工卡"})
+
+        data, changed = MonitorTab._migrate_layout(layout)
+
+        self.assertTrue(changed)
+        self.assertEqual([i["id"] for i in _section(data, "cards")["items"]],
+                         ["prep", "recent", "race", "mine"])
 
     def test_current_version_untouched(self):
         """已经是当前版本：原样返回，不重写文件。"""

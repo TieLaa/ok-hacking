@@ -21,7 +21,7 @@ from ok.core.events import communicate
 from ok.ui.qt.widget.CustomTab import CustomTab
 from ok.util.file import get_relative_path
 
-from src.tasks.training import prep
+from src.tasks.training import prep, results
 from src.tasks.training.strategy import styles
 
 logger = Logger.get_logger(__name__)
@@ -130,7 +130,7 @@ def _render(template: str, data: dict) -> tuple[str, bool]:
 
 
 DEFAULT_LAYOUT = {
-    "version": 5,
+    "version": 6,
     "sections": [
         {"type": "captain", "height": 54,
          "label": "指定队长",
@@ -140,11 +140,8 @@ DEFAULT_LAYOUT = {
         {"type": "cards", "height": 160, "items": [
             {"id": "prep", "title": "准备页模式",
              "options": ["自动选择", "半自动", "预配置"]},
-            {"id": "today", "title": "今日计划", "rows": [
-                ["比赛倒计时", "{match_countdown}"],
-                ["周末去处", "{weekend_plan}"],
-                ["野餐阈值", "缺口 ≥ {picnic_threshold}"],
-            ]},
+            {"id": "recent", "title": "最近训练",
+             "max_rows": 20, "time_width": 82},
             {"id": "race", "controls": [
                 {"type": "switch", "label": "自动存图", "action": "auto_save",
                  "tooltip": "训练倍率破纪录（>500% 且超过上一次纪录）时，"
@@ -331,6 +328,7 @@ class MonitorTab(CustomTab):
                  游戏名/分辨率、执行器启动/暂停，页内再放一张卡完全重复
                  （2026-12-08 用户口径）。
         v4 → v5：时间线标题「最近动作」改名「最近事件」（比赛信息不再写入）。
+        v5 → v6：「今日计划」卡换成「最近训练」（最近几局的最终结果，最新在上）。
         其它 section 和手工加的卡片项保留；用户对默认卡片自身的改动会被覆盖。
         """
         if not isinstance(data, dict):
@@ -378,6 +376,16 @@ class MonitorTab(CustomTab):
             for s in data.get("sections") or []:
                 if s.get("type") == "timeline" and s.get("title") == "最近动作":
                     s["title"] = "最近事件"
+        if version < 6 and cards is not None:
+            default_cards = next(s for s in DEFAULT_LAYOUT["sections"]
+                                 if s.get("type") == "cards")
+            recent_card = next(i for i in default_cards["items"]
+                               if i.get("id") == "recent")
+            items = [copy.deepcopy(recent_card) if i.get("id") == "today" else i
+                     for i in cards.get("items") or []]
+            if not any(i.get("id") == "recent" for i in items):
+                items.insert(1 if items else 0, copy.deepcopy(recent_card))
+            cards["items"] = items
         data["version"] = DEFAULT_LAYOUT["version"]
         return data, True
 
@@ -551,10 +559,20 @@ class MonitorTab(CustomTab):
             "stuck": info.get("stuck") or (
                 f"3 秒无响应 / 日 {config.get('单日最大点击数', MISSING)} 次 · 未触发"),
             "timeline": info.get("timeline") or [],
+            "recent": self._recent_results(),
             "device_title": "篮球少女：飞跃巅峰",
             "device_meta": self._device_meta(),
         }
         return data
+
+    @staticmethod
+    def _recent_results() -> list:
+        """最近几局训练结果（跨 run）：读 `logs/reports/training_results_*.json`。"""
+        try:
+            return results.recent(20)
+        except Exception as e:  # noqa: BLE001
+            logger.error(f"读取最近训练结果失败: {e}")
+            return []
 
     @staticmethod
     def _style_from_config(config: dict) -> str:

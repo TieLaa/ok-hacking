@@ -18,7 +18,7 @@
 ```
 ┌ 队长栏（captain）      ☐ 指定队长 [▼ 真崎辉世] [开始/暂停] [■]  ☐ 刷到目标分 [目标分] ☐ 允许吃专注药
 ├ 主状态卡（hero）      当前进度 第N周 星期X | 精力 120/130 | 六维 | 分数预测 | 技能
-├ 卡片（cards）         比赛倒计时 / 周末计划 / 今日商店 / 失败率 …
+├ 卡片（cards）         准备页模式 / 最近训练（队长·分数·结束时间，最新在上）/ 自动存图·全国大赛·试炼赛
 └ 最近事件（timeline）  时间 | 事件 | 详情 | 结果
 ```
 
@@ -64,7 +64,7 @@
 | `connection` | `height` `title` `meta` `show_run` `run_text` `stop_text`（`starting_text` 已是遗留键，不再使用） |
 | `captain` | `height` `label` `hint` `show_auto_training` `start_text` `pause_text` `show_stop` `stop_size` `show_score_stop` `show_stamina_toggle` `target_width` `combo_width` |
 | `hero` | `height` `kicker` `title` `fallback` `stats[]`（`label`/`value`/`suffix`/`bar`/`bar_key`/`bar_width`） |
-| `cards` | `height` `items[]`（`id`/`title`（可省略，省略则不占表头行）/`rows[]`，每行 `[标签, 模板]`/`controls[]`） |
+| `cards` | `height` `items[]`（`id`/`title`（可省略，省略则不占表头行）/`rows[]`，每行 `[标签, 模板]`/`controls[]`；`id: "recent"` 额外支持 `max_rows` `time_width`，数据取 `recent`） |
 | `timeline` | `title` `max_rows` `time_width` `event_width` |
 
 文案里的 `{key}` 是数据占位符（见下方「可用字段」）；`fallback` 是整句兜底，
@@ -205,7 +205,8 @@ task._paused = False     # 只清暂停标志：不能调 task.unpause()，它�
 | `skill_color` `skill_gold` `skill_white` `skill_gained` `skill_last` | 技能数（配置里是开局自带，`gained` 是本局三选一累加） |
 | `score_stop` `score_target` `stamina_allowed` | 队长栏设置的回填值 |
 | `action` `uptime` `task_hint` `timeline` | 当前动作 / 运行时长 / 任务名 / 时间线 |
-| `match_countdown` `weekend_plan` `picnic_threshold` `buy_strategy` `shop_today` `fail_rate` `stuck` | 卡片里的派生信息 |
+| `match_countdown` `weekend_plan` `picnic_threshold` `buy_strategy` `shop_today` `fail_rate` `stuck` | 卡片里的派生信息（默认布局已不用，自定义 `rows` 仍可引用） |
+| `recent` | 最近几局的最终结果 `[{captain, score, at}]`，跨 run、最新在前（`training_results` 落盘文件的后 20 条） |
 | `device_title` `device_meta` | 第一栏的窗口与分辨率 |
 
 **分数预测**：`六维总和 + 75×彩 + 50×金 + 25×白`（每角色开局恒 1 彩 + 1 白，见
