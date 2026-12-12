@@ -118,15 +118,23 @@ def main():
     if not entries:
         print(f"没有找到复盘数据：{BASE}（先打开配置项「OCR复盘」跑一局）")
         return
-    entries.sort(key=lambda d: (d.get("time") or "", d.get("subject") or ""))
+    entries.sort(key=lambda d: (d.get("run") or "", d.get("time") or "",
+                                 d.get("subject") or ""), reverse=True)
     cards = "\n".join(card(d, i) for i, d in enumerate(entries))
+    runs = {}
     days = {}
     for d in entries:
+        run = d.get("run") or "run"
+        runs[run] = runs.get(run, 0) + 1
         key = f"第{d.get('week') or '?'}周 星期{d.get('day') or '?'}"
         days[key] = days.get(key, 0) + 1
+    run_head = "".join(
+        f"<li>{html.escape(k)}：{v} 张</li>"
+        for k, v in sorted(runs.items(), reverse=True))
     head = "".join(f"<li>{html.escape(k)}：{v} 张</li>" for k, v in days.items())
     doc = f"""<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8">
+<meta http-equiv="Cache-Control" content="no-store">
 <title>OCR 复盘</title>
 <style>
 body{{font:14px/1.5 system-ui,'Microsoft YaHei',sans-serif;margin:0;padding:20px;background:#f4f6f8;color:#222}}
@@ -145,9 +153,11 @@ pre{{white-space:pre-wrap;background:#f7f7f7;padding:8px;border-radius:6px;max-h
 details{{margin-top:10px}}
 @media(max-width:900px){{.card{{flex-direction:column}}.shot{{flex:auto;max-width:100%}}}}
 </style></head><body>
-<h1>OCR 复盘</h1>
+<h1>OCR 复盘（最新一局在前）</h1>
 <div class="summary">{len(entries)} 张 ｜ 绿色框 = 当帧 OCR 检测框
-  <ul>{head}</ul></div>
+  <div><b>按局：</b><ul>{run_head}</ul></div>
+  <div><b>按天：</b><ul>{head}</ul></div>
+</div>
 {cards}
 </body></html>"""
     with open(OUT, "w", encoding="utf-8") as fh:
