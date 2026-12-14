@@ -6683,6 +6683,22 @@ class CodexCatalogRules(unittest.TestCase):
         self.assertNotIn("图鉴未分类扭蛋：刀恢", "".join(task.logs))
         self.assertEqual(dumped, [])
 
+    def test_page_left_during_settle_no_stale_click(self):
+        """扭蛋页中途切回主界面：不能拿上一拍的旧卡去点坐标/底部兜底。"""
+        gacha = gacha_texts([
+            ("投射增加+", "主力投射+48"),
+            ("体能专注", "消耗所有精力，训练体能+48"),
+        ], stamina="140/140", money="248", price="80")
+        main = [box(900, 500, "浅井屋", 200, 50),
+                box(700, 200, "第5周", 120, 40)]
+        task = FakeTask(gacha, qualities=["紫", "蓝"])
+        task._style = "扭蛋流"
+        task.ocr_queue = [main, main, main, main]
+        task.day_state().current_step = WeekendStep("步行街", False, True)
+        self.assertTrue(task.handle_street(gacha))
+        self.assertEqual([a for a in task.actions if a[0] == "click"], [])
+        self.assertIn("页面已离开", "".join(task.logs))
+
 
 class GachaDiscountRules(unittest.TestCase):
     """2026-12-14 用户口径：步行街打折时，「今天已买过扭蛋」才放开蓝/其他。

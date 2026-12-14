@@ -560,6 +560,7 @@ class WeekendHandlers:
         2026-11-07 新增：返回前把 mate 过一遍**当天缓存**（`_merge_mate_cache`）
         ——「再买一次！」横幅会盖住左卡徽章，读不到时沿用当天见过的事实。
         """
+        self._gacha_left_page = False
         cards = self.read_gacha_cards(texts)
         sig = self._gacha_signature(cards)
         prev_sig = getattr(self, "_gacha_sig", None)
@@ -576,6 +577,12 @@ class WeekendHandlers:
             except Exception:                     # noqa: BLE001
                 pass
             nxt_texts = self._ocr_region() or []
+            if nxt_texts and self.match_text(nxt_texts, labels.STREET_TITLE) is None:
+                # 页面已经离开扭蛋页（买完切回周末首页/结算等）：不能把上一拍的
+                # 旧卡当成还在，否则会按旧坐标点卡、再在底部乱点「确定」兜底。
+                self._gacha_sig, self._gacha_at = None, time.monotonic()
+                self._gacha_left_page = True
+                return []
             nxt = self.read_gacha_cards(nxt_texts)
             nsig = self._gacha_signature(nxt)
             if nsig and nsig == sig and self._gacha_prices_ready(nxt):
@@ -608,6 +615,10 @@ class WeekendHandlers:
         except Exception:                         # noqa: BLE001
             pass
         final_texts = self._ocr_region() or []
+        if final_texts and self.match_text(final_texts, labels.STREET_TITLE) is None:
+            self._gacha_sig, self._gacha_at = None, time.monotonic()
+            self._gacha_left_page = True
+            return []
         final = self.read_gacha_cards(final_texts)
         if final:
             if self._gacha_signature(final) != self._gacha_signature(last_cards):
@@ -695,6 +706,9 @@ class WeekendHandlers:
         # current_step。
         probe = bool(getattr(self._ensure_day().current_step, "probe", False))
         if not cards:
+            if getattr(self, "_gacha_left_page", False):
+                self.log_info("扭蛋：页面已离开步行街（切换/结算），不点击退出")
+                return True
             self.log_warning("扭蛋：" + ("探卡池" if probe else "三张卡都没认出来")
                              + "，退出不买")
             self.ui_note("扭蛋", ("探卡池：" if probe else "")
