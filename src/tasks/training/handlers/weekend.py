@@ -644,9 +644,9 @@ class WeekendHandlers:
         # 「买没买成」交给 gacha_spent 决定要不要去餐厅打工。
         self.mark_visited("步行街")
         self.mark_tried()
-        # 探卡池（所有流派出行日的第一步）：只买启用目标卡（笔记继承 /
-        # 球员位置）的彩色版本，其他卡一张不买（用户 2026-11-15）。买到一张
-        # 目标卡后这一趟转正常逻辑（2026-11-17 用户口径，见下面 `key` 分支）。
+        # 探卡池（所有流派出行日的第一步）：钱 < 360 只买启用目标卡（笔记继承 /
+        # 球员位置）的彩色版本 + 零用钱卡（留 120）；钱 ≥ 360 转正常购买流程
+        # （2026-12-14 用户口径）。买到一张卡后这一趟转正常逻辑（2026-11-17）。
         # `handle_weekend` 点「步行街」时把带 probe=True 的 WeekendStep 写进
         # current_step。
         probe = bool(getattr(self._ensure_day().current_step, "probe", False))
@@ -667,6 +667,18 @@ class WeekendHandlers:
             self.leave_street()
             return True
 
+        # 2026-12-14 用户口径：探卡池没有目标卡时按 360 规则——钱够就转正常
+        # 购买流程（彩/金/紫照买，目标卡仍第一优先）；钱不够就只看目标卡/
+        # 零用钱卡。扭蛋流/小游戏流钱 ≥ 360 时 `gacha_probe` 不插探卡池，
+        # 所以这里主要作用于训练流/商店流。
+        gate = int(params.weekend.work_money_gate)
+        if probe and money >= gate:
+            probe = False
+            st = self._ensure_day()
+            if getattr(st.current_step, "probe", False):
+                st.current_step = st.current_step._replace(probe=False)
+            self.log_info(f"扭蛋：零用钱 {money} ≥ {gate} → 探卡池转正常购买")
+
         info = roster.lookup(self.effective_captain())
         best, detail, _all = self.gacha_candidates(
             cards, stamina, stamina_max, money,
@@ -683,7 +695,7 @@ class WeekendHandlers:
                 return True
             if probe:
                 self.log_info(f"扭蛋探卡池：{detail} → 没有"
-                              f"{'/'.join(self.gacha_targets())}，退出"
+                              f"{'/'.join(self.gacha_targets())}/零用钱卡，退出"
                               f"（零用钱 {money}，精力 {stamina}）")
             else:
                 self.log_info(f"扭蛋：{detail} → 没有可买的"

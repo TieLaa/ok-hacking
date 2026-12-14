@@ -330,20 +330,19 @@ class StreetPlace:
             if key is not None and key not in targets:
                 c["reject"] = f"「{key}」开关关闭"
                 continue
-            # 探卡池模式（用户 2026-11-15 口径）：
+            # 探卡池模式（2026-12-14 用户口径，取代 2026-11-15「其它彩卡也买」）：
             #   - 目标卡「笔记继承 / 球员位置」的彩色版：照买；
-            #   - **其它彩色卡也买**：彩是最高品质（商店同价只能买紫/金）；
-            #   - 但启用的目标卡还没到手时，只能用「留够 120 以上的闲钱」——
-            #     花它不能动那 120 的储备，否则目标卡真出现时买不起。
+            #   - 零用钱卡（额外零用钱 / 超前消费）：留够 120 后买；
+            #   - 其它彩/金/紫一律不买 —— 钱 < 360 时这趟只为目标卡和零用钱卡；
+            #     钱 ≥ 360 由 `handle_street` 转正常模式，正常模式才买彩卡。
+            # 未来要放行流派专属扭蛋（提升训练效果 / 小游戏收益）时，在这里加
+            # `attributes.card_style_target(...) == self.style`。
             if not allow_others and not self.is_top_gacha(c):
                 price = c["price"]
                 spare = (money is not None and price is not None
                          and money - price >= probe_reserve)
-                # 2026-12-03 用户口径：零用钱卡也开绿灯（每周白拿的长期
-                # 收益），但同样不能动 120 储备。
-                buyable = (c["quality"] == "彩"
-                           or attributes.is_money_card(c["name"]))
-                if not (buyable and (spare or not need_reserve)):
+                if not (attributes.is_money_card(c["name"])
+                        and (spare or not need_reserve)):
                     c["reject"] = (f"探卡池只买{'/'.join(targets)}/零用钱卡"
                                    f"（要留 {probe_reserve}）")
                     continue

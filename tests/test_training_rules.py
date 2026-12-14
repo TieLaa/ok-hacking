@@ -6210,8 +6210,37 @@ class GachaTopCardRules(unittest.TestCase):
         self.assertTrue(task.handle_street(texts))
         self.assertFalse(task.day_state().current_step.probe)
 
+    def test_handle_street_probe_money_gate_switches_to_normal(self):
+        """2026-12-14 用户口径：探卡池钱 ≥ 360 → 转正常购买流程。"""
+        texts = gacha_texts([
+            ("运控增加+++", "主力运控+72"),
+            ("防守增加", "主力防守+20"),
+            ("投射增加", "主力投射+20"),
+        ], stamina="100/130", money="400", price="120")
+        task = FakeTask(texts, qualities=["彩", "蓝", "蓝"])
+        task.day_state().current_step = WeekendStep("步行街", False, True)
+        self.assertTrue(task.handle_street(texts))
+        log = "".join(task.logs)
+        self.assertIn("转正常购买", log)
+        self.assertIn("选「运控增加+++」", log)
+        self.assertFalse(task.day_state().current_step.probe)
+
+    def test_handle_street_probe_money_card_needs_120(self):
+        """2026-12-14：探卡池买零用钱卡也要留 120，钱不够就不买。"""
+        texts = gacha_texts([
+            ("额外零用钱+", "获得零用钱+100"),
+            ("器材暴击", "训练暴击率+"),
+            ("防守增加", "主力防守+20"),
+        ], money="150", price="60")
+        task = FakeTask(texts, qualities=["紫", "蓝", "蓝"])
+        task.day_state().current_step = WeekendStep("步行街", False, True)
+        self.assertTrue(task.handle_street(texts))
+        log = "".join(task.logs)
+        self.assertNotIn("选「额外零用钱+」", log)
+        self.assertIn("没有", log)
+
     def test_probe_mode_rejects_non_top_cards(self):
-        """余额刚好不够留 120：彩卡也不买。"""
+        """探卡池不买非目标卡：彩/金都拒（钱够也只买目标卡/零用钱卡）。"""
         task = FakeTask([])
         cards = [self._card("运控增加+++"),
                  self._card("运控增加++", quality="金")]
@@ -6221,25 +6250,16 @@ class GachaTopCardRules(unittest.TestCase):
         self.assertIsNone(best)
         self.assertIn("留 120", detail)
 
-    def test_probe_mode_buys_color_with_spare_money(self):
-        """2026-11-15 用户口径：探卡池里彩卡也买，但只用「留够 120 以上的闲钱」。"""
+    def test_probe_mode_rejects_color(self):
+        """2026-12-14 用户口径：探卡池只买目标卡/零用钱卡，彩卡转正常后才买。"""
         task = FakeTask([])
         cards = [self._card("运控增加+++", price=120),
                  self._card("运控增加++", quality="金", price=100)]
-        best, _detail, _ = task.gacha_candidates(
+        best, detail, _ = task.gacha_candidates(
             cards, stamina=100, stamina_max=130, money=500, week=6,
             allow_others=False)
-        self.assertEqual(best["name"], "运控增加+++")
-
-    def test_probe_mode_color_keeps_120(self):
-        """240 买 120 的彩卡 → 正好剩 120，可以买；239 就买不了。"""
-        cards = [self._card("运控增加+++", price=120)]
-        for money, want in ((240, True), (239, False)):
-            task = FakeTask([])
-            best, _detail, _ = task.gacha_candidates(
-                cards, stamina=100, stamina_max=130, money=money, week=6,
-                allow_others=False)
-            self.assertEqual(best is not None, want, money)
+        self.assertIsNone(best)
+        self.assertIn("留 120", detail)
 
     def test_probe_mode_color_blocked_when_money_unknown(self):
         task = FakeTask([])
@@ -6277,26 +6297,6 @@ class GachaTopCardRules(unittest.TestCase):
             allow_others=False)
         self.assertIsNone(best)
 
-    def test_probe_mode_color_ignores_reserve_after_both_top_got(self):
-        """两张目标卡都到手之后，彩卡不再受 120 储备限制。"""
-        task = FakeTask([])
-        task._top_gacha_got = {"笔记继承", "球员位置"}
-        cards = [self._card("运控增加+++", price=120)]
-        best, _detail, _ = task.gacha_candidates(
-            cards, stamina=100, stamina_max=130, money=150, week=6,
-            allow_others=False)
-        self.assertEqual(best["name"], "运控增加+++")
-
-    def test_probe_mode_color_reserved_until_both_top_got(self):
-        """只拿到一张时还要留 120（150 买 120 只剩 30 → 不买）。"""
-        task = FakeTask([])
-        task._top_gacha_got = {"笔记继承"}
-        cards = [self._card("运控增加+++", price=120)]
-        best, _detail, _ = task.gacha_candidates(
-            cards, stamina=100, stamina_max=130, money=150, week=6,
-            allow_others=False)
-        self.assertIsNone(best)
-
     def test_top_card_beats_everything(self):
         """压过同屏彩卡和「额外零用钱」卡。"""
         task = FakeTask([])
@@ -6330,7 +6330,7 @@ class GachaTopCardRules(unittest.TestCase):
         self.assertIn("选「笔记继承」", log)
 
     def test_handle_street_probe_skips_other_cards(self):
-        """探卡池模式：没有这两张就退出；余额不够留 120 时，彩/金/紫都不买。"""
+        """探卡池模式：没有目标卡/零用钱卡就退出，彩/金/紫都不买。"""
         texts = gacha_texts([
             ("运控增加+++", "主力运控+72"),
             ("运控增加++", "主力运控+48"),
@@ -6419,13 +6419,13 @@ class GachaTopCardRules(unittest.TestCase):
             self.assertIn("开关关闭", detail)
 
     def test_player_position_off_reserve_drops_after_note(self):
-        """关闭后 120 只为笔记继承留：它到手就能花光。"""
+        """关闭后 120 只为笔记继承留：它到手后正常模式就能花光。"""
         task = FakeTask([], config={"扭蛋购买球员位置": False})
         task._top_gacha_got = {"笔记继承"}
         cards = [self._card("运控增加+++", price=120)]
         best, _detail, _ = task.gacha_candidates(
             cards, stamina=100, stamina_max=130, money=150, week=6,
-            allow_others=False)
+            allow_others=True)
         self.assertEqual(best["name"], "运控增加+++")
 
 
