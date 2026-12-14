@@ -11,12 +11,31 @@ import re
 import time
 
 from src.tasks.ui import labels
-from src.tasks.training import attributes, params, roster
+from src.tasks.training import attributes, codex, params, roster
 from src.tasks.training.constants import SHOP_SEASON_WEEKS
 from src.tasks.training.places import activities
 from src.tasks.training.places import shop
 from src.tasks.training.places import street
 from src.tasks.training.strategy import styles
+
+
+def gacha_reason_text(cards, best):
+    """每张卡不买的理由，一行给监控「最近事件」（2026-12-14 用户口径）。
+
+    用户在步行街看到一张金卡没买、界面一闪就过，看不出为什么；这里把
+    候选判断已经算好的 `reject`（缺口不足 / 买不起 / 探卡池只买…）拼出来。
+    没 reject 又不是 best 的卡 = 符合条件但输给了更好的那张。
+    """
+    picked = best["name"] if best else None
+    notes = []
+    for c in cards:
+        if c is best:
+            continue
+        why = c.get("reject") or (f"未选中，选了「{picked}」" if picked else "未选中")
+        notes.append(f"{c['name']}({c['quality']})：{why}")
+    text = "；".join(notes)
+    # 时间线详情只有一行（不换行），超长会把结果列挤出卡片；完整版在日志里。
+    return text if len(text) <= 90 else text[:89] + "…"
 
 
 class WeekendHandlers:
@@ -228,6 +247,11 @@ class WeekendHandlers:
         policy = self.config.get("商店购买策略")
         money = self.read_money(texts)
         items = self.shop_items(texts)
+        # catalog 未收录的商品：监控「图鉴」事件 + 存证（在识别出商品列表之后，
+        # 不在 read_shop_items 的逐帧解析里触发）。
+        for i in items:
+            if not codex.known(i["name"]):
+                self.note_unknown_codex(texts, "商品", i["name"])
         # 商品卡不显示效果：逐张点选读右侧详情（只选中、不花钱），
         # 把「类别」从图鉴表换成游戏自己给的效果文案（2026-11-12）。
         self.read_shop_details(items, money)
@@ -507,6 +531,16 @@ class WeekendHandlers:
                     c["mate"] = True
         return cards
 
+    def note_unknown_gacha_cards(self, cards, texts):
+        """稳定识别结果里仍未收录的扭蛋 → 监控「图鉴」事件 + 存证。
+
+        只在这里（settle_gacha_cards 确认稳定之后）检查；`read_gacha_cards`
+        的动画中间帧不触发，避免半透明/翻牌中的 OCR 误读被当成新卡。
+        """
+        for c in cards:
+            if not codex.known(c.get("name")):
+                self.note_unknown_codex(texts, "扭蛋", c.get("name"))
+
     def settle_gacha_cards(self, texts):
         """读扭蛋三张卡，**等开场动画稳定**后再返回。
 
@@ -531,24 +565,29 @@ class WeekendHandlers:
         prev_sig = getattr(self, "_gacha_sig", None)
         if sig and sig == prev_sig and time.monotonic() - getattr(self, "_gacha_at", 0.0) < 3.0:
             if self._gacha_prices_ready(cards):
-                return self._merge_mate_cache(cards)
-        last_cards, empty_streak = cards, 0
+                settled = self._merge_mate_cache(cards)
+                self.note_unknown_gacha_cards(settled, texts)
+                return settled
+        last_cards, empty_streak, last_texts = cards, 0, texts
         for _ in range(3):
             self.sleep(0.8)
             try:
                 self.next_frame()
             except Exception:                     # noqa: BLE001
                 pass
-            nxt = self.read_gacha_cards(self._ocr_region() or [])
+            nxt_texts = self._ocr_region() or []
+            nxt = self.read_gacha_cards(nxt_texts)
             nsig = self._gacha_signature(nxt)
             if nsig and nsig == sig and self._gacha_prices_ready(nxt):
                 if sig != prev_sig:
                     self.log_info("扭蛋：卡片已稳定（" + "、".join(
                         c["name"] for c in nxt) + "）")
                 self._gacha_sig, self._gacha_at = nsig, time.monotonic()
-                return self._merge_mate_cache(nxt)
+                settled = self._merge_mate_cache(nxt)
+                self.note_unknown_gacha_cards(settled, nxt_texts)
+                return settled
             if nsig:
-                last_cards, empty_streak = nxt, 0
+                last_cards, empty_streak, last_texts = nxt, 0, nxt_texts
             else:
                 empty_streak += 1
                 if empty_streak >= self.GACHA_EMPTY_LIMIT:
@@ -568,17 +607,20 @@ class WeekendHandlers:
             self.next_frame()
         except Exception:                         # noqa: BLE001
             pass
-        final = self.read_gacha_cards(self._ocr_region() or [])
+        final_texts = self._ocr_region() or []
+        final = self.read_gacha_cards(final_texts)
         if final:
             if self._gacha_signature(final) != self._gacha_signature(last_cards):
                 self.log_info("扭蛋：又等一拍（1.2 秒）画面才定下来（"
                               + "、".join(c["name"] for c in final) + "）")
-            last_cards = final
+            last_cards, last_texts = final, final_texts
         elif last_cards:
             self.log_warning("扭蛋：卡片一直在变（动画/刷新），按最后一次识别结果处理")
         self._gacha_sig = self._gacha_signature(last_cards)
         self._gacha_at = time.monotonic()
-        return self._merge_mate_cache(last_cards)
+        settled = self._merge_mate_cache(last_cards)
+        self.note_unknown_gacha_cards(settled, last_texts)
+        return settled
 
     def _try_gacha_refresh(self, texts, money, detail=""):
         """没有可买 → 先点一次转运刷新（用户 2026-12-03 口径）。
@@ -655,6 +697,8 @@ class WeekendHandlers:
         if not cards:
             self.log_warning("扭蛋：" + ("探卡池" if probe else "三张卡都没认出来")
                              + "，退出不买")
+            self.ui_note("扭蛋", ("探卡池：" if probe else "")
+                         + "三张卡都没认出来，退出不买", "不买")
             self.leave_street()
             return True
 
@@ -666,6 +710,7 @@ class WeekendHandlers:
             # 读不到零用钱就不能判断买不买得起：点「确定」买不起时游戏不会扣钱，
             # 页面也不关，旧代码会一直「选卡 → 确定 → 没反应」（2026-10-26 实测）。
             self.log_warning("扭蛋：读不到零用钱，保守退出不买")
+            self.ui_note("扭蛋", "读不到零用钱，退出不买", "不买")
             self.leave_street()
             return True
 
@@ -685,7 +730,7 @@ class WeekendHandlers:
             self.log_info(f"扭蛋：零用钱 {money} ≥ {gate} → 探卡池转正常购买")
 
         info = roster.lookup(self.effective_captain())
-        best, detail, _all = self.gacha_candidates(
+        best, detail, all_cards = self.gacha_candidates(
             cards, stamina, stamina_max, money,
             priority=attributes.priority_attrs(info.get("position")),
             attrs=dict(self.info.get("attrs") or {}),
@@ -707,6 +752,11 @@ class WeekendHandlers:
             else:
                 self.log_info(f"扭蛋：{detail} → 没有可买的"
                               f"（零用钱 {money}，精力 {stamina}），退出")
+            reasons = gacha_reason_text(all_cards, None)
+            prefix = ("探卡池：" if probe
+                      else "已买过，不再买：" if self._ensure_day().gacha_spent
+                      else "不买：")
+            self.ui_note("扭蛋", prefix + reasons, "不买")
             self.leave_street()
             return True
 
@@ -723,6 +773,9 @@ class WeekendHandlers:
             self._divination_waited = False
             # 今天花过钱了：扭蛋流周末不必再去餐厅打工（flow.weekend_priority 用）
             self.mark_spent()
+            reasons = gacha_reason_text(all_cards, best)
+            self.ui_note("扭蛋", f"选「{best['name']}」"
+                         + (f"；{reasons}" if reasons else ""), "购买")
             # 买到**任何一张卡** = 这一天已经耗掉了（点放弃同样过一天），
             # 后续按正常逻辑买符合条件的卡；一张没买才按探卡池退出
             # （2026-12-04 用户口径）。

@@ -382,6 +382,7 @@ class StreetPlace:
             # 才放开蓝/其他；未买过时先买彩/金/紫（第一张买蓝卡会浪费一周）。
             if (c["quality"] not in base_of
                     and not ((final_weekend or discounted) and gacha_spent)):
+                c["reject"] = f"{c['quality']}卡不买"
                 continue
             # 六维「XX暴涨」：第 7 周（赛季最后一周）之前不买（2026-11-15 用户口径）。
             # 周数读不到（week=None）按不买：买错的代价是封掉一门训练。
@@ -393,6 +394,7 @@ class StreetPlace:
                 continue
             # 清空卡额外一道门槛：只有精力低于阈值时才买（这时是拿精力换属性）
             if c["clear"] and not allow_clear:
+                c["reject"] = f"清空卡（精力 {stamina} ≥ {clear_limit}）"
                 continue
             # 恢复卡三类资格门槛（2026-11-08 用户口径）：立刻溢出 / 全部恢复缺口
             # ≤100 / 持续型精力过半，都不买（拒绝理由进日志，方便复盘调阈值）。
@@ -420,10 +422,12 @@ class StreetPlace:
             # 2026-11-01 15:09：卡面先渲染、价格后渲染的那一拍价格是 None，
             # 这时宁可退出等下一轮，也不能按「猜的价格」买。
             if c["price"] is None:
+                c["reject"] = "价格未出"
                 continue
             # 买不起就跳过，看下一张（2026-10-26：零用钱 50、卡片 60，
             # 旧代码照样点确定 → 停留在扭蛋页反复点）。
             if money is not None and c["price"] > money:
+                c["reject"] = f"买不起（{c['price']}>{money}）"
                 continue
             # 正常模式也留 120（用户 2026-11-17 口径）：探卡池买到目标卡会
             # 转成正常逻辑继续买，不能把留给其它启用目标卡的钱花掉。

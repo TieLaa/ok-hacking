@@ -16,7 +16,6 @@ from src.tasks.ui import Defs
 from src.tasks.ui import labels
 from src.tasks.ui import zoom_reread
 from src.ocr_tuning import DET_LIMIT_SIDE_LEN
-from src.tasks.training import codex
 from src.tasks.training import roster
 from src.tasks.training.constants import SHOP_ITEMS, STYLE_ALIASES
 
@@ -763,8 +762,6 @@ class TrainingParsersMixin:
             quality, qh, qs = self.card_quality(name, pt)
             sold_out, stock_n = states[id(name)]
             item_name = name.name.strip()
-            if not codex.known(item_name):
-                self.note_unknown_codex(texts, "商品", item_name)
             items.append({
                 "name": item_name,
                 "price": price,
@@ -1115,8 +1112,6 @@ class TrainingParsersMixin:
             title = min(names, key=lambda n: abs(
                 (n.y + n.height / 2) / self.height - 0.41))
             name = title.name.strip()
-            if not codex.known(name):
-                self.note_unknown_codex(texts, "扭蛋", name)
 
             quality, hue, sat = self.card_band_quality(cx)
             # 彩色 = 2026-11-01 训练等级提升后解锁的最高品质，优先级最高

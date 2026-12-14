@@ -796,6 +796,32 @@ class GachaRules(unittest.TestCase):
         self.assertTrue(task.handle_street(task._texts))
         self.assertEqual(task.actions, [("click", 1837, 50)])   # 右上角 ↩ 退出
 
+    def test_no_buy_writes_timeline_with_reasons(self):
+        """不买时把每张卡的理由写进「最近事件」（2026-12-14 用户口径：
+        金卡一闪而过看不清，事后要能看出为什么没买）。"""
+        task = FakeTask(gacha_texts([
+            ("运控增加++", "主力运控+72"),
+            ("防守增加", "主力防守+30"),
+        ], stamina="57/130", money="50", price="90"),
+            qualities=["金", "紫"])
+        self.assertTrue(task.handle_street(task._texts))
+        ev = task.info["timeline"][0]
+        self.assertEqual((ev["event"], ev["result"]), ("扭蛋", "不买"))
+        self.assertIn("运控增加++(金)：买不起（90>50）", ev["detail"])
+
+    def test_buy_writes_timeline_with_choice(self):
+        """买到卡也写一条：被跳过的卡显示「未选中，选了X」。"""
+        task = FakeTask(gacha_texts([
+            ("运控增加++", "主力运控+72"),
+            ("防守增加", "主力防守+30"),
+        ], stamina="57/130", money="524", price="90"),
+            qualities=["金", "紫"])
+        self.assertTrue(task.handle_street(task._texts))
+        ev = task.info["timeline"][0]
+        self.assertEqual((ev["event"], ev["result"]), ("扭蛋", "购买"))
+        self.assertTrue(ev["detail"].startswith("选「运控增加++」"))
+        self.assertIn("未选中", ev["detail"])
+
     def test_gacha_animation_then_cards_appear(self):
         """动画播完后刷出三张卡：要正常选卡，不能退出。"""
         empty = [box(760, 80, "请选择1个扭蛋i", 400, 70),
@@ -6633,6 +6659,29 @@ class CodexCatalogRules(unittest.TestCase):
         self.assertIn("codex_扭蛋_神秘新卡", dumped[0])
         task.read_gacha_cards(texts)
         self.assertEqual(len(dumped), 1)
+
+    def test_unknown_not_triggered_by_animation_frame(self):
+        """翻牌/刷新动画的中间帧读到假卡名不触发未分类；只认稳定帧。"""
+        mid = gacha_texts([
+            ("投射增加", "主力投射+30"),
+            ("刀恢", "增强立刻恢复20精力"),
+        ], stamina="130/130", money="358", price="60")
+        stable = gacha_texts([
+            ("投射增加", "主力投射+30"),
+            ("精力恢复", "增强立刻恢复20精力"),
+            ("意识增加++", "主力意识+72"),
+        ], stamina="130/130", money="358", price=["60", "60", "100"])
+        task = FakeTask(mid, qualities=["蓝", "蓝", "金"])
+        task._style = "扭蛋流"
+        dumped = []
+        task.dump_unknown = lambda t, tag: dumped.append(tag)
+        task.ocr_queue = [stable, stable]
+        task._gacha_sig = None
+        cards = task.settle_gacha_cards(mid)
+        self.assertEqual([c["name"] for c in cards],
+                         ["投射增加", "精力恢复", "意识增加++"])
+        self.assertNotIn("图鉴未分类扭蛋：刀恢", "".join(task.logs))
+        self.assertEqual(dumped, [])
 
 
 class GachaDiscountRules(unittest.TestCase):
