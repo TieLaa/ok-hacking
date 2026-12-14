@@ -659,6 +659,19 @@ class WeekendHandlers:
                       f"（零用钱 {money}）")
         return True
 
+    def note_gacha_rows(self, prefix, cards, result):
+        """三张都不买时**一张一行**写时间线（2026-12-15 用户口径：要能排查三张）。
+
+        合并成一行时详情列放不下，第三张的理由会被截掉。`ui_note` 是插到最前，
+        所以从最后一张往前写，显示顺序仍是 1/3、2/3、3/3；prefix 只标第一张。
+        """
+        total = len(cards)
+        for i in range(total, 0, -1):
+            c = cards[i - 1]
+            head = prefix if i == 1 else ""
+            self.ui_note("扭蛋", f"{head}{i}/{total} {c['name']}({c['quality']})："
+                         f"{c.get('reject') or '未选中'}", result)
+
     def handle_street(self, texts):
         """步行街扭蛋：**判断在 `training/places/street.py`**（地点模块）。
 
@@ -757,6 +770,7 @@ class WeekendHandlers:
             discounted=self.match_text(texts, "打折") is not None)
         if best is None:
             if self._try_gacha_refresh(texts, money, detail):
+                self.note_gacha_rows("刷新前：", all_cards, "刷新")
                 return True
             if probe:
                 self.log_info(f"扭蛋探卡池：{detail} → 没有"
@@ -766,11 +780,10 @@ class WeekendHandlers:
             else:
                 self.log_info(f"扭蛋：{detail} → 没有可买的"
                               f"（零用钱 {money}，精力 {stamina}），退出")
-            reasons = gacha_reason_text(all_cards, None)
             prefix = ("探卡池：" if probe
                       else "已买过，不再买：" if self._ensure_day().gacha_spent
-                      else "不买：")
-            self.ui_note("扭蛋", prefix + reasons, "不买")
+                      else "")
+            self.note_gacha_rows(prefix, all_cards, "不买")
             self.leave_street()
             return True
 

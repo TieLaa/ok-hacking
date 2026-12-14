@@ -822,6 +822,36 @@ class GachaRules(unittest.TestCase):
         self.assertTrue(ev["detail"].startswith("选「运控增加++」"))
         self.assertIn("未选中", ev["detail"])
 
+    def test_all_three_rejected_written_one_row_each(self):
+        """三张都不符合：一张一行，第三张的理由不会被合并行截掉。"""
+        task = FakeTask(gacha_texts([
+            ("投射增加+", "主力投射+48"),
+            ("防守增加+", "主力防守+48"),
+            ("运控增加+", "主力运控+48"),
+        ], stamina="130/130", money="50", price="60"),
+            qualities=["紫", "紫", "紫"])
+        self.assertTrue(task.handle_street(task._texts))
+        events = [e for e in task.info["timeline"] if e["event"] == "扭蛋"]
+        self.assertEqual([e["detail"].split()[0] for e in events],
+                         ["1/3", "2/3", "3/3"])
+        self.assertTrue(all(e["result"] == "不买" for e in events))
+        self.assertIn("买不起（60>50）", events[2]["detail"])
+
+    def test_all_three_rejected_written_before_refresh(self):
+        """三张都不买且有「转运刷新」：先把三张理由写进时间线，再刷新。"""
+        task = FakeTask(gacha_texts([
+            ("投射增加+", "主力投射+48"),
+            ("防守增加+", "主力防守+48"),
+            ("运控增加+", "主力运控+48"),
+        ], stamina="130/130", money="200", price="300", refresh=True),
+            qualities=["紫", "紫", "紫"])
+        self.assertTrue(task.handle_street(task._texts))
+        events = [e for e in task.info["timeline"] if e["event"] == "扭蛋"]
+        self.assertEqual(len(events), 3)
+        self.assertEqual([e["result"] for e in events], ["刷新"] * 3)
+        self.assertIn("刷新前：1/3", events[0]["detail"])
+        self.assertEqual(task.actions[-1][:2], ("click_box", "转运刷新"))
+
     def test_gacha_animation_then_cards_appear(self):
         """动画播完后刷出三张卡：要正常选卡，不能退出。"""
         empty = [box(760, 80, "请选择1个扭蛋i", 400, 70),
@@ -1167,6 +1197,25 @@ class GachaRules(unittest.TestCase):
         ], stamina="72/121"), qualities=["金", "蓝", "蓝"])
         self.assertTrue(task.handle_street(task._texts))
         self.assertEqual(task.actions, [("click", 1837, 50)])
+
+    def test_clear_card_with_attribute_boosts_still_counts_as_clear(self):
+        """2026-12-15 实跑：满精力 130/130 买了「体能专注」（蓝，消耗所有精力）。
+
+        效果原文：「消耗所有精力，训练主力 / 获得体能+48 / 队友属性中幅提升」。
+        旧判据一看到「获得 / 提升」就当恢复卡 → clear=False，满精力照买，
+        体力清到 0。清空卡顺带加属性很常见，不能用这些词反推方向。
+        """
+        text = "消耗所有精力，训练主力 获得体能+48 队友属性中幅提升"
+        self.assertTrue(FakeTask.is_stamina_clear(text))
+        self.assertFalse(FakeTask.is_stamina_clear("恢复全部精力，队友属性小幅提升"))
+        task = FakeTask(gacha_texts([
+            ("精力转换-意识", text),
+            ("防守增加", "主力防守+30"),
+            ("投射增加", "主力投射+30"),
+        ], stamina="130/130", money="300"), qualities=["紫", "蓝", "蓝"])
+        self.assertTrue(task.handle_street(task._texts))
+        self.assertEqual(task.actions, [("click", 1837, 50)])   # 清空卡不买，退出
+        self.assertIn("清空卡（精力 130 ≥ 30）", "".join(task.logs))
 
     def test_shop_price_with_circled_digit_does_not_crash(self):
         """2026-11-05 实跑（用户：「怎么停住了」）：商店第二行价格「10」被 OCR

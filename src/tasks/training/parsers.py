@@ -895,10 +895,15 @@ class TrainingParsersMixin:
         """这段文字是不是「清空精力」效果（而不是恢复精力）。
 
         只认 labels.GACHA_CLEAR_PHRASES 里写死的整句，不做「包含清空/包含精力」
-        这种模糊匹配；并且先排除恢复类字样 —— 「恢复全部精力」不能被选成清空扭蛋。
+        这种模糊匹配；方向判断复用 `is_stamina_recover_card`（恢复卡不是清空卡）。
+
+        2026-12-15 实跑（第2周周六 130/130 满精力）：买了「体能专注」蓝卡，
+        效果原文是「消耗所有精力，训练主力 / 获得体能+48 / 队友属性中幅提升」，
+        体力清到 0。旧版按「获得 / 增加 / 提升」这些词排除，清空卡只要顺带加属性
+        就被当成恢复卡放行（clear=False）→ 满精力也买。现在只看整句方向。
         """
         s = (text or "").replace(" ", "").replace("　", "")
-        if any(bad in s for bad in labels.GACHA_CLEAR_EXCLUDE):
+        if TrainingParsersMixin.is_stamina_recover_card(s):
             return False
         return any(p in s for p in labels.GACHA_CLEAR_PHRASES)
 
