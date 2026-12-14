@@ -16,6 +16,7 @@ from src.tasks.training.constants import SHOP_SEASON_WEEKS
 from src.tasks.training.places import activities
 from src.tasks.training.places import shop
 from src.tasks.training.places import street
+from src.tasks.training.strategy import styles
 
 
 class WeekendHandlers:
@@ -644,9 +645,10 @@ class WeekendHandlers:
         # 「买没买成」交给 gacha_spent 决定要不要去餐厅打工。
         self.mark_visited("步行街")
         self.mark_tried()
-        # 探卡池（所有流派出行日的第一步）：钱 < 360 只买启用目标卡（笔记继承 /
-        # 球员位置）的彩色版本 + 零用钱卡（留 120）；钱 ≥ 360 转正常购买流程
-        # （2026-12-14 用户口径）。买到一张卡后这一趟转正常逻辑（2026-11-17）。
+        # 探卡池（所有流派出行日的第一步）：只买启用目标卡（笔记继承 /
+        # 球员位置）的彩色版本 + 零用钱卡 + 本流派专属卡（都留 120）。
+        # 进店读到钱 ≥ 360 时，只有扭蛋流转正常购买流程（2026-12-14 用户口径，
+        # 见下面 gate 块）。买到一张卡后这一趟转正常逻辑（2026-11-17）。
         # `handle_weekend` 点「步行街」时把带 probe=True 的 WeekendStep 写进
         # current_step。
         probe = bool(getattr(self._ensure_day().current_step, "probe", False))
@@ -667,12 +669,15 @@ class WeekendHandlers:
             self.leave_street()
             return True
 
-        # 2026-12-14 用户口径：探卡池没有目标卡时按 360 规则——钱够就转正常
-        # 购买流程（彩/金/紫照买，目标卡仍第一优先）；钱不够就只看目标卡/
-        # 零用钱卡。扭蛋流/小游戏流钱 ≥ 360 时 `gacha_probe` 不插探卡池，
-        # 所以这里主要作用于训练流/商店流。
+        # 2026-12-14 用户口径：探卡池进店读到钱 ≥ 360 时，只有**扭蛋流**把这一趟
+        # 切成正常购买（彩/金/紫照买，目标卡仍第一优先）。探卡池本来就是给它
+        # 钱 < 360 时进街用的；进店够钱还按「只买目标卡」处理会空手退出，而当天
+        # 已记 `gacha_tried`，就再也进不来（这条补充规则的由来）。
+        # 训练流/商店流/小游戏流的探卡池只买目标卡/零用钱卡/本流派专属卡，
+        # 钱再多也不拿一张普通卡换掉一整天。
         gate = int(params.weekend.work_money_gate)
-        if probe and money >= gate:
+        if (probe and money >= gate
+                and styles.style_spec(self.style).weekend_main == "步行街"):
             probe = False
             st = self._ensure_day()
             if getattr(st.current_step, "probe", False):
@@ -696,7 +701,8 @@ class WeekendHandlers:
                 return True
             if probe:
                 self.log_info(f"扭蛋探卡池：{detail} → 没有"
-                              f"{'/'.join(self.gacha_targets())}/零用钱卡，退出"
+                              f"{'/'.join(self.gacha_targets())}/零用钱卡"
+                              f"/本流派专属卡，退出"
                               f"（零用钱 {money}，精力 {stamina}）")
             else:
                 self.log_info(f"扭蛋：{detail} → 没有可买的"

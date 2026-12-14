@@ -6214,8 +6214,28 @@ class GachaTopCardRules(unittest.TestCase):
         self.assertTrue(task.handle_street(texts))
         self.assertFalse(task.day_state().current_step.probe)
 
-    def test_handle_street_probe_money_gate_switches_to_normal(self):
-        """2026-12-14 用户口径：探卡池钱 ≥ 360 → 转正常购买流程。"""
+    def test_handle_street_probe_money_gate_switches_to_normal_for_gacha(self):
+        """2026-12-14 用户口径：扭蛋流探卡池钱 ≥ 360 → 转正常购买流程。
+
+        探卡池本来是给扭蛋流钱不够时进街用的；进店读到够钱还按「只买目标卡」
+        处理会空手退出，而当天已记 `gacha_tried`，就买不到卡了。
+        """
+        texts = gacha_texts([
+            ("运控增加+++", "主力运控+72"),
+            ("防守增加", "主力防守+20"),
+            ("投射增加", "主力投射+20"),
+        ], stamina="100/130", money="400", price="120")
+        task = FakeTask(texts, qualities=["彩", "蓝", "蓝"])
+        task._style = "扭蛋流"
+        task.day_state().current_step = WeekendStep("步行街", False, True)
+        self.assertTrue(task.handle_street(texts))
+        log = "".join(task.logs)
+        self.assertIn("转正常购买", log)
+        self.assertIn("选「运控增加+++」", log)
+        self.assertFalse(task.day_state().current_step.probe)
+
+    def test_handle_street_probe_money_gate_ignored_for_other_styles(self):
+        """其它流派钱 ≥ 360 也不转正常：不拿一张普通卡换掉一整天。"""
         texts = gacha_texts([
             ("运控增加+++", "主力运控+72"),
             ("防守增加", "主力防守+20"),
@@ -6225,9 +6245,63 @@ class GachaTopCardRules(unittest.TestCase):
         task.day_state().current_step = WeekendStep("步行街", False, True)
         self.assertTrue(task.handle_street(texts))
         log = "".join(task.logs)
-        self.assertIn("转正常购买", log)
-        self.assertIn("选「运控增加+++」", log)
-        self.assertFalse(task.day_state().current_step.probe)
+        self.assertNotIn("转正常购买", log)
+        self.assertNotIn("选「运控增加+++」", log)
+        self.assertIn("探卡池", log)
+
+    def test_probe_buys_own_style_card(self):
+        """探卡池也买本流派专属卡（训练流 → 必定成功，金色也买）。"""
+        texts = gacha_texts([
+            ("必定成功", "接下来4天训练必定成功"),
+            ("运控增加+++", "主力运控+72"),
+            ("防守增加", "主力防守+20"),
+        ], stamina="100/130", money="400", price="100")
+        task = FakeTask(texts, qualities=["金", "彩", "蓝"])
+        task.day_state().current_step = WeekendStep("步行街", False, True)
+        self.assertTrue(task.handle_street(texts))
+        log = "".join(task.logs)
+        self.assertIn("选「必定成功」", log)
+
+    def test_probe_skips_other_style_card(self):
+        """探卡池不买别的流派专属卡（训练流看小游戏强化）。"""
+        texts = gacha_texts([
+            ("小游戏强化+", "本局训练中，所有小游戏都可以额外获得30点体能"),
+            ("运控增加+++", "主力运控+72"),
+            ("防守增加", "主力防守+20"),
+        ], stamina="100/130", money="400", price="100")
+        task = FakeTask(texts, qualities=["金", "彩", "蓝"])
+        task.day_state().current_step = WeekendStep("步行街", False, True)
+        self.assertTrue(task.handle_street(texts))
+        log = "".join(task.logs)
+        self.assertNotIn("选「小游戏强化+」", log)
+
+    def test_probe_buys_minigame_style_card_for_minigame_style(self):
+        """小游戏流探卡池买小游戏强化：专属卡按当前流派判。"""
+        texts = gacha_texts([
+            ("小游戏强化+", "本局训练中，所有小游戏都可以额外获得30点体能"),
+            ("运控增加+++", "主力运控+72"),
+            ("防守增加", "主力防守+20"),
+        ], stamina="100/130", money="400", price="100")
+        task = FakeTask(texts, qualities=["金", "彩", "蓝"])
+        task._style = "小游戏流"
+        task.day_state().current_step = WeekendStep("步行街", False, True)
+        self.assertTrue(task.handle_street(texts))
+        log = "".join(task.logs)
+        self.assertIn("选「小游戏强化+」", log)
+
+    def test_probe_style_card_keeps_120(self):
+        """专属卡也守 120 储备：199 买 80 只剩 119 → 不买。"""
+        texts = gacha_texts([
+            ("必定成功", "接下来4天训练必定成功"),
+            ("运控增加+++", "主力运控+72"),
+            ("防守增加", "主力防守+20"),
+        ], stamina="100/130", money="199", price="80")
+        task = FakeTask(texts, qualities=["金", "彩", "蓝"])
+        task.day_state().current_step = WeekendStep("步行街", False, True)
+        self.assertTrue(task.handle_street(texts))
+        log = "".join(task.logs)
+        self.assertNotIn("选「必定成功」", log)
+        self.assertIn("要留 120", log)
 
     def test_handle_street_probe_money_card_needs_120(self):
         """2026-12-14：探卡池买零用钱卡也要留 120，钱不够就不买。"""

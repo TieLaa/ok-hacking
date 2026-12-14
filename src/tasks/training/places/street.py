@@ -18,8 +18,9 @@
 
     0. **「笔记继承 / 球员位置」的彩色版本永远第一**（用户 2026-11-15 口径）：
        压过零用钱卡和品质分。所有流派的出行日都先进步行街找它们
-       （`places/map.py: gacha_probe`），探卡池时只买这两张；
-       买到一张后这一趟转正常购买逻辑继续买（用户 2026-11-17 口径）。
+       （`places/map.py: gacha_probe`），探卡池时只买这两张 + 零用钱卡 +
+       本流派专属卡（都留 120）；买到一张后这一趟转正常购买逻辑继续买
+       （用户 2026-11-17 口径）。
        **「球员位置」受配置开关 `扭蛋购买球员位置` 控制**（2026-12-14 用户
        口径）：关掉后两种模式都不买、不为它探卡池、也不为它留 120；
        「笔记继承」恒开；
@@ -218,10 +219,10 @@ class StreetPlace:
         - `detail` 是给人看的候选清单（日志用）
         - `all_cards` 是全部三张（不管买不买）
 
-        `allow_others=False` = **探卡池模式**（用户 2026-11-15 口径）：
+        `allow_others=False` = **探卡池模式**（2026-12-14 用户口径）：
         今天本来不该进步行街，只为启用的目标卡（笔记继承 / 球员位置）来的；
-        其他卡只有彩色版能用闲钱买（留够 120）。买到一张目标卡后
-        `handle_street` 把这一趟切成正常模式（2026-11-17 用户口径）。
+        只买这两张的彩色版 + 零用钱卡 + **本流派专属卡**（都留够 120）。
+        买到一张后 `handle_street` 把这一趟切成正常模式（2026-11-17 用户口径）。
         没买到就退出，回地图走原计划。
 
         `gacha_spent=True` = 今天已经在步行街买到过卡（`DayState.gacha_spent`）。
@@ -337,18 +338,19 @@ class StreetPlace:
             # 探卡池模式（2026-12-14 用户口径，取代 2026-11-15「其它彩卡也买」）：
             #   - 目标卡「笔记继承 / 球员位置」的彩色版：照买；
             #   - 零用钱卡（额外零用钱 / 超前消费）：留够 120 后买；
-            #   - 其它彩/金/紫一律不买 —— 钱 < 360 时这趟只为目标卡和零用钱卡；
-            #     钱 ≥ 360 由 `handle_street` 转正常模式，正常模式才买彩卡。
-            # 未来要放行流派专属扭蛋（提升训练效果 / 小游戏收益）时，在这里加
-            # `attributes.card_style_target(...) == self.style`。
+            #   - **本流派专属卡**（`card_style_target` 命中当前流派）：同样留 120；
+            #   - 其它彩/金/紫一律不买 —— 钱再多也不拿一张普通卡换掉一整天
+            #     （扭蛋流进店读到 ≥360 时由 `handle_street` 转正常模式）。
             if not allow_others and not self.is_top_gacha(c):
                 price = c["price"]
                 spare = (money is not None and price is not None
                          and money - price >= probe_reserve)
-                if not (attributes.is_money_card(c["name"])
+                style_card = (attributes.card_style_target(
+                    c.get("name"), c.get("effect")) == self.style)
+                if not ((attributes.is_money_card(c["name"]) or style_card)
                         and (spare or not need_reserve)):
                     c["reject"] = (f"探卡池只买{'/'.join(targets)}/零用钱卡"
-                                   f"（要留 {probe_reserve}）")
+                                   f"/本流派专属卡（要留 {probe_reserve}）")
                     continue
             # 品质白名单对**所有**卡生效，清空卡也不例外（用户 2026-11-04：
             # 「怎么买了一个蓝色的，不是不买吗」）。
