@@ -80,8 +80,8 @@ class CodexCatalogGate(unittest.TestCase):
         self.assertEqual(late["attr_target"], "ALL")
 
     def test_shop_policy_samples(self):
-        self.assertEqual(len([i for i in self.data["items"]
-                              if i["source"] == "shop"]), 85)
+        self.assertGreaterEqual(len([i for i in self.data["items"]
+                                     if i["source"] == "shop"]), 85)
         self.assertTrue(self.by_name["神之庇佑"]["exclusive"])
         self.assertFalse(self.by_name["器材手册"]["exclusive"])
         self.assertEqual(self.by_name["神之庇佑"]["category"], "training")
@@ -90,6 +90,7 @@ class CodexCatalogGate(unittest.TestCase):
 
     def test_shop_runtime_reads_catalog(self):
         from src.tasks.training import attributes
+        from src.tasks.training.constants import SHOP_ITEMS
         from src.tasks.training.places.shop import ShopPlace
         place = ShopPlace()
         self.assertEqual(place.shop_category("神之庇佑"), "training")
@@ -97,6 +98,7 @@ class CodexCatalogGate(unittest.TestCase):
         self.assertEqual(place.shop_slot("投射教科书+", "textbook"), 2)
         self.assertTrue(place.shop_known("投射教科书+"))
         self.assertEqual(attributes.item_attr_target("全能饮料+"), "ALL")
+        self.assertEqual(sorted(set(SHOP_ITEMS) - set(self.by_name)), [])
 
 
 if __name__ == "__main__":

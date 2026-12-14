@@ -3719,6 +3719,23 @@
       "confidence": "",
       "note": "",
       "slot": 3
+    },
+    {
+      "source": "shop",
+      "name": "奇妙防守秘籍",
+      "category": "attribute",
+      "layer": "color",
+      "styles": [],
+      "exclusive": false,
+      "rank": 0,
+      "attr_kind": "weird",
+      "attr_target": "防守",
+      "base_value": 45,
+      "origin": "observed",
+      "inferred_from": "",
+      "confidence": "",
+      "note": "2026-11-12 实拍（旧商品表有，TSV 未收录）",
+      "slot": 3
     }
   ]
 }
