@@ -7,6 +7,10 @@ here, it falls back to that version's commit messages.
 Format: `## <version>` starts a version, `- ` starts one change. The About page
 lists the entries of **every** version between the installed one and the target.
 
+## v0.3.7
+
+- Same features as v0.3.6; this build includes the catalog fixture used by the release checks (no runtime changes).
+
 ## v0.3.6
 
 - The Monitor page now asks for a training style first: the captain dropdown lists only that style, and leaving the captain empty keeps using the captain the game restored.
