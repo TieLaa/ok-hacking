@@ -8,8 +8,9 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CATALOG = os.path.join(ROOT, "src", "tasks", "training", "strategy",
                        "codex_catalog.json")
-GACHA_TSV = os.path.join(ROOT, "logs", "captures", "codex", "codex_items_gacha.tsv")
-SHOP_TSV = os.path.join(ROOT, "logs", "captures", "codex", "codex_items.tsv")
+GACHA_TSV = os.path.join(ROOT, "tests", "fixtures", "codex",
+                         "codex_items_gacha.tsv")
+SHOP_TSV = os.path.join(ROOT, "tests", "fixtures", "codex", "codex_items.tsv")
 
 LAYERS = {"essential", "conditional", "style", "color", "never", "unassigned"}
 ATTR_KINDS = {"", "all", "preferred", "specific", "weird", "random"}
