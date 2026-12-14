@@ -84,7 +84,19 @@ class CodexCatalogGate(unittest.TestCase):
                               if i["source"] == "shop"]), 85)
         self.assertTrue(self.by_name["神之庇佑"]["exclusive"])
         self.assertFalse(self.by_name["器材手册"]["exclusive"])
-        self.assertEqual(self.by_name["怪味饮料+"]["layer"], "never")
+        self.assertEqual(self.by_name["神之庇佑"]["category"], "training")
+        self.assertEqual(self.by_name["怪味饮料+"]["layer"], "conditional")
+        self.assertEqual(self.by_name["怪味饮料+"]["category"], "stamina")
+
+    def test_shop_runtime_reads_catalog(self):
+        from src.tasks.training import attributes
+        from src.tasks.training.places.shop import ShopPlace
+        place = ShopPlace()
+        self.assertEqual(place.shop_category("神之庇佑"), "training")
+        self.assertEqual(place.shop_category("苦味饮料"), "stamina")
+        self.assertEqual(place.shop_slot("投射教科书+", "textbook"), 2)
+        self.assertTrue(place.shop_known("投射教科书+"))
+        self.assertEqual(attributes.item_attr_target("全能饮料+"), "ALL")
 
 
 if __name__ == "__main__":

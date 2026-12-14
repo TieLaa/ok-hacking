@@ -30,6 +30,7 @@
 
 from src.tasks.ui import labels
 from src.tasks.training import attributes
+from src.tasks.training import codex
 from src.tasks.training import params
 from src.tasks.training.constants import (LATE_SHOP_FROM_WEEK,
                                           SHOP_BASE_CATEGORY, SHOP_ITEMS,
@@ -307,6 +308,9 @@ class ShopPlace:
         不会像 `never` 那样被无条件丢掉，也不会像 `cash` 那样无条件优先。
         """
         name = (name or "").strip()
+        item = codex.lookup(name)
+        if item is not None and item.get("source") == "shop":
+            return item.get("category") or "attribute"
         hit = SHOP_ITEMS.get(name)
         if hit is not None:
             return hit[0]
@@ -338,13 +342,19 @@ class ShopPlace:
         名字认不出时退回类别档：教科书 2、其余器材 1、属性 3。
         所有流派共用同一条顺序，商店里不按流派筛选。
         """
+        item = codex.lookup(name)
+        if item is not None and item.get("slot") is not None:
+            return int(item["slot"])
         for word, slot in self.SHOP_SLOT_RULES:
             if word in (name or ""):
                 return slot
         return self.SHOP_SLOT_BY_CATEGORY.get(category, 3)
 
     def shop_known(self, name):
-        """这个名字认得出来吗？精确表 → 基础名 → 前缀，任一层命中就算。"""
+        """这个名字认得出来吗？catalog → 精确表 → 基础名 → 前缀，任一层命中就算。"""
+        item = codex.lookup(name)
+        if item is not None and item.get("source") == "shop":
+            return True
         return (name in SHOP_ITEMS
                 or self.shop_base_name(name) in SHOP_BASE_CATEGORY
                 or any(p in (name or "") for p, _c in SHOP_ITEM_PREFIX))
@@ -617,8 +627,13 @@ class ShopPlace:
         caps = caps or {}
         for i in affordable:
             cat = self.item_category(i)
-            # 训练流专属（神之庇佑 / 同心护符）：别的流派不买
-            if cat == "training" and self.style != "训练流":
+            # 流派独占商品（神之庇佑 / 同心护符 = 训练流）：catalog exclusive 为准。
+            item = codex.lookup(i["name"])
+            if item is not None and item.get("source") == "shop":
+                if (item.get("exclusive")
+                        and self.style not in (item.get("styles") or [])):
+                    continue
+            elif cat == "training" and self.style != "训练流":
                 continue
             slot = self.shop_slot(i["name"], cat)
             group = self.SHOP_GROUP.get(cat, 2)
