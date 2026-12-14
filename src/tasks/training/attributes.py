@@ -13,6 +13,7 @@
 - 本模块不读帧、不碰 self —— 单测可以脱离游戏跑。
 """
 
+from src.tasks.training import codex
 from src.tasks.ui import labels
 
 # 六维科目名的唯一来源在 labels（那是「界面上的文字」的家）。
@@ -57,8 +58,14 @@ def item_attr_target(name):
 
     商店（`places/shop.py`）和扭蛋（`places/street.py`）共用这一份分类，
     不再各写一套「认不认得出推荐属性」。
+
+    2026-12-14 起优先读 `codex_catalog.json` 的 `attr_target`（唯一判据）；
+    catalog 未收录的名字才走下面的名字/效果兜底。
     """
     name = name or ""
+    item = codex.lookup(name)
+    if item is not None:
+        return item.get("attr_target") or None
     if "全能" in name or "全属性" in name:
         return "ALL"
     if "推荐属性" in name:
@@ -102,11 +109,12 @@ MONEY_CARD_NAMES = ("额外零用钱", "超前消费", "超可消费")
 def is_money_card(name):
     """这张卡/商品是不是「增加零用钱」的（不涨六维）。
 
-    **只认卡名**：效果文本「获得N零用钱」也会出现在「训练增强++」这类卡的
-    附带说明里（2026-11-13 实跑：`额外零用钱+` 那张卡的说明写着
-    「获得110零用钱」，但同一张卡名是别的）——按效果判会误伤。
+    只认卡名（catalog 的 `money` 字段是唯一判据；未收录时按名字兜底）。
     """
     name = name or ""
+    m = codex.money(name)
+    if m is not None:
+        return m
     return any(k in name for k in MONEY_CARD_NAMES)
 
 
@@ -125,71 +133,46 @@ def is_random_effect(name):
     """这个商品/卡的效果是不是随机的（期望值打折）？
 
     只认**名字**里的「偶然 / 随机」——效果文本会混在别的说明里，
-    按效果判容易误伤。
+    按效果判容易误伤。catalog 收录的名字以 `attr_kind == "random"` 为准。
     """
     name = name or ""
+    item = codex.lookup(name)
+    if item is not None:
+        return item.get("attr_kind") == "random"
     return any(k in name for k in RANDOM_EFFECT_NAMES)
 
 
-# ---------- 流派专属卡（2026-11-14 用户口径） ----------
+# ---------- 流派专属卡（2026-12-14 群友口径，catalog 为准） ----------
 #
-# 有些卡的效果**只在特定流派下才兑现**，买了用不上就是白花：
-#   小游戏强化+ → 「本局训练中，所有小游戏都可以额外获得30点体能」
-#                  只有小游戏流去游戏厅才用得到；扭蛋流/商店流买了纯浪费。
-#   器材暴击++  → 「接下来的训练中，器材的暴击加成提高20%」
-#                  器材暴击只有训练流吃得到（收益率不同），别的流派买了没收益。
-#
-# 判据优先级：**先看卡名**（卡名往往直接写明归属），
-# 认不出才看效果文本里的场景词。
-# 顺序 = 归属的确定度，从高到低。
-STYLE_CARD_NAMES = {
-    # 卡名直接写明是哪个流派的装备。
-    # 2026-11-24 按分类板定稿：教科书 / 器材 / 暴击 / 熟练度 / 升级包
-    # 都归 color（所有流派可买），只有小游戏强化和「必定成功」保留流派专属。
-    "小游戏": "小游戏流",
-    "游戏强化": "小游戏流",
-    "必定成功": "训练流",
-}
-# 效果文本里的场景词（卡名认不出时用）。
-# 注意「训练中」不能单独当训练流标志 —— 「接下来的训练中，器材的…」
-# 说的是器材（训练流），但「本局训练中，所有小游戏…」说的是小游戏。
-STYLE_ONLY_EFFECTS = {
-    "小游戏流": ("所有小游戏", "小游戏都可以"),
-    "扭蛋流": ("所有扭蛋",),
-}
+# 判据在 `codex_catalog.json`：`layer=style` + `styles` + `exclusive`。
+#   - 训练流独占：器材暴击 / 器材熟练度 / 训练增强（探卡池和正常模式都买）；
+#   - 小游戏流独占：小游戏强化；
+#   - 必定成功 / 熟练度暴涨 / 升级包：layer=never（所有流派都不买）。
+# 这里不再写卡名表；catalog 未收录的卡返回 None（由调用方按未知卡处理）。
 
 
-def card_style_target(name, effect):
-    """这张卡属于哪个流派？返回流派名，认不出返回 None。
+def card_style_target(name, effect=None):
+    """这张卡属于哪个流派？返回 styles 的第一个，非流派卡/未收录返回 None。
 
-    顺序（确定度从高到低）：
-      1. **卡名**里的专属词（小游戏强化+ / 器材暴击++ / 训练增强++ …）；
-      2. **效果文本**里的场景词（所有小游戏 / 所有扭蛋）。
-
-    2026-11-14 用户口径：优先判定流派，**符合的优先购买，不符合则跳过**。
+    `effect` 参数保留只为兼容旧调用点；判据已经全部在 catalog。
     """
-    name = name or ""
-    for word, style in STYLE_CARD_NAMES.items():
-        if word in name:
-            return style
-    text = (effect or "").replace(" ", "")
-    if not text:
+    item = codex.lookup(name)
+    if not item or item.get("layer") != "style":
         return None
-    for style, words in STYLE_ONLY_EFFECTS.items():
-        if any(w in text for w in words):
-            return style
-    return None
+    styles = item.get("styles") or []
+    return styles[0] if styles else None
 
 
 def is_other_style_card(name, effect, style):
-    """这张卡是不是「别的流派专属」？是 → 本流派跳过（不买）。
+    """这张卡是不是「别的流派独占」？是 → 本流派跳过（不买）。
 
-    2026-11-14 用户口径：扭蛋流要排除小游戏卡（反之同理）。
+    只看 catalog 的 `exclusive`：非独占的流派卡（优先但不独占）不算别家专属。
     """
-    only = card_style_target(name, effect)
-    if only is None:
+    item = codex.lookup(name)
+    if not item or not item.get("exclusive"):
         return False
-    return only != (style or "")
+    styles = item.get("styles") or []
+    return bool(styles) and (style or "") not in styles
 
 
 def subject_priority(score, value=None, cap=None, y=0,

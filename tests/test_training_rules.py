@@ -394,7 +394,7 @@ class GachaRules(unittest.TestCase):
         """
         texts = gacha_texts([
             ("运控增加", "主力运控+30，队友属性小幅提升"),
-            ("防守升级包++", "防守属性+40，防守训练的训练等级+3"),
+            ("防守增加++", "主力防守+72，队友属性大幅提升"),
             ("弹跳专注", "消耗所有精力，训练主力获得弹跳+48"),
         ], stamina="25/130", money="359",
             price=[("60", "50"), ("100", "90"), ("60", "50")])
@@ -408,7 +408,7 @@ class GachaRules(unittest.TestCase):
         """同分不再「按 OCR 顺序取第一张」：一样有队友时选便宜的那张。"""
         task = FakeTask(gacha_texts([
             ("运控增加++", "主力运控+72，队友属性大幅提升"),
-            ("防守升级包++", "防守属性+72，队友属性大幅提升"),
+            ("防守增加++", "主力防守+72，队友属性大幅提升"),
             ("弹跳增加", "主力弹跳+20"),
         ], stamina="25/130", money="359", price=[("100", "90"), ("80", "70"), "50"]),
             qualities=["金", "金", "蓝"], mates=[True, True, False])
@@ -437,12 +437,13 @@ class GachaRules(unittest.TestCase):
 
         两者都只做同分比较（不再各自 +30/+20 塞进 score），但增强排在前面。
         """
-        task = FakeTask(gacha_texts([
-            ("投射增强++", "主力投射+72"),
+        texts = gacha_texts([
+            ("投射增加++", "主力投射+72"),
             ("运控增加++", "主力运控+72，队友属性大幅提升"),
             ("弹跳增加", "主力弹跳+20"),
-        ], stamina="57/130", money="524", price="90"),
-            qualities=["金", "金", "蓝"], mates=[False, True, False])
+        ], stamina="57/130", money="524", price="90")
+        texts.append(box(430, 260, "增强", 80, 40))         # 左卡右上角「增强」斜标
+        task = FakeTask(texts, qualities=["金", "金", "蓝"], mates=[False, True, False])
         self.assertTrue(task.handle_street(task._texts))
         self.assertEqual(task.actions[0][1], 620)           # 增强款那张（左）
 
@@ -506,40 +507,39 @@ class GachaRules(unittest.TestCase):
         self.assertEqual(task.actions[0][1], 620)      # 左边那张投射卡
 
     def test_other_style_card_is_excluded(self):
-        """别的流派的专属卡一律跳过（小游戏强化 / 必定成功）。"""
+        """别的流派的独占卡一律跳过（小游戏强化 / 器材暴击）。"""
         from src.tasks.training.attributes import is_other_style_card
         effect = "本局训练中，所有小游戏都可以额外获得30点体能。队友属性大幅提升"
         self.assertTrue(is_other_style_card("小游戏强化+", effect, "扭蛋流"))
         self.assertFalse(is_other_style_card("小游戏强化+", effect, "小游戏流"))
-        # 必定成功（扭蛋卡）归训练流：训练流该买，别的流派跳过
-        self.assertTrue(is_other_style_card("必定成功", "2天内训练必定成功", "扭蛋流"))
-        self.assertFalse(is_other_style_card("必定成功", "2天内训练必定成功", "训练流"))
+        # 器材暴击归训练流独占：训练流该买，别的流派跳过
+        self.assertTrue(is_other_style_card("器材暴击++", "", "扭蛋流"))
+        self.assertFalse(is_other_style_card("器材暴击++", "", "训练流"))
+        # 必定成功现在是 never（所有流派都不买），不算流派独占
+        self.assertFalse(is_other_style_card("必定成功", "2天内训练必定成功", "扭蛋流"))
 
     def test_card_style_target_by_name(self):
-        """流派归属先看卡名：只有小游戏强化 / 必定成功是专属。"""
+        """流派归属看 catalog：训练流器材三张 / 小游戏流小游戏强化。"""
         from src.tasks.training.attributes import card_style_target
-        self.assertEqual(card_style_target("必定成功", ""), "训练流")
+        self.assertEqual(card_style_target("器材暴击++", ""), "训练流")
+        self.assertEqual(card_style_target("训练增强++", ""), "训练流")
         self.assertEqual(card_style_target("小游戏强化+", ""), "小游戏流")
-        # 2026-11-24 按分类板：教科书/器材/暴击/训练增强/升级包 → 共享
-        for name in ("器材暴击++", "训练增强++", "弹跳教科书+", "投射升级包++"):
+        # 必定成功 / 升级包 现在是 never，不是流派卡
+        for name in ("必定成功", "投射升级包++", "熟练度暴涨"):
             self.assertIsNone(card_style_target(name, ""), name)
-        # 卡名认不出才看效果文本
-        self.assertEqual(
-            card_style_target("延迟满足", "本局训练中，所有小游戏都可以额外获得30点体能"),
-            "小游戏流")
         self.assertIsNone(card_style_target("投射增加+", "主力投射+48，队友属性大幅提升"))
 
     def test_style_matching_card_wins_first(self):
-        """训练流里符合流派的专属卡（必定成功）排最前。"""
+        """训练流里符合流派的独占卡（器材暴击）排最前。"""
         task = FakeTask(gacha_texts([
             ("投射增加+", "主力投射+48，队友属性大幅提升"),
-            ("必定成功", "2天内训练必定成功，队友属性中幅提升"),
+            ("器材暴击++", "接下来的训练中，器材的暴击加成提高20%"),
             ("意识增加+", "主力意识+48，队友属性中幅提升"),
         ], stamina="128/130", money="344", price="80"),
             qualities=["金", "金", "金"])
         task._style = "训练流"
         self.assertTrue(task.handle_street(task._texts))
-        self.assertEqual(task.actions[0][1], 1100)      # 中间那张必定成功
+        self.assertEqual(task.actions[0][1], 1100)      # 中间那张器材暴击++
 
     def test_gacha_style_skips_arcade_card(self):
         """扭蛋流遇到小游戏强化+ → 不买它，改选另一张。"""
@@ -876,9 +876,9 @@ class GachaRules(unittest.TestCase):
         task = FakeTask(page, qualities=["紫", "金", "紫"], mates=[False, True, False])
         task.ocr_queue = [priced, priced, priced, priced]
         self.assertTrue(task.handle_street(page))
-        # 买的是中间那张（运控增加+++，金+队友）—— 不是退出
+        # 流派压过品质：训练增强（紫·训练流独占）赢 运控增加+++（金·属性卡）
         self.assertEqual(task.actions[0][0], "click")
-        self.assertEqual(task.actions[0][1], 1100)     # 中间那张卡的卡名中心
+        self.assertEqual(task.actions[0][1], 620)      # 训练增强（紫，训练流独占）
         self.assertEqual(task.actions[-1][1], "确定")
 
     def test_no_price_never_buys(self):
@@ -1008,7 +1008,7 @@ class GachaRules(unittest.TestCase):
         同一张卡：40/130（缺口 90）拒（日志带理由）；25/130（缺口 105）过门槛，
         池里只剩它（属性卡是蓝卡、不在白名单）→ 买。
         """
-        card = ("精力回满", "恢复全部精力，队友属性小幅提升")
+        card = ("精力补充", "恢复全部精力，队友属性小幅提升")
         task = FakeTask(gacha_texts([
             ("运控增加++", "主力运控+72，队友属性大幅提升"),
             card,
@@ -1030,7 +1030,7 @@ class GachaRules(unittest.TestCase):
         纯持续卡（每天恢复10点×4天）：70/130（0.54 ≥ 0.5）拒；
         60/130（0.46 < 0.5）过门槛，池里只剩它（属性卡蓝卡）→ 买。
         """
-        card = ("精力滋养", "每天恢复10点，持续4天，队友属性小幅提升")
+        card = ("精力恢复", "每天恢复10点，持续4天，队友属性小幅提升")
         task = FakeTask(gacha_texts([
             ("运控增加++", "主力运控+72，队友属性大幅提升"),
             card,
@@ -1195,7 +1195,7 @@ class GachaRules(unittest.TestCase):
         蓝清空卡的拒绝交给 `test_blue_clear_card_never_bought_at_low_stamina`。
         """
         task = FakeTask(gacha_texts([
-            ("精力转换", "消耗所有精力，意识训练"),
+            ("精力转换-意识", "消耗所有精力，意识训练"),
             ("防守增加", "主力防守+30"),
             ("投射增加", "主力投射+30"),
         ], stamina="10/121", money="200"), qualities=["紫", "蓝", "蓝"])
@@ -1286,7 +1286,7 @@ class GachaSurgeCards(unittest.TestCase):
         钱只够买一张 130 的金卡时（180-130=50 < 120），周六以前会被预留挡住，
         周六当天必须放行 —— 最后一次出行，再留也买不到下一张目标卡。
         """
-        card = {"name": "投射增强++", "quality": "金", "price": 130, "mate": False,
+        card = {"name": "投射增加+++", "quality": "金", "price": 130, "mate": False,
                 "enhanced": True, "clear": False, "effect": "投射+30",
                 "recover": 0, "x": 0, "y": 0}
         task = FakeTask([])
@@ -1317,14 +1317,15 @@ class GachaSurgeCards(unittest.TestCase):
             week=6, day="六", gacha_spent=True)
         self.assertIsNone(normal)
 
-    def test_non_attribute_surge_is_normal_card(self):
-        """「熟练度暴涨」只是名字里带「暴涨」：第 6 周照常买。"""
+    def test_non_attribute_surge_is_never_card(self):
+        """「熟练度暴涨」归 never：第 6 周也不买（2026-12-14 用户口径）。"""
         task = FakeTask([])
         card = self._surge_card(name="熟练度暴涨",
                                 effect="立刻将随机1个器材的熟练度提升至100")
-        best, _detail, _ = task.gacha_candidates(
+        best, detail, _ = task.gacha_candidates(
             [card], stamina=100, stamina_max=130, money=500, week=6)
-        self.assertIsNotNone(best)
+        self.assertIsNone(best)
+        self.assertIn("不买", detail)
 
     def test_handle_street_passes_week(self):
         """接线：周数从顶栏传到选卡；第 6 周不买，第 7 周才买。"""
@@ -6250,9 +6251,9 @@ class GachaTopCardRules(unittest.TestCase):
         self.assertIn("探卡池", log)
 
     def test_probe_buys_own_style_card(self):
-        """探卡池也买本流派专属卡（训练流 → 必定成功，金色也买）。"""
+        """探卡池也买本流派独占卡（训练流 → 器材暴击，金色也买）。"""
         texts = gacha_texts([
-            ("必定成功", "接下来4天训练必定成功"),
+            ("器材暴击++", "接下来的训练中，器材的暴击加成提高20%"),
             ("运控增加+++", "主力运控+72"),
             ("防守增加", "主力防守+20"),
         ], stamina="100/130", money="400", price="100")
@@ -6260,7 +6261,7 @@ class GachaTopCardRules(unittest.TestCase):
         task.day_state().current_step = WeekendStep("步行街", False, True)
         self.assertTrue(task.handle_street(texts))
         log = "".join(task.logs)
-        self.assertIn("选「必定成功」", log)
+        self.assertIn("选「器材暴击++」", log)
 
     def test_probe_skips_other_style_card(self):
         """探卡池不买别的流派专属卡（训练流看小游戏强化）。"""
@@ -6290,9 +6291,9 @@ class GachaTopCardRules(unittest.TestCase):
         self.assertIn("选「小游戏强化+」", log)
 
     def test_probe_style_card_keeps_120(self):
-        """专属卡也守 120 储备：199 买 80 只剩 119 → 不买。"""
+        """独占卡也守 120 储备：199 买 80 只剩 119 → 不买。"""
         texts = gacha_texts([
-            ("必定成功", "接下来4天训练必定成功"),
+            ("器材暴击++", "接下来的训练中，器材的暴击加成提高20%"),
             ("运控增加+++", "主力运控+72"),
             ("防守增加", "主力防守+20"),
         ], stamina="100/130", money="199", price="80")
@@ -6300,7 +6301,7 @@ class GachaTopCardRules(unittest.TestCase):
         task.day_state().current_step = WeekendStep("步行街", False, True)
         self.assertTrue(task.handle_street(texts))
         log = "".join(task.logs)
-        self.assertNotIn("选「必定成功」", log)
+        self.assertNotIn("选「器材暴击++」", log)
         self.assertIn("要留 120", log)
 
     def test_handle_street_probe_money_card_needs_120(self):
@@ -6505,6 +6506,133 @@ class GachaTopCardRules(unittest.TestCase):
             cards, stamina=100, stamina_max=130, money=150, week=6,
             allow_others=True)
         self.assertEqual(best["name"], "运控增加+++")
+
+
+class CodexCatalogRules(unittest.TestCase):
+    """2026-12-14：扭蛋分类以 catalog 为准（目标卡顺序 / 独占 / never / 延迟满足）。"""
+
+    @staticmethod
+    def _card(name, quality="金", price=100, effect="", mate=False):
+        return {"name": name, "quality": quality, "price": price, "mate": mate,
+                "enhanced": False, "clear": False, "effect": effect,
+                "recover": 0, "recover_immediate": 0, "full_recover": False,
+                "x": 0, "y": 0}
+
+    def test_target_order_note_beats_position(self):
+        """两张目标卡同时出现：笔记继承优先于球员位置。"""
+        task = FakeTask([])
+        best, _detail, _ = task.gacha_candidates(
+            [self._card("球员位置", "彩", 120),
+             self._card("笔记继承", "彩", 120)],
+            stamina=100, stamina_max=130, money=500, week=6)
+        self.assertEqual(best["name"], "笔记继承")
+
+    def test_never_cards_rejected_for_every_style(self):
+        """熟练度暴涨 / 必定成功 / 升级包：所有流派都不买。"""
+        for name in ("必定成功", "投射升级包++", "熟练度暴涨"):
+            for style in ("训练流", "商店流", "扭蛋流", "小游戏流"):
+                task = FakeTask([])
+                task._style = style
+                best, detail, _ = task.gacha_candidates(
+                    [self._card(name, "金", 100)], stamina=100, stamina_max=130,
+                    money=500, week=7)
+                self.assertIsNone(best, (name, style))
+                self.assertIn("不买", detail)
+
+    def test_training_exclusive_skipped_by_other_style(self):
+        """器材暴击是训练流独占：扭蛋流跳过它，选普通金卡。"""
+        task = FakeTask([])
+        task._style = "扭蛋流"
+        best, detail, _ = task.gacha_candidates(
+            [self._card("器材暴击++", "金", 100),
+             self._card("运控增加+", "金", 80)],
+            stamina=100, stamina_max=130, money=500, week=6)
+        self.assertEqual(best["name"], "运控增加+")
+        self.assertIn("训练流专属", detail)
+
+    def test_style_beats_quality(self):
+        """流派压过品质：紫器材暴击压过彩运控增加+++。"""
+        task = FakeTask([])
+        task._style = "训练流"
+        best, _detail, _ = task.gacha_candidates(
+            [self._card("器材暴击+", "紫", 80),
+             self._card("运控增加+++", "彩", 120)],
+            stamina=100, stamina_max=130, money=500, week=6)
+        self.assertEqual(best["name"], "器材暴击+")
+
+    def test_training_style_cards_same_rank(self):
+        """器材暴击 / 器材熟练度 / 训练增强同级，都压过同品质普通属性卡。"""
+        task = FakeTask([])
+        task._style = "训练流"
+        best, _detail, _ = task.gacha_candidates(
+            [self._card("器材暴击+", "金", 100),
+             self._card("器材熟练度+", "金", 100),
+             self._card("训练增强+", "金", 100),
+             self._card("运控增加+++", "彩", 100)],
+            stamina=100, stamina_max=130, money=500, week=6)
+        self.assertIn(best["name"],
+                      ("器材暴击+", "器材熟练度+", "训练增强+"))
+
+    def test_probe_buys_training_three(self):
+        """训练流探卡池买器材暴击 / 器材熟练度 / 训练增强。"""
+        for name in ("器材暴击++", "器材熟练度+", "训练增强+"):
+            texts = gacha_texts([(name, ""), ("运控增加+++", ""), ("防守增加", "")],
+                                stamina="100/130", money="400", price="100")
+            task = FakeTask(texts, qualities=["金", "彩", "蓝"])
+            task.day_state().current_step = WeekendStep("步行街", False, True)
+            self.assertTrue(task.handle_street(texts))
+            self.assertIn(f"选「{name}」", "".join(task.logs))
+
+    def test_probe_skips_training_card_for_other_style(self):
+        """其它流派探卡池不买训练流独占卡。"""
+        texts = gacha_texts([("器材暴击++", ""), ("运控增加+++", ""), ("防守增加", "")],
+                            stamina="100/130", money="400", price="100")
+        task = FakeTask(texts, qualities=["金", "彩", "蓝"])
+        task._style = "扭蛋流"
+        task.day_state().current_step = WeekendStep("步行街", False, True)
+        self.assertTrue(task.handle_street(texts))
+        self.assertNotIn("选「器材暴击++」", "".join(task.logs))
+
+    def test_reserve_stays_for_note_when_position_switch_on(self):
+        """勾选球员位置后仍要为笔记继承留 120：199 买 80 的独占卡不买。"""
+        task = FakeTask([], config={"扭蛋购买球员位置": True})
+        best, detail, _ = task.gacha_candidates(
+            [self._card("器材暴击++", "金", 80)],
+            stamina=100, stamina_max=130, money=199, week=6)
+        self.assertIsNone(best)
+        self.assertIn("要留 120", detail)
+
+    def test_delayed_satisfaction_below_random(self):
+        """延迟满足排在随机效果之后（同品质随机加成赢它）。"""
+        task = FakeTask([])
+        task._style = "扭蛋流"
+        best, _detail, _ = task.gacha_candidates(
+            [self._card("延迟满足", "金", 80, "5天后，全队成员获得全属性+13"),
+             self._card("随机加成", "金", 80, "训练主力随机一项属性+80")],
+            stamina=100, stamina_max=130, money=500, week=6)
+        self.assertEqual(best["name"], "随机加成")
+
+    def test_unknown_gacha_logs_timeline_and_dumps(self):
+        """catalog 未收录的扭蛋：监控「图鉴」事件 + 存证一次，且不当场买。"""
+        texts = gacha_texts([
+            ("神秘新卡", "未知效果"),
+            ("运控增加+", "主力运控+48"),
+            ("防守增加", "主力防守+30"),
+        ], stamina="100/130", money="400", price="100")
+        task = FakeTask(texts, qualities=["金", "彩", "蓝"])
+        dumped = []
+        task.dump_unknown = lambda t, tag: dumped.append(tag)
+        task.day_state().current_step = WeekendStep("步行街", False, True)
+        self.assertTrue(task.handle_street(texts))
+        log = "".join(task.logs)
+        self.assertIn("图鉴未分类扭蛋：神秘新卡", log)
+        self.assertNotIn("选「神秘新卡」", log)
+        self.assertTrue(any(e.get("event") == "图鉴"
+                            for e in (task.info.get("timeline") or [])))
+        self.assertEqual(len(dumped), 1)
+        self.assertIn("codex_扭蛋_神秘新卡", dumped[0])
+        task.read_gacha_cards(texts)
+        self.assertEqual(len(dumped), 1)
 
 
 class GachaDiscountRules(unittest.TestCase):

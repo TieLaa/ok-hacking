@@ -1,0 +1,100 @@
+"""图鉴分类判据的唯一读取入口（扭蛋 + 商品一张表）。
+
+数据文件：`strategy/codex_catalog.json`（分类的唯一真相）。
+- 字段由会话识别后写进 catalog，不再在业务代码里另写一份分类表；
+- 运行时未命中的卡/商品走 `note_unknown_codex`（监控「最近事件」+ 截图存证）；
+- 官方新增商品/扭蛋时：先抓 TSV，`tools/codex_catalog_build.py` 做增量合并，
+  新条目进 `unassigned`，再由会话识别补 layer / styles / 等字段。
+"""
+
+import json
+import os
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_PATH = os.path.join(_HERE, "strategy", "codex_catalog.json")
+
+_data = None
+_by_name = None
+
+
+def _load():
+    global _data, _by_name
+    if _by_name is None:
+        with open(_PATH, encoding="utf-8") as f:
+            _data = json.load(f)
+        _by_name = {i["name"]: i for i in _data.get("items") or []}
+
+
+def reload():
+    """测试/调试用：丢掉缓存，下次读取重新加载。"""
+    global _data, _by_name
+    _data = None
+    _by_name = None
+
+
+def lookup(name):
+    """按卡名/商品名精确查一条；查不到返回 None。"""
+    _load()
+    return _by_name.get((name or "").strip())
+
+
+def known(name):
+    return lookup(name) is not None
+
+
+def layer(name):
+    item = lookup(name)
+    return (item or {}).get("layer") or ""
+
+
+def styles(name):
+    item = lookup(name)
+    return tuple((item or {}).get("styles") or ())
+
+
+def style_rank(name, style):
+    """当前流派命中流派卡时返回它的 rank（0 = 非流派卡或不命中）。"""
+    item = lookup(name)
+    if not item or item.get("layer") != "style":
+        return 0
+    if (style or "") not in (item.get("styles") or ()):
+        return 0
+    return int(item.get("rank") or 0)
+
+
+def target_rank(name):
+    item = lookup(name)
+    return int((item or {}).get("target_rank") or 0)
+
+
+def attr_target(name):
+    item = lookup(name)
+    return (item or {}).get("attr_target") or None
+
+
+def attr_kind(name):
+    item = lookup(name)
+    return (item or {}).get("attr_kind") or ""
+
+
+def is_late(name):
+    item = lookup(name)
+    return bool(item and item.get("late"))
+
+
+def money(name):
+    """True/False；catalog 未收录返回 None（由调用方走旧兜底）。"""
+    item = lookup(name)
+    if item is None:
+        return None
+    return bool(item.get("money"))
+
+
+def config_gate(name):
+    item = lookup(name)
+    return (item or {}).get("config_gate") or ""
+
+
+def category(name):
+    item = lookup(name)
+    return (item or {}).get("category") or ""

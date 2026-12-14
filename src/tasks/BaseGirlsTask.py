@@ -469,6 +469,28 @@ class BaseGirlsTask(AttemptSupport, BaseTask):
         if base:
             self.log_info(f"存证 {base}.jpg")
 
+    def note_unknown_codex(self, texts, kind, name):
+        """图鉴 catalog 里没有的卡/商品：写监控「最近事件」+ 截图存证（待补录）。
+
+        每个名字每局只记一次；截图存 `logs/<局>/unknown/`，事后由会话增量补 catalog。
+        """
+        if not name:
+            return
+        seen = getattr(self, "_codex_unknown_seen", None)
+        if seen is None:
+            seen = self._codex_unknown_seen = set()
+        key = (kind, name)
+        if key in seen:
+            return
+        seen.add(key)
+        self.ui_note("图鉴", f"未分类{kind}：{name}（已存证，待补录）", "待补录")
+        self.log_debug(f"图鉴未分类{kind}：{name}")
+        safe = re.sub(r'[\\/:*?"<>|\s]+', "_", name)[:24] or "item"
+        try:
+            self.dump_unknown(texts, f"codex_{kind}_{safe}")
+        except Exception as e:                       # noqa: BLE001
+            self.log_debug(f"图鉴未分类存证失败：{type(e).__name__}: {e}")
+
     # ---------- 识别失败兜底（2026-12-08 用户口径） ----------
 
     def ui_note(self, event, detail, result=""):

@@ -1,0 +1,91 @@
+"""图鉴 catalog 门禁：覆盖 TSV、字段合法、推论未被点亮时保持 inferred。"""
+
+import io
+import json
+import os
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+CATALOG = os.path.join(ROOT, "src", "tasks", "training", "strategy",
+                       "codex_catalog.json")
+GACHA_TSV = os.path.join(ROOT, "logs", "captures", "codex", "codex_items_gacha.tsv")
+SHOP_TSV = os.path.join(ROOT, "logs", "captures", "codex", "codex_items.tsv")
+
+LAYERS = {"essential", "conditional", "style", "color", "never", "unassigned"}
+ATTR_KINDS = {"", "all", "preferred", "specific", "weird", "random"}
+
+
+def tsv_names(path):
+    names = []
+    with io.open(path, encoding="utf-8") as f:
+        for line in f:
+            parts = line.rstrip("\n").split("\t")
+            if len(parts) == 4:
+                names.append(parts[2])
+    return names
+
+
+class CodexCatalogGate(unittest.TestCase):
+
+    @classmethod
+    def setUpClass(cls):
+        with io.open(CATALOG, encoding="utf-8") as f:
+            cls.data = json.load(f)
+        cls.by_name = {i["name"]: i for i in cls.data["items"]}
+
+    def test_tsv_items_all_in_catalog(self):
+        for name in tsv_names(GACHA_TSV) + tsv_names(SHOP_TSV):
+            self.assertIn(name, self.by_name, f"TSV 新增条目未入 catalog：{name}")
+
+    def test_inferred_items_not_yet_in_tsv(self):
+        """推论条目一旦在 TSV 点亮，就必须升级成 observed 并核对。"""
+        tsv = set(tsv_names(GACHA_TSV)) | set(tsv_names(SHOP_TSV))
+        for item in self.data["items"]:
+            if item.get("origin") == "inferred":
+                self.assertNotIn(item["name"], tsv,
+                                 f"推论已点亮，请核对并改为 observed：{item['name']}")
+
+    def test_fields_valid(self):
+        for item in self.data["items"]:
+            self.assertIn(item.get("layer"), LAYERS, item["name"])
+            self.assertIn(item.get("attr_kind", ""), ATTR_KINDS, item["name"])
+            if item["layer"] == "style":
+                self.assertTrue(item.get("styles"), item["name"])
+            if item.get("exclusive"):
+                self.assertTrue(item.get("styles"), item["name"])
+            self.assertIsInstance(item.get("styles", []), list, item["name"])
+
+    def test_gacha_policy_samples(self):
+        for name in ("器材暴击++", "器材熟练度+", "训练增强+"):
+            item = self.by_name[name]
+            self.assertEqual(item["layer"], "style", name)
+            self.assertEqual(item["styles"], ["训练流"], name)
+            self.assertTrue(item["exclusive"], name)
+            self.assertEqual(item["rank"], 1, name)
+        for name in ("必定成功", "投射升级包++", "熟练度暴涨"):
+            self.assertEqual(self.by_name[name]["layer"], "never", name)
+        self.assertEqual(self.by_name["小游戏强化+"]["styles"], ["小游戏流"])
+        self.assertTrue(self.by_name["小游戏强化+"]["exclusive"])
+        self.assertEqual(self.by_name["笔记继承"]["target_rank"], 2)
+        self.assertEqual(self.by_name["球员位置"]["target_rank"], 1)
+        self.assertEqual(self.by_name["球员位置"]["config_gate"],
+                         "扭蛋购买球员位置")
+        self.assertTrue(self.by_name["额外零用钱"]["money"])
+        self.assertTrue(self.by_name["超前消费"]["money"])
+        self.assertEqual(self.by_name["超前消费"]["week_min"], 4)
+        late = self.by_name["延迟满足"]
+        self.assertEqual(late["layer"], "color")
+        self.assertEqual(late["attr_kind"], "all")
+        self.assertTrue(late["late"])
+        self.assertEqual(late["attr_target"], "ALL")
+
+    def test_shop_policy_samples(self):
+        self.assertEqual(len([i for i in self.data["items"]
+                              if i["source"] == "shop"]), 85)
+        self.assertTrue(self.by_name["神之庇佑"]["exclusive"])
+        self.assertFalse(self.by_name["器材手册"]["exclusive"])
+        self.assertEqual(self.by_name["怪味饮料+"]["layer"], "never")
+
+
+if __name__ == "__main__":
+    unittest.main()
