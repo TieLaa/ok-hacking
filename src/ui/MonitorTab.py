@@ -100,7 +100,11 @@ class MonitorActions:
         pass
 
     def set_prep_mode(self, mode):
-        """准备页模式：自动选择 / 半自动 / 预配置。"""
+        """准备页模式：自动选择 / 半自动。"""
+        pass
+
+    def set_buy_player_position(self, enabled):
+        """「购买球员位置」开关：关掉后步行街不买球员位置（落盘配置）。"""
         pass
 
     def toggle_auto_training(self):
@@ -130,11 +134,11 @@ def _render(template: str, data: dict) -> tuple[str, bool]:
 
 
 DEFAULT_LAYOUT = {
-    "version": 8,
+    "version": 9,
     "sections": [
         {"type": "captain", "height": 54,
          "label": "指定队长",
-         "hint": "取消勾选 = 不接开局，只跑已有局",
+         "hint": "勾选 = 开局自动选这个人；不勾 = 沿用游戏恢复的队长",
          "show_auto_training": True,
          "start_text": "开始", "pause_text": "暂停"},
         # 左右分栏（2026-12-12 用户口径）：左列放准备页/赛事按钮 + 当前进度，
@@ -142,8 +146,8 @@ DEFAULT_LAYOUT = {
         {"type": "split", "ratio": [2, 1],
          "left": [
              {"type": "cards", "height": 160, "items": [
-                 {"id": "prep", "title": "准备页模式",
-                  "options": ["自动选择", "半自动", "预配置"]},
+                 {"id": "prep", "title": "准备与扭蛋",
+                  "options": ["自动选择", "半自动"]},
                  {"id": "race", "title": "增强功能", "controls": [
                      {"type": "switch", "label": "自动存图", "action": "auto_save",
                       "tooltip": "训练倍率破纪录（>500% 且超过上一次纪录）时，"
@@ -223,11 +227,28 @@ class _Actions(MonitorActions):
     def set_prep_mode(self, mode):
         self.tab.set_prep_mode(mode)
 
+    def set_buy_player_position(self, enabled):
+        self.tab.set_buy_player_position(enabled)
+
     def toggle_auto_training(self):
         self.tab.toggle_auto_training()
 
     def stop_auto_training(self):
         self.tab.stop_auto_training()
+
+
+def _layout_card_sections(data):
+    """布局里所有 cards section：顶层 cards + split 的左右列。"""
+    out = []
+    for section in data.get("sections") or []:
+        if section.get("type") == "cards":
+            out.append(section)
+        elif section.get("type") == "split":
+            for key in ("left", "right"):
+                for sub in section.get(key) or []:
+                    if sub.get("type") == "cards":
+                        out.append(sub)
+    return out
 
 
 class MonitorTab(CustomTab):
@@ -335,6 +356,8 @@ class MonitorTab(CustomTab):
         v6 → v7：改成左右分栏 —— 左列放准备页/赛事按钮 + 当前进度，
                  右列整列放最近训练；hero 高度 204 → 184（四行排版）。
         v7 → v8：赛事卡补「增强功能」标题（旧布局已到 v7，不会自动拿到新默认值）。
+        v8 → v9：准备页模式删「预配置」，卡片改名「准备与扭蛋」
+                 （模式选项以 `prep.MODES` 为准）。
         其它 section 和手工加的卡片项保留；用户对默认卡片自身的改动会被覆盖。
         """
         if not isinstance(data, dict):
@@ -362,8 +385,8 @@ class MonitorTab(CustomTab):
         cards = next((s for s in sections if s.get("type") == "cards"), None)
         if version < 2 and cards is not None:
             hero = next((s for s in sections if s.get("type") == "hero"), None)
-            new_items = [{"id": "prep", "title": "准备页模式",
-                          "options": ["自动选择", "半自动", "预配置"]}]
+            new_items = [{"id": "prep", "title": "准备与扭蛋",
+                          "options": list(prep.MODES)}]
             for item in cards.get("items") or []:
                 if item.get("id") in ("prep", "risk"):
                     continue
@@ -436,19 +459,18 @@ class MonitorTab(CustomTab):
                 data["sections"] = new_sections
         if version < 8:
             # v7 已经把 cards 收进 split；这里把旧布局的赛事卡补上新默认标题
-            card_sections = []
-            for section in data.get("sections") or []:
-                if section.get("type") == "cards":
-                    card_sections.append(section)
-                elif section.get("type") == "split":
-                    for key in ("left", "right"):
-                        for sub in section.get(key) or []:
-                            if sub.get("type") == "cards":
-                                card_sections.append(sub)
-            for section in card_sections:
+            for section in _layout_card_sections(data):
                 for item in section.get("items") or []:
                     if item.get("id") == "race" and not item.get("title"):
                         item["title"] = "增强功能"
+        if version < 9:
+            # v8 → v9：准备页模式删「预配置」，卡片改名「准备与扭蛋」。
+            # 旧布局 options 里还写着预配置，统一按 prep.MODES 重置。
+            for section in _layout_card_sections(data):
+                for item in section.get("items") or []:
+                    if item.get("id") == "prep":
+                        item["title"] = "准备与扭蛋"
+                        item["options"] = list(prep.MODES)
         data["version"] = DEFAULT_LAYOUT["version"]
         return data, True
 
@@ -610,6 +632,8 @@ class MonitorTab(CustomTab):
             "skill_last": info.get("skill_last") or "",
             # 赛事卡第一行「自动存图」：训练倍率破纪录是否存图（配置键，落盘）
             "auto_save": bool(config.get("自动存图")),
+            # 准备与扭蛋卡：球员位置扭蛋是否购买（与任务配置卡同一个键）
+            "buy_player_position": bool(config.get("扭蛋购买球员位置")),
             # 第二栏的「刷到目标分 / 目标分」是**配置项**（2026-11-09 用户口径：
             # 落盘、启动装载），不再借 `task._score_stop_on` 这个内存开关。
             # 刷分目标由 `TrainingFlowMixin.target_score()` 从这两个键读。
@@ -641,7 +665,8 @@ class MonitorTab(CustomTab):
     def _style_from_config(config: dict) -> str:
         """配置里的「指定流派」；还没选就显示「未选择」。
 
-        2026-11-23 起流派是存储值：选队长时带出，之后不再按队长实时派生。
+        2026-12-13 起流派优先：用户先选流派，队长只决定开局选谁，不再派生流派。
+        老存档没有该键时才由 `config_spec.migrate_saved_config` 按队长补一次。
         """
         explicit = (config.get("指定流派") or "").strip()
         return explicit if explicit in styles.STYLES else styles.UNSET_STYLE
@@ -716,22 +741,15 @@ class MonitorTab(CustomTab):
     # ---------- 操作 ----------
 
     def set_captain(self, name, memory: str = ""):
-        """勾选框/下拉改队长：写回 task.config（Config 会自动存盘）。
+        """勾选框/下拉改队长：只写 `指定队长` / `队长下拉选择`（Config 自动存盘）。
 
-        2026-11-09 用户口径：第二栏的**勾选框 + 下拉菜单都是设置**，落盘、
-        启动装载，所以这里写两个键：
+        2026-12-13 用户口径：**流派优先，队长可选**
+        - 先选择流派；队长下拉只列该流派的角色；
+        - 勾选队长只决定开局选谁，**不改流派**；
+        - 取消勾选只清 `指定队长`，**`指定流派` 保留**；
+        - 队长为空 = 不指定：开局沿用游戏恢复的队长（不回写配置）。
 
-        - `指定队长`：勾着时的队长；取消勾选 = 空串 = 无队长模式（业务只读它）；
-        - `队长下拉选择`：下拉框记忆。勾选框没勾时也记，重启后下拉回到这个人，
-          不会一勾就退回列表第一个。业务不读这个键。
-
-        **换队长时「刷到目标分」的勾选和目标分保留**（用户 2026-11-08 口径）：
-        它们现在是配置键（`刷到目标分` / `目标分`），换队长只改 `指定队长`，
-        下一次 run 按新配置读 —— 不需要再手工重建任何参数。
-
-        改队长会把该队长的流派写进「指定流派」并立即生效；之后用户想换流派
-        就在流派下拉里显式改。取消勾选（name 为空）时流派改回「未指定」，
-        下次开局会要求先选流派（不再去点日历，运行中本局 `_style` 不动）。
+        **换队长时「刷到目标分」的勾选和目标分保留**（用户 2026-11-08 口径）。
         """
         task = self._task()
         if task is None:
@@ -744,49 +762,13 @@ class MonitorTab(CustomTab):
             if value:
                 logger.info(f"监控页：指定队长 → {value}")
             else:
-                logger.info("监控页：取消指定队长 → 清空变量")
+                logger.info("监控页：取消指定队长 → 清空变量（流派保留）")
         if remember and (task.config.get("队长下拉选择") or "") != remember:
             task.config["队长下拉选择"] = remember
-        if not value:
-            # 取消勾选队长 = 无队长模式（接手一局没打完的训练）。
-            # 用户 2026-11-11 口径：「刷到目标分」**保留** —— 勾了就是
-            # 「接手后按训练计划页认出来的队长继续练到分停」，取消队长不能把
-            # 这个设置吃掉；没勾的话本来就跑完这局就停。
-            if task.config.get("刷到目标分"):
-                logger.info("监控页：取消指定队长 → 「刷到目标分」保留"
-                            "（接手后按训练计划页认到的队长生效）")
-                self._notify("已取消指定队长：刷分设置保留，接手后按训练计划页认出的队长继续")
-            # 2026-11-23 用户口径：取消队长 → 流派也回到「未指定」；
-            # 2026-12-11：下次开局会提示去流派下拉选一个（不再点日历）。
-            if (task.config.get("指定流派") or "") != styles.UNSET_STYLE:
-                task.config["指定流派"] = styles.UNSET_STYLE
-                logger.info("监控页：取消指定队长 → 流派改回「未选择」")
-            in_round = (getattr(task, "running", False)
-                        or getattr(task, "paused", False))
-            if not in_round:
-                reset = getattr(task, "reset_style", None)
-                if callable(reset):
-                    try:
-                        reset()
-                    except Exception as e:  # noqa: BLE001
-                        logger.error(f"重置流派失败: {e}")
-        # 2026-11-23：改队长 = 带出该队长的流派（写进「指定流派」），
-        # 之后两个下拉各改各的；用户想换流派就在流派下拉里显式改。
-        if value:
-            sync = getattr(task, "sync_style_for_captain", None)
-            if callable(sync):
-                try:
-                    if not sync(value):
-                        logger.warning(f"监控页：队长「{value}」不在角色表 → "
-                                       f"流派保持不变")
-                except Exception as e:  # noqa: BLE001
-                    logger.error(f"队长流派带出失败: {e}")
-            apply = getattr(task, "apply_style_choice", None)
-            if callable(apply):
-                try:
-                    apply()
-                except Exception as e:  # noqa: BLE001
-                    logger.error(f"流派立即生效失败: {e}")
+        if not value and task.config.get("刷到目标分"):
+            logger.info("监控页：取消指定队长 → 「刷到目标分」保留"
+                        "（开局用游戏恢复的队长读评分）")
+            self._notify("已取消指定队长：刷分设置保留，开局沿用游戏恢复的队长")
         self._update_data()
 
     def set_style(self, name):
@@ -820,9 +802,12 @@ class MonitorTab(CustomTab):
         显示哪些分组由 `CAPTAIN_DROPDOWN_STYLES` 决定（用户 2026-11-08：
         先只保留训练流 / 扭蛋流，商店流 / 小游戏流先隐藏）。
 
-        `captain` = 配置里当前的队长名：它那一组**不管隐藏与否都要在**——
+        `captain` = 配置里当前勾选的队长名：它那一组**不管隐藏与否都要在**——
         下拉里没有这个人，`_sync_captain` 就回填不到，勾选框一勾
         就会退回「第一个训练流角色」，把正在跑的队长悄悄换掉。
+
+        2026-12-13：只给**已勾的队长**补回隐藏分组，不再因「队长下拉选择」
+        记忆补回 —— 否则选商店流/小游戏流时，隐藏两名流派的队长又冒出来。
         """
         try:
             from src.tasks.training import roster
@@ -893,9 +878,9 @@ class MonitorTab(CustomTab):
         **先勾后填也允许**：目标分可以之后填 —— 输入框一填数字
         （editingFinished）就写 `目标分`（set_score_target）。
 
-        - 勾上：有队长 → 下次开局就按这个队长刷分；
-          没队长（接手模式）→ 允许先勾，训练计划页认出队长后由
-          `flow.adopt_calendar_captain` 写回队长再生效。
+        - 勾上：有队长 → 下次开局按这个队长刷分；
+          没队长 → 开局沿用游戏恢复的队长，按他的训练评分刷分
+          （只识别，不回写 `指定队长`）。
         - 取消勾选：`刷到目标分=False`，一局结束判定时读到就停
           （本局跑完，不再开新局）。
 
@@ -917,14 +902,11 @@ class MonitorTab(CustomTab):
         captain = (task.config.get("指定队长") or "").strip()
         target = self._read_target(task)
         if not captain:
-            # 接手模式（不指定队长 = 接着跑一局没打完的训练）：
-            # 允许先勾，等局内训练计划页认出队长后由 `adopt_calendar_captain` 写回。
             if target and int(task.config.get("目标分") or 0) != target:
                 task.config["目标分"] = target
             task.config["刷到目标分"] = True
-            logger.info("监控页：刷到目标分 → 开（接手模式：等训练计划页认出队长后生效）")
-            self._notify("已开启「刷到目标分」：接手局跑起来、"
-                         "训练计划页认出队长后自动按他刷分")
+            logger.info("监控页：刷到目标分 → 开（未指定队长：开局用游戏恢复的队长读评分）")
+            self._notify("已开启「刷到目标分」：开局沿用游戏恢复的队长，按他的训练评分刷到停")
             self._update_data()
             return
         if target and int(task.config.get("目标分") or 0) != target:
@@ -1021,6 +1003,24 @@ class MonitorTab(CustomTab):
         task.config[prep.KEY] = mode
         logger.info(f"监控页：准备页模式 → {mode}（设置已保存）")
         self._notify(f"准备页模式：{mode}")
+        self._update_data()
+
+    def set_buy_player_position(self, enabled):
+        """监控页「购买球员位置」：写配置键 `扭蛋购买球员位置`（落盘，重启保留）。
+
+        与任务配置卡里的同名开关是同一个键，关掉后步行街两种模式都不买
+        「球员位置」，也不为它留 120（判据在 `places/street.gacha_targets`）。
+        """
+        task = self._task()
+        if task is None:
+            logger.warning("监控页：没有找到训练任务，「购买球员位置」未保存")
+            return
+        enabled = bool(enabled)
+        if bool(task.config.get("扭蛋购买球员位置")) == enabled:
+            return
+        task.config["扭蛋购买球员位置"] = enabled
+        logger.info(f"监控页：购买球员位置 → {'开' if enabled else '关'}（设置已保存）")
+        self._notify(f"球员位置扭蛋：{'开' if enabled else '关'}")
         self._update_data()
 
     def set_auto_save(self, enabled):

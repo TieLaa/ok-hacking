@@ -47,8 +47,25 @@ def _load():
 
 
 def lookup(name):
-    """按角色名查 `{position, preferred, style, rarity}`；查不到返回 `{}`。"""
-    return all_rows().get((name or "").strip(), {})
+    """按角色名查 `{position, preferred, style, rarity}`；查不到返回 `{}`。
+
+    2026-12-13：和 `position_of` 同口径 —— 带稀有度前缀、间隔点被 OCR 吃掉
+    也算同一个角色。运行期 `_style_name` 是 OCR 原文（可能带 `SSR `），
+    不兼容匹配会让商店/选科拿不到位置。
+    """
+    text = (name or "").strip()
+    if not text:
+        return {}
+    rows = all_rows()
+    row = rows.get(text)
+    if row:
+        return row
+    from src.tasks.ui import labels
+
+    for known, info in rows.items():
+        if labels.name_matches(known, text):
+            return info
+    return {}
 
 
 def all_rows():

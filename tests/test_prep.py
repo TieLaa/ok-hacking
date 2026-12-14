@@ -59,18 +59,11 @@ class PrepDecisionTest(unittest.TestCase):
                 self.decide(prep.MODE_SEMI, round_no=round_no, empty=(True,)),
                 "wait")
 
-    # ---------- 预配置（阶段 1 占位） ----------
-    def test_preset_placeholder_behaves_like_auto(self):
-        self.assertEqual(self.decide(prep.MODE_PRESET, round_no=1, empty=(True,)), "auto")
-        self.assertEqual(self.decide(prep.MODE_PRESET, round_no=2, empty=(True,)), "auto")
-        self.assertEqual(self.decide(prep.MODE_PRESET, round_no=2, empty=(False,)), "next")
-
     # ---------- MCP 覆盖 ----------
     def test_mcp_never_waits(self):
         self.assertEqual(self.decide(prep.MODE_SEMI, empty=(True,), mcp=True), "auto")
         self.assertEqual(self.decide(prep.MODE_SEMI, empty=(False,), mcp=True), "next")
         self.assertEqual(self.decide(prep.MODE_SEMI, empty=None, mcp=True), "auto")
-        self.assertEqual(self.decide(prep.MODE_PRESET, empty=(True,), mcp=True), "auto")
 
     # ---------- 配置兜底 ----------
     def test_unknown_mode_falls_back_to_auto(self):
@@ -79,6 +72,8 @@ class PrepDecisionTest(unittest.TestCase):
 
     def test_legacy_alias(self):
         self.assertEqual(prep.mode(FakeTask("全自动")), prep.MODE_AUTO)
+        # 2026-12-14：预配置模式删除，老存档里的值回落到自动选择。
+        self.assertEqual(prep.mode(FakeTask("预配置")), prep.MODE_AUTO)
 
 
 class PrepActionTask(EntryHandlers):

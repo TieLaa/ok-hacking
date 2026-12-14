@@ -15,7 +15,9 @@ from types import SimpleNamespace
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
+from src.tasks.training import config_spec  # noqa: E402
 from src.tasks.training.places.shop import ShopPlace  # noqa: E402
+from src.tasks.training.places.street import StreetPlace  # noqa: E402
 
 POLICY = "红包→彩→金→紫"
 
@@ -24,13 +26,18 @@ def item(name, price, quality="金", y=300):
     return {"name": name, "price": price, "quality": quality, "y": y}
 
 
-class ShopTask(ShopPlace):
-    """只实现 `pick_shop_item` 需要的最小环境（不启动游戏、不 OCR）。"""
+class ShopTask(ShopPlace, StreetPlace):
+    """只实现 `pick_shop_item` 需要的最小环境（不启动游戏、不 OCR）。
+
+    2026-12-14：商店的 120 储备改为读 `gacha_targets()` / `top_gacha_got()`
+    （「笔记继承 / 球员位置」开关），所以夹具也要带上 StreetPlace 和
+    **真实的 default_config**（和生产一样）。
+    """
 
     def __init__(self, style="训练流", day=(8, "一")):
         self._style = style
         self._day = SimpleNamespace(date=day)
-        self.config = {}
+        self.config = config_spec.build_default_config()
         self.logs = []
 
     @property
@@ -152,6 +159,31 @@ class ShopDecisionBaseline(unittest.TestCase):
     def test_floor_does_not_block_free_items(self):
         self.assertEqual(self.pick([item("赠品", 0, "蓝")], money=30, week=6),
                          "赠品")
+
+    def test_floor_kept_until_both_targets_got(self):
+        # 只拿到笔记继承：球员位置还没到手（开关默认开）→ 仍要留 120
+        task = ShopTask(day=(6, "一"))
+        task._top_gacha_got = {"笔记继承"}
+        pick, _reason = task.pick_shop_item(
+            [item("投射秘籍", 60)], 149, POLICY)
+        self.assertIsNone(pick)
+
+    def test_floor_dropped_after_both_targets_got(self):
+        # 两张都到手 → 最后一天之前也不再留 120
+        task = ShopTask(day=(6, "一"))
+        task._top_gacha_got = {"笔记继承", "球员位置"}
+        pick, _reason = task.pick_shop_item(
+            [item("投射秘籍", 60)], 149, POLICY)
+        self.assertEqual(pick["name"], "投射秘籍")
+
+    def test_floor_only_note_when_player_position_off(self):
+        # 关闭球员位置：笔记继承到手就放开，不用等球员位置
+        task = ShopTask(day=(6, "一"))
+        task.config["扭蛋购买球员位置"] = False
+        task._top_gacha_got = {"笔记继承"}
+        pick, _reason = task.pick_shop_item(
+            [item("投射秘籍", 60)], 149, POLICY)
+        self.assertEqual(pick["name"], "投射秘籍")
 
     def test_floor_is_strategy_param(self):
         from src.tasks.training import params

@@ -164,6 +164,7 @@ class TrainingFlowMixin:
         while True:
             runs += 1
             self._round_no = runs        # 局ID 里的「第N局」
+            self.normalize_captain_style()
             self._run_captain = self.configured_captain()   # 本局开局时的队长
             if not self.run_one_round():
                 return False
@@ -267,7 +268,7 @@ class TrainingFlowMixin:
             self._gate_interaction = interaction      # 退出时按这个引用摘掉（见 run）
         # 2026-12-11 用户口径：流派只在监控页/配置里定，不再回训练室点日历。
         #   0. 监控页选了「指定流派」→ 直接用它；
-        #   A. 否则配置了「指定队长」→ 查表定流派；
+        #   A. 流派为空、但配置了「指定队长」→ 查表定流派（老存档/MCP 兼容）；
         #   B. 两者都没有 → **提示并停止**，让用户在监控页选流派后再开始。
         # 认不出就静默兜底「训练流」会让扭蛋流跑成训练流（2026-11-01 事故），
         # 所以这里不保底，也不去猜。
@@ -277,12 +278,6 @@ class TrainingFlowMixin:
                 "未指定流派：请在监控页选择流派（或指定队长）后再开始",
                 notify=True)
             return False
-        if (self.configured_style() and self.config.get("刷到目标分")
-                and not self.configured_captain()):
-            # 明确流派但没有指定队长 → 没有位置读评分。提前说清楚，
-            # 别让用户以为「勾了刷分却只跑一局」是 bug。
-            self.log_warning("已指定流派但没有指定队长：没有位置读不了评分 → "
-                             "本次只跑一局（刷到目标分需要勾选队长）", notify=True)
         # 运行期状态每次开局都要清（2026-10-29 实机：连开第二把时任务秒退，
         # 因为 _register_stage 还停在上次的 "back"，run() 的终点判据立刻命中）
         self.reset_run_state()
@@ -576,35 +571,6 @@ class TrainingFlowMixin:
         except (TypeError, ValueError):
             return 0
 
-    def adopt_calendar_captain(self, name):
-        """接手局认出队长 → 勾了「刷到目标分」时记下队长。
-
-        用户 2026-11-11 口径：不指定队长 = 接手一局没打完的训练；
-        勾了「刷到目标分」就应该接到这个人身上继续练到分停。
-        两个认识名字的地方都调这里：
-
-        - 日历：`handlers/training.handle_training_plan`（游戏每天自动弹的训练计划页）；
-        - 选队长页：`handlers/entry.handle_captain`（游戏恢复的上次队长）。
-
-        - 只在**接管模式**（配置里没有队长）生效 —— 用户自己指定过队长时
-          这里不抢（`handle_captain` 走自己的筛选流程）；
-        - 只在**勾了刷到目标分**时写配置 —— 没勾就跑完当前这局结束，
-          没必要把「不指定队长」变成「指定队长」（下次还想接手）。
-        """
-        name = (name or "").strip()
-        if not name:
-            return False
-        if (self.config.get("指定队长") or "").strip():
-            return False
-        if not self.config.get("刷到目标分"):
-            return False
-        self.config["指定队长"] = name
-        self.config["队长下拉选择"] = name
-        target = int(self.config.get("目标分") or 0)
-        self.log_info(f"接手局：认出队长「{name}」→ 已写入指定队长，"
-                      f"随后练到 {target} 分（未填则一直练）", notify=True)
-        return True
-
     def note_run_score(self, texts):
         """在「恭喜获得 / 训练奖励」页读**这一局要判定的球员评分**（每局只记第一次）。
 
@@ -614,7 +580,7 @@ class TrainingFlowMixin:
         """
         if getattr(self, "_run_score", None) is not None:
             return self._run_score
-        captain = self.configured_captain()
+        captain = self.effective_captain()
         if not captain:
             return None
         ratings = self.read_squad_ratings(texts)
@@ -645,22 +611,25 @@ class TrainingFlowMixin:
             return False
         target = self.target_score() or 0
         self._run_target = target
-        captain = self.configured_captain()
+        configured = self.configured_captain()
+        captain = self.effective_captain()
         score = getattr(self, "_run_score", None)
         results.record(self, score)
         if score is None:
-            self.log_warning(f"整局都没读到队长「{captain or '接手局'}」的评分 → 本局按未达标算")
+            self.log_warning(f"整局都没读到队长「{captain or '未识别'}」的评分 → 本局按未达标算")
         if target and score is not None and score >= target:
             self.log_info(f"第 {self._round_no} 局收账：{captain} 评分 {score}"
                           f" / 目标 {target} → 达标", notify=True)
             self.log_info(f"已刷到目标分 {target} → 提前终止", notify=True)
             return False
-        if not captain:
+        if not configured:
             if getattr(self, "_run_captain", ""):
                 self.log_info("「指定队长」已取消 → 跑完这局就停，不再开新局", notify=True)
                 return False
-            # 接手一局进行中的训练（没经过选队长页）：下一局再去认出游戏恢复的队长。
-            self.log_info("还没有指定队长 → 再开一局，下一局在选队长页认队长", notify=True)
+            # 没指定队长：游戏恢复上一次的选择，下一局开局会重新识别实际队长
+            # （只写运行期 `_style_name`，不回写 `指定队长`）。
+            self.log_info(f"未指定队长 → 沿用本局队长「{captain or '未识别'}」再开一局",
+                          notify=True)
         else:
             self.log_info(f"第 {self._round_no} 局收账：{captain} 评分 {score}"
                           f" / 目标 {target or '未填（一直练）'} → 未达标，再练一局", notify=True)
@@ -668,19 +637,12 @@ class TrainingFlowMixin:
         return True
 
     def prepare_next_round(self):
-        """下一局前清流派与运行期状态；队长只认配置（界面改了从下一局生效）。"""
-        previous = getattr(self, "_style_name", None) or ""
+        """下一局前清流派与运行期状态；流派只认配置，队长只决定开局选谁。"""
         self.reset_style()
-        # 换队长的流派由下一局开头的 `resolve_style_by_config()` 直接用配置定；
-        # 2026-11-23：真的换了队长才带出新流派，同一个人再练不顶掉用户手改的值。
         captain = self.configured_captain()
-        if captain and captain != previous:
-            if not self.sync_style_for_captain(captain):
-                self.log_warning(f"队长「{captain}」不在角色表 → 流派保持"
-                                 f"「{self.config.get('指定流派') or '未选择'}」")
         self._run_score = None
         self.reset_run_state()                 # 含 _register_stage / 卡死计数 / 六维快照
-        self.log_info(f"下一局 → {captain or '（接手）'}"
+        self.log_info(f"下一局 → {captain or '（沿用游戏队长）'}"
                       f"｜目标 {getattr(self, '_run_target', 0) or '未填'} → 回大厅开新局",
                       notify=True)
 
@@ -1235,8 +1197,9 @@ class TrainingFlowMixin:
 
     @property
     def style(self):
-        """当前流派 —— 选队长时带出并存进「指定流派」，监控页可随时改。
+        """当前流派 —— 先选流派并存进「指定流派」，监控页可随时改。
 
+        2026-12-13：队长只决定开局选谁，不改流派。
         快速接手流程：进训练时既没有流派也没有队长 → 不再点日历，
         开局直接提示去监控页选流派（2026-12-11 用户口径）。
         还没定下来时仍按「训练流」兜底（只作为异常路径的默认值）。
@@ -1265,6 +1228,7 @@ class TrainingFlowMixin:
         self.reset_style()
         self._style_name = name
         if self.resolve_style_by_config():
+            self.normalize_captain_style()
             return True
         self._abort_reason = "流派未选择：请在监控页选择流派（或指定队长）"
         self.log_error(f"{self._abort_reason} → 停止本局", notify=True)
@@ -1273,6 +1237,32 @@ class TrainingFlowMixin:
     def configured_captain(self):
         """本次 run 的「指定队长」：只读界面配置，绝不写回（用户 2026-11-07 口径）。"""
         return (self.config.get("指定队长") or "").strip()
+
+    def effective_captain(self):
+        """这一局实际用的队长：指定队长优先，没有就用本局识别到的。
+
+        不指定队长时，选队长页/日历读到的名字只写 `_style_name`（运行期），
+        不回写 `指定队长` —— 配置里始终是「没指定」，但位置/评分照常可用。
+        """
+        return self.configured_captain() or (getattr(self, "_style_name", "") or "").strip()
+
+    def normalize_captain_style(self):
+        """流派有值、指定队长属于别的流派 → 清掉指定队长并告警。
+
+        这是唯一的「流派-队长不一致」归口：界面负责即时清，MCP / 手改配置 /
+        老存档都在这里兜底。只清 `指定队长`，不动 `指定流派`。
+        """
+        style = self.configured_style()
+        name = self.configured_captain()
+        if not style or not name:
+            return False
+        other = self.style_for_name(name)
+        if not other or other == style:
+            return False
+        self.config["指定队长"] = ""
+        self.log_warning(f"指定流派「{style}」与队长「{name}」（{other}）不一致"
+                         f" → 已取消指定队长", notify=True)
+        return True
 
     def apply_configured_captain(self):
         """「指定流派」/ 选中的队长 → 定流派，**不点日历**。

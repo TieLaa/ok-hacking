@@ -556,9 +556,11 @@ class ShopPlace:
                 return None, "第 7 周不买牛奶/精力，关店"
 
         # 余额（2026-11-15 用户口径）：**最后一天之前**买完要剩 120，
-        # 保证出行日还买得起步行街那两张「笔记继承 / 球员位置」。
-        # 不限定流派 —— 训练流商店上新最频繁，以前每次上新都会把钱花光。
-        floor = 0 if (final_match or late_no_reserve) else int(
+        # 保证出行日还买得起步行街的目标卡（笔记继承 / 球员位置）。
+        # 2026-12-14：只看**启用中**的目标卡是否都到手 —— 关掉球员位置后，
+        # 笔记继承到手就不再挡商店消费；两张都开时仍要两张齐。
+        floor = 0 if (final_match or late_no_reserve
+                      or set(self.gacha_targets()) <= self.top_gacha_got()) else int(
             params.shop.keep_money_before_last_day)
         budget = None if money is None else money - floor
         affordable = [i for i in kept

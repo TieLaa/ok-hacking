@@ -261,6 +261,12 @@ class TrainingHandlers:
         # 2026-10-30：每到新一天/新一周游戏都会自己弹这页。流派一旦定了就不再解析，
         # 只把日历关掉（用户口径：流派非空就不用一直看，又不会变）。
         if self.style_known:
+            # 没指定队长时，顺手把日历上的实际队长记到运行期（只识别、不回写），
+            # 位置/评分才有名字可用。
+            if not self.configured_captain():
+                name = self.read_plan_captain(texts)
+                if name and self.style_for_name(name):
+                    self._style_name = name
             self.exit_page(after_sleep=0.8)
             self.log_debug(f"日历：流派已定（{self.style}）→ 直接关掉")
             return True
@@ -268,9 +274,6 @@ class TrainingHandlers:
         style = self.style_for_name(name) if name else None
         if style:
             self.remember_style(style, name)
-            # 接手 + 勾了「刷到目标分」：写回指定队长并补建队列
-            # （flow.adopt_calendar_captain）
-            self.adopt_calendar_captain(name)
             self.log_info(f"训练计划：队长「{name}」→ 流派「{style}」", notify=True)
         elif name:
             # 名字看着像人名但角色表里没有（SR/R 卡没收录 / OCR 认错）：
@@ -679,7 +682,7 @@ class TrainingHandlers:
 
         # 属性取向（用户 2026-11-13）：位置优先属性乘最终分 ×1.1（2026-11-16），
         # 缺口不足阈值排除，过减半门槛打 0.5 折。阈值从配置读。
-        info = roster.lookup(self.configured_captain())
+        info = roster.lookup(self.effective_captain())
         priority = attributes.priority_attrs(info.get("position"))
         soft_cap = int(params.attributes.soft_cap)
         gap_limit = int(params.attributes.gap_limit)

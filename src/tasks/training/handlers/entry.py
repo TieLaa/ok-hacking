@@ -213,7 +213,7 @@ class EntryHandlers:
         游戏会恢复上次选的队长，反复跑同一队长时名字早就在那儿了，直接下一步
         比重开筛选省 4 次点击；不是目标才去开筛选。
 
-        没有指定队长（接手 / 半自动）：底部有名字就沿用并记成本局队长，
+        没有指定队长：底部有名字就沿用并记成本局队长（只写运行期），
         没有名字才点第一张卡兜底（用户 2026-12-10 口径）。
         """
         # 必须**整词**：`match_text` 的「整段拼接」兜底会把训练日主界面里的
@@ -265,9 +265,10 @@ class EntryHandlers:
 
         current = self.read_captain_name(texts)
         if current:
-            # 游戏恢复的上次队长就是本局队长：能查表才写进队列（OCR 垃圾不污染配置）
+            # 游戏恢复的上次队长就是本局队长：只记运行期（报告/评分用），
+            # 不回写「指定队长」——配置里始终是「没指定」。
             if self.style_for_name(current):
-                self.adopt_calendar_captain(current)
+                self._style_name = current
             self.log_info(f"选队长：沿用「{current}」→ 下一步")
         else:
             self.flow_click("captain_card", after_sleep=0.5)
@@ -275,7 +276,7 @@ class EntryHandlers:
             # 点完卡底部才显示名字，再读一次才能记成本局队长（选完按钮会移动）
             current = self.read_captain_name(self._ocr_region())
             if current and self.style_for_name(current):
-                self.adopt_calendar_captain(current)
+                self._style_name = current
         ok = self.click_button_and_expect("next", ("选择队友",), timeout=8)
         self.log_info("进入选择队友" if ok else "点「下一步」没反应")
         return True
@@ -661,7 +662,11 @@ class EntryHandlers:
             self.flow_click("confirm_start", after_sleep=0.8)
         # 新的一局：队长可能换了 —— 明确流派/配置队长就按它写流派，否则保持未定
         # （2026-12-11：不再去点日历，开局检查会提示用户去监控页选流派）
+        # 无指定队长时，选队长页读到的实际队长只存在 `_style_name`；
+        # reset_style 会清掉它，这里先保存再还原。
+        run_captain = getattr(self, "_style_name", None)
         self.reset_style()
+        self._style_name = run_captain
         # 配置的流派与队长无关，永远套用；没有流派时才按配置队长查一次表，
         # 选的是别的卡（配置队长不在池子里）就保持未定。
         if (getattr(self, "_captain_matched_config", False)

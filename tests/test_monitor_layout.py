@@ -122,6 +122,23 @@ class MonitorLayoutMigration(unittest.TestCase):
         self.assertEqual(hero["height"], 184)
         self.assertNotIn("stats", hero)
 
+    def test_v8_drops_preset_mode(self):
+        """v8 → v9：准备页模式删「预配置」，卡片改名「准备与扭蛋」。"""
+        layout = copy.deepcopy(DEFAULT_LAYOUT)
+        layout["version"] = 8
+        prep_card = next(i for i in _side_cards(layout, "left")["items"]
+                         if i["id"] == "prep")
+        prep_card["title"] = "准备页模式"
+        prep_card["options"] = ["自动选择", "半自动", "预配置"]
+
+        data, changed = MonitorTab._migrate_layout(layout)
+
+        self.assertTrue(changed)
+        migrated = next(i for i in _side_cards(data, "left")["items"]
+                        if i["id"] == "prep")
+        self.assertEqual(migrated["title"], "准备与扭蛋")
+        self.assertEqual(migrated["options"], ["自动选择", "半自动"])
+
     def test_current_version_untouched(self):
         """已经是当前版本：原样返回，不重写文件。"""
         layout = copy.deepcopy(DEFAULT_LAYOUT)

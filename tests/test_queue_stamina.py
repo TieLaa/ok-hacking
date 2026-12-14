@@ -21,7 +21,7 @@ sys.path.insert(0, ROOT)
 
 from ok.feature.Box import Box  # noqa: E402
 from tools.check_handlers import DryRunTask  # noqa: E402
-from src.tasks.training.roster import position_of  # noqa: E402
+from src.tasks.training.roster import lookup, position_of  # noqa: E402
 from src.tasks.training.handlers.stamina import pick_stamina_bottle  # noqa: E402
 
 
@@ -94,6 +94,11 @@ class CaptainPosition(unittest.TestCase):
         self.assertEqual(position_of("SR-近江奏"), "分卫")
         self.assertEqual(position_of("亚理纱贾斯敏"), "中锋")     # 间隔点被吃掉
         self.assertIsNone(position_of("查无此人"))
+
+    def test_lookup_accepts_runtime_ocr_name(self):
+        """运行期 `_style_name` 可能是「SSR 闪堂电」这种 OCR 原文。"""
+        self.assertEqual(lookup("SSR 闪堂电").get("position"), "分卫")
+        self.assertEqual(lookup("亚理纱贾斯敏").get("position"), "中锋")
 
 
 class StaminaBottleChoice(unittest.TestCase):

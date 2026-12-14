@@ -3248,7 +3248,8 @@ class CaptainFilterFlow(unittest.TestCase):
         self.assertTrue(task.handle_captain(texts))
         self.assertEqual([a for a in task.actions if a[0] == "click"], [])
         self.assertTrue(any(a[0] == "click_and_expect" for a in task.actions))
-        self.assertIn("闪堂电", task.config["指定队长"])
+        self.assertEqual(task.config["指定队长"], "")   # 只记运行期，不回写配置
+        self.assertIn("闪堂电", task._style_name)
         self.assertTrue(task.config["刷到目标分"])
 
     def test_no_captain_empty_picks_first_card_then_next(self):
@@ -6149,6 +6150,23 @@ class GachaProbeRules(unittest.TestCase):
         plan = task.weekend_plan("星期六", task.weekend_state(), texts)
         self.assertNotIn("步行街", [s.place for s in plan])
 
+    def test_probe_stops_after_note_when_player_position_off(self):
+        """2026-12-14：关闭球员位置后，笔记继承到手就不再探卡池。"""
+        texts = self._map("星期六", stamina=110)
+        task = self._task("训练流", texts)
+        task.config["扭蛋购买球员位置"] = False
+        task.top_gacha_got().add("笔记继承")
+        plan = task.weekend_plan("星期六", task.weekend_state(), texts)
+        self.assertNotIn("步行街", [s.place for s in plan])
+
+    def test_probe_continues_for_player_position_when_open(self):
+        """开关打开时只拿到笔记继承仍要探（对照）。"""
+        texts = self._map("星期六", stamina=110)
+        task = self._task("训练流", texts)
+        task.top_gacha_got().add("笔记继承")
+        plan = task.weekend_plan("星期六", task.weekend_state(), texts)
+        self.assertEqual(plan[0], WeekendStep("步行街", False, True))
+
     def test_handle_weekend_clicks_street_with_probe_step(self):
         texts = self._map("星期六", stamina=110)
         task = self._task("训练流", texts)
@@ -6387,6 +6405,29 @@ class GachaTopCardRules(unittest.TestCase):
             cards, stamina=100, stamina_max=130, money=130, week=6)
         self.assertEqual(best["name"], "笔记继承")
 
+    # ---------- 「球员位置」独立开关（2026-12-14） ----------
+
+    def test_player_position_off_not_bought_in_any_mode(self):
+        """关掉后探卡池和正常模式都不买「球员位置」。"""
+        task = FakeTask([], config={"扭蛋购买球员位置": False})
+        for allow_others in (False, True):
+            cards = [self._card("球员位置", effect="增加一个比赛位置")]
+            best, detail, _ = task.gacha_candidates(
+                cards, stamina=100, stamina_max=130, money=500, week=6,
+                allow_others=allow_others)
+            self.assertIsNone(best)
+            self.assertIn("开关关闭", detail)
+
+    def test_player_position_off_reserve_drops_after_note(self):
+        """关闭后 120 只为笔记继承留：它到手就能花光。"""
+        task = FakeTask([], config={"扭蛋购买球员位置": False})
+        task._top_gacha_got = {"笔记继承"}
+        cards = [self._card("运控增加+++", price=120)]
+        best, _detail, _ = task.gacha_candidates(
+            cards, stamina=100, stamina_max=130, money=150, week=6,
+            allow_others=False)
+        self.assertEqual(best["name"], "运控增加+++")
+
 
 class StylePlanRules(unittest.TestCase):
     """流派识别 + 按「星期+流派」排行程（用户 2026-10-29 口径）。"""
@@ -6498,6 +6539,15 @@ class StylePlanRules(unittest.TestCase):
         self.assertEqual(task.actions[-1][0], "click")
         self.assertGreaterEqual(task.actions[-1][1], int(task.width * 0.94))
 
+    def test_calendar_records_captain_without_config(self):
+        """流派已定但没指定队长：日历上的队长只记运行期，不回写配置。"""
+        task = FakeTask(list(self.CALENDAR),
+                        config={"指定流派": "训练流", "指定队长": ""})
+        task._style = "训练流"
+        self.assertTrue(task.handle_training_plan(task._texts))
+        self.assertEqual(task._style_name, "望月")
+        self.assertEqual(task.config["指定队长"], "")
+
     def test_calendar_page_closed_even_when_name_unknown(self):
         """名字认成乱码也要关日历（否则整页挡住训练日，天天卡这里）。"""
         texts = [box(184, 74, "NITAVNIN", 158, 91),
@@ -6537,6 +6587,15 @@ class StylePlanRules(unittest.TestCase):
         self.assertTrue(task.handle_confirm_team(texts))
         self.assertIsNone(task._style)
         self.assertEqual(task.style, "训练流")      # 还没认出来时的兜底
+
+    def test_start_training_keeps_run_captain_name(self):
+        """没有指定队长时，选队长页识别到的实际队长不能在这一步被清掉。"""
+        texts = [box(700, 100, "确认编队", 300, 50),
+                 box(900, 800, "开始训练", 240, 60)]
+        task = FakeTask(texts, config={"指定流派": "训练流", "指定队长": ""})
+        task._style_name = "真崎辉世"
+        self.assertTrue(task.handle_confirm_team(texts))
+        self.assertEqual(task._style_name, "真崎辉世")
 
     # ---------- 周四休息阈值 ----------
 
@@ -10365,6 +10424,18 @@ class StyleResolution(unittest.TestCase):
         self.assertEqual(task.style, "商店流")
         self.assertIsNone(task._style_name)
 
+    def test_mismatched_captain_is_cleared(self):
+        """流派与队长不属于同一流派 → 清掉队长，流派保留。"""
+        task = self._task({"指定队长": "野上泷", "指定流派": "训练流"})
+        self.assertTrue(task.normalize_captain_style())
+        self.assertEqual(task.config["指定队长"], "")
+        self.assertEqual(task.config["指定流派"], "训练流")
+
+    def test_matching_captain_is_kept(self):
+        task = self._task({"指定队长": "野上泷", "指定流派": "扭蛋流"})
+        self.assertFalse(task.normalize_captain_style())
+        self.assertEqual(task.config["指定队长"], "野上泷")
+
     def test_style_change_applies_immediately(self):
         """运行中改流派 → 立即换（用户 2026-11-23 口径）。"""
         task = self._task({"指定队长": "真崎辉世", "指定流派": ""})
@@ -10388,10 +10459,7 @@ class StyleResolution(unittest.TestCase):
         self.assertFalse(task.style_known)
 
 class NextRoundStyleSync(unittest.TestCase):
-    """下一局带流派：只在**真的换了人**时带出新流派（2026-11-23）。
-
-    同一个队长再练一局也会走 `prepare_next_round`，不能把用户手改的流派顶掉。
-    """
+    """下一局流派只认配置：换队长不再带出新流派（2026-12-13）。"""
 
     def _task(self):
         task = FakeTask([])
@@ -10401,53 +10469,35 @@ class NextRoundStyleSync(unittest.TestCase):
         task._style_name = "真崎辉世"
         return task
 
-    def test_same_captain_keeps_manual_style(self):
-        task = self._task()
-        task.prepare_next_round()
-        self.assertEqual(task.config["指定流派"], "商店流")
-
-    def test_new_captain_brings_out_style(self):
+    def test_captain_change_keeps_manual_style(self):
         task = self._task()
         task.config["指定队长"] = "野上泷"
         task.prepare_next_round()
-        self.assertEqual(task.config["指定流派"], "扭蛋流")
+        self.assertEqual(task.config["指定流派"], "商店流")
+
+    def test_no_captain_keeps_style(self):
+        task = self._task()
+        task.config["指定队长"] = ""
+        task.prepare_next_round()
+        self.assertEqual(task.config["指定流派"], "商店流")
 
 
 class MonitorCaptainLogic(unittest.TestCase):
-    """监控页「指定队长」勾选框 = 队长的唯一来源（用户 2026-11-01 口径）。
+    """监控页「先流派、后队长」：队长只决定开局选谁（2026-12-13）。
 
-    三条坑：
-    1. 勾选框**默认是勾上的** → 用户一进页面就等于「指定了一个队长」，
-       而下拉第 0 项是「── 训练流 ──」分组标题 → 流派被写成训练流。
-    2. 2026-11-23 起队长和流派分开：改队长只负责**带出该队长的流派**（写配置），
-       取消队长不再清流派（流派是独立存储值）。
-    3. 运行中改队长也立即带出新流派（用户 2026-11-23 口径：只做显式改动）。
+    - 勾选队长不改「指定流派」；
+    - 取消队长也不清「指定流派」；
+    - 运行中取消队长同样只改配置，本局 `_style` 不动。
     """
 
     def _tab(self, captain=""):
         from src.ui.MonitorTab import MonitorTab
 
         class _FakeTask:
-            STYLES = {"野上泷": "扭蛋流", "真崎辉世": "训练流"}
-
             def __init__(self):
                 self.config = {"指定队长": captain}
                 self.enabled = False
                 self.running = False
-                self.reset_calls = 0
-
-            def reset_style(self):
-                self.reset_calls += 1
-
-            def sync_style_for_captain(self, name):
-                style = self.STYLES.get(name)
-                if not style:
-                    return False
-                self.config["指定流派"] = style
-                return True
-
-            def apply_style_choice(self):
-                self.reset_calls += 1
 
             def enable(self):
                 self.enabled = True
@@ -10464,35 +10514,29 @@ class MonitorCaptainLogic(unittest.TestCase):
         tab._update_data = lambda: None
         return tab, task
 
-    def test_uncheck_clears_style(self):
-        """取消队长 = 接手模式：流派也回到「未选择」（用户 2026-11-23 口径）。"""
-        from src.tasks.training.strategy import styles
-
+    def test_uncheck_keeps_style(self):
+        """取消队长只清 `指定队长`，流派保留。"""
         tab, task = self._tab("野上泷")
         task.config["指定流派"] = "扭蛋流"
         tab.set_captain("")
         self.assertEqual(task.config["指定队长"], "")
-        self.assertEqual(task.config["指定流派"], styles.UNSET_STYLE)
-        self.assertEqual(task.reset_calls, 1)     # 空闲：运行期流派也清
+        self.assertEqual(task.config["指定流派"], "扭蛋流")
 
-    def test_select_captain_brings_out_style(self):
-        """改队长 = 带出该队长的流派（写配置 + 立即生效）。"""
+    def test_select_captain_keeps_style(self):
+        """勾选/换队长不改流派。"""
         tab, task = self._tab("")
+        task.config["指定流派"] = "商店流"
         tab.set_captain("真崎辉世")
         self.assertEqual(task.config["指定队长"], "真崎辉世")
-        self.assertEqual(task.config["指定流派"], "训练流")
-        self.assertEqual(task.reset_calls, 1)
+        self.assertEqual(task.config["指定流派"], "商店流")
 
-    def test_paused_uncheck_keeps_running_style(self):
-        """暂停中取消队长：同样只改配置，本局 `_style` 不清。"""
-        from src.tasks.training.strategy import styles
-
+    def test_paused_uncheck_keeps_style(self):
+        """暂停中取消队长：配置流派同样保留。"""
         tab, task = self._tab("野上泷")
         task.paused = True
         task.config["指定流派"] = "扭蛋流"
         tab.set_captain("")
-        self.assertEqual(task.config["指定流派"], styles.UNSET_STYLE)
-        self.assertEqual(task.reset_calls, 0)
+        self.assertEqual(task.config["指定流派"], "扭蛋流")
 
     def test_unknown_captain_keeps_style(self):
         """队长不在角色表：流派保持不动，不瞎猜。"""
@@ -10501,20 +10545,8 @@ class MonitorCaptainLogic(unittest.TestCase):
         tab.set_captain("查无此人")
         self.assertEqual(task.config["指定流派"], "商店流")
 
-    def test_running_select_captain_also_switches_style(self):
-        """运行中改队长也立即带出新流派（本局队长身份不变，只切训练逻辑）。"""
-        tab, task = self._tab("")
-        task.running = True
-        tab.set_captain("野上泷")
-        self.assertEqual(task.config["指定流派"], "扭蛋流")
-        self.assertEqual(task.reset_calls, 1)
-
     def test_clear_captain_keeps_score_stop(self):
-        """取消队长**不清**「刷到目标分」（用户 2026-11-11 口径）。
-
-        取消队长 = 接手模式；刷分设置保留，接手局日历认出队长后继续用。
-        旧版在这里写成 False，用户会以为「界面把我的设置吃了」。
-        """
+        """取消队长**不清**「刷到目标分」（用户 2026-11-11 口径）。"""
         from unittest import mock
 
         tab, task = self._tab("野上泷")
@@ -10525,12 +10557,9 @@ class MonitorCaptainLogic(unittest.TestCase):
         self.assertTrue(task.config["刷到目标分"])
         self.assertEqual(task.config["目标分"], 7500)
 
-
     def test_running_uncheck_keeps_style(self):
-        """运行中取消队长：配置改回「未选择」，但本局 `_style` 不清（2026-11-23）。"""
+        """运行中取消队长：本局 `_style` 和配置流派都不清。"""
         from unittest import mock
-
-        from src.tasks.training.strategy import styles
 
         tab, task = self._tab("野上泷")
         task.running = True
@@ -10539,12 +10568,11 @@ class MonitorCaptainLogic(unittest.TestCase):
         with mock.patch("ok.core.notifications.alert_info"):
             tab.set_captain("")
         self.assertEqual(task.config["指定队长"], "")
-        self.assertEqual(task.config["指定流派"], styles.UNSET_STYLE)
-        self.assertEqual(task.reset_calls, 0)
+        self.assertEqual(task.config["指定流派"], "扭蛋流")
 
 
 class TrainingCaptainAdoption(unittest.TestCase):
-    """接手局认出队长：勾了刷分才写回「指定队长」（用户 2026-11-11 口径）。"""
+    """局末识别/评分：不指定队长时不回写配置（2026-12-13）。"""
 
     @staticmethod
     def _fake(captain="", score_stop=True, target=0):
@@ -10558,6 +10586,7 @@ class TrainingCaptainAdoption(unittest.TestCase):
                 self._run_target = target if score_stop else 0
                 self._round_no = 1
                 self._run_score = None
+                self._style_name = ""
                 self.logs = []
                 self.next_rounds = 0
 
@@ -10571,23 +10600,24 @@ class TrainingCaptainAdoption(unittest.TestCase):
 
         return _Fake()
 
-    def test_adopt_writes_captain(self):
-        task = self._fake(target=7500)
-        self.assertTrue(task.adopt_calendar_captain("野上泷"))
-        self.assertEqual(task.config["指定队长"], "野上泷")
-        self.assertEqual(task.config["队长下拉选择"], "野上泷")
-
-    def test_adopt_skipped_when_user_specified(self):
-        """用户自己指定过队长 → 日历不抢，配置不动。"""
+    def test_effective_captain_prefers_configured(self):
         task = self._fake(captain="近江奏")
-        self.assertFalse(task.adopt_calendar_captain("野上泷"))
-        self.assertEqual(task.config["指定队长"], "近江奏")
+        task._style_name = "野上泷"
+        self.assertEqual(task.effective_captain(), "近江奏")
 
-    def test_adopt_skipped_without_score_stop(self):
-        """没勾刷分 → 保持接手模式，不把「不指定队长」改成指定队长。"""
-        task = self._fake(score_stop=False)
-        self.assertFalse(task.adopt_calendar_captain("野上泷"))
+    def test_effective_captain_falls_back_to_run_name(self):
+        task = self._fake()
+        task._style_name = "野上泷"
+        self.assertEqual(task.effective_captain(), "野上泷")
+
+    def test_no_captain_round_does_not_write_config(self):
+        """没指定队长：局末继续开新局，但配置里仍为空（只记运行期）。"""
+        task = self._fake(score_stop=True, target=7500)
+        task._style_name = "野上泷"
+        task._run_score = 7000
+        self.assertTrue(task.continue_after_round())
         self.assertEqual(task.config["指定队长"], "")
+        self.assertEqual(task.next_rounds, 1)
 
     def test_cancel_score_stop_stops_next_round(self):
         """一局结束读勾选：取消了就这局结束，不再开新局。"""
@@ -10857,11 +10887,10 @@ class MonitorButtonActions(unittest.TestCase):
         self.assertEqual(task.config["指定队长"], "近江奏")
 
     def test_score_stop_without_captain_waits_for_calendar(self):
-        """没指定队长（接手模式）勾「刷到目标分」→ **允许**，等日历认出队长后生效。
+        """没指定队长勾「刷到目标分」→ **允许**，开局沿用游戏恢复的队长。
 
-        用户 2026-11-11 口径：不选队长 = 接手一局没打完的训练；勾了刷分
-        就要接到日历认出的那个人身上继续练到分停。旧版直接拒绝 + 弹回去，
-        等于把「接手 + 刷分」这条路封死。
+        用户 2026-12-13 口径：不勾队长 = 不指定；开局沿用游戏恢复的队长
+        读位置/评分，**不回写**「指定队长」。
         """
         from unittest import mock
         from src.ui.MonitorTab import MonitorTab
@@ -10880,8 +10909,8 @@ class MonitorButtonActions(unittest.TestCase):
             tab.set_score_stop(True)
         self.assertTrue(task.config["刷到目标分"])        # 允许勾上
         alert_error.assert_not_called()
-        self.assertEqual(alert_info.call_count, 1)        # 但要说明「接手后生效」
-        self.assertIn("接手", alert_info.call_args[0][0])
+        self.assertEqual(alert_info.call_count, 1)
+        self.assertIn("游戏恢复的队长", alert_info.call_args[0][0])
 
     def test_notify_never_raises(self):
         """提示通道炸了也不能连累主流程（比如没 QApplication 的 headless 场景）。"""
@@ -11221,11 +11250,36 @@ class MonitorButtons(unittest.TestCase):
             self.assertEqual(btn.text(), "开始")
 
     def test_captain_combo_disabled_before_checked(self):
-        """未勾「指定队长」时下拉禁用 —— 构建后立刻如此，不等第一次刷新。"""
+        """没选流派 → 队长勾选框/下拉都禁用；选了流派才允许勾。"""
         view, _ = self._view()
+        self.assertFalse(view._captain_check.isEnabled())
         self.assertFalse(view._captain_combo.isEnabled())
-        view.update_data(self._data(captain="真崎辉世"))
+        view.update_data(self._data(style_choice="训练流"))
+        self.assertTrue(view._captain_check.isEnabled())
+        self.assertFalse(view._captain_combo.isEnabled())
+        view.update_data(self._data(captain="真崎辉世", style_choice="训练流"))
         self.assertTrue(view._captain_combo.isEnabled())
+
+    def test_captain_combo_only_lists_current_style(self):
+        """队长下拉只列所选流派的角色。"""
+        view, _ = self._view()
+        view.update_data(self._data(style_choice="训练流", captain="真崎辉世"))
+        names = {view._captain_combo.itemData(i)
+                 for i in range(view._captain_combo.count())}
+        self.assertIn("真崎辉世", names)
+        self.assertNotIn("野上泷", names)
+
+    def test_style_change_clears_checked_captain(self):
+        """改流派 → 已勾队长失效：清配置 + 取消勾选 + 下拉回「未选择」。"""
+        view, actions = self._view()
+        view.update_data(self._data(style_choice="训练流", captain="真崎辉世"))
+        self.assertTrue(view._captain_check.isChecked())
+        actions.log.clear()
+        view._style_combo.setCurrentIndex(view._style_combo.findData("扭蛋流"))
+        self.assertIn(("style", "扭蛋流"), actions.log)
+        self.assertIn(("captain", ""), actions.log)
+        self.assertFalse(view._captain_check.isChecked())
+        self.assertEqual(view._combo_name(), "")
 
     def test_style_combo_syncs_and_emits_immediately(self):
         """流派下拉：按配置回填；用户改 → 立即回调 set_style（2026-11-23）。"""
@@ -11276,7 +11330,7 @@ class MonitorButtons(unittest.TestCase):
     def test_uncheck_calls_set_captain_empty(self):
         """取消勾选 → 必须调 set_captain("")（清空变量），但**记忆留着**。"""
         view, actions = self._view()
-        view.update_data(self._data(captain="野上泷"))
+        view.update_data(self._data(captain="野上泷", style_choice="扭蛋流"))
         actions.log.clear()
         view._captain_check.setChecked(False)
         self.assertIn(("captain", ""), actions.log)
@@ -11289,7 +11343,8 @@ class MonitorButtons(unittest.TestCase):
         用户一勾就退回列表第一个（2026-11-09 用户口径：下拉菜单要启动装载）。
         """
         view, actions = self._view()
-        view.update_data(self._data(captain="", captain_memory="野上泷"))
+        view.update_data(self._data(captain="", captain_memory="野上泷",
+                                    style_choice="扭蛋流"))
         self.assertFalse(view._captain_check.isChecked())
         self.assertEqual(view._combo_name(), "野上泷")
         # 重新勾上 → 用的是记忆里那个人，不是第一个
@@ -11300,7 +11355,7 @@ class MonitorButtons(unittest.TestCase):
     def test_check_uses_current_selection_not_first(self):
         """勾选时用下拉**当前**选中的角色，不是「列表第一个」。"""
         view, actions = self._view()
-        view.update_data(self._data(captain="野上泷"))
+        view.update_data(self._data(captain="野上泷", style_choice="扭蛋流"))
         actions.log.clear()
         view._captain_check.setChecked(False)
         view._captain_check.setChecked(True)

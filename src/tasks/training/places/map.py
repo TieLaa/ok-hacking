@@ -24,7 +24,6 @@ from src.tasks.training import params
 from src.tasks.training.constants import SHOP_SEASON_WEEKS, WEEKEND_PARK_GAP
 from src.tasks.training.strategy import styles
 from src.tasks.training.strategy.context import VenueContext, WeekendContext
-from src.tasks.training.places import street
 from src.tasks.ui import labels
 
 # 周末计划的一步：place=地点名，urgent=True=急招临时插队（不是今天的主计划），
@@ -263,14 +262,16 @@ class MapPlace:
         return self.gacha_probe(steps, st)
 
     def gacha_probe(self, steps, st=None):
-        """所有流派的出行日：第一步先去步行街找「笔记继承 / 球员位置」。
+        """所有流派的出行日：第一步先去步行街找启用的目标卡。
 
         用户 2026-11-15 口径：
         - 不管什么流派、什么零用钱，只要是出行日就先看一眼；
-        - 没有这两张就退出，回地图走原计划（`handle_street` 进门即
-          `mark_tried`，今天只探一次）；
-        - 这趟只买这两张的**彩色**版本（`street.gacha_candidates(allow_others=False)`）；
+        - 启用的目标卡（笔记继承 / 球员位置）都没出现就退出，回地图走原计划
+          （`handle_street` 进门即 `mark_tried`，今天只探一次）；
+        - 这趟只买目标卡的**彩色**版本（`street.gacha_candidates(allow_others=False)`）；
           买到一张后当天转正常购买逻辑（`handle_street`，2026-11-17）。
+        - 「球员位置」受配置「扭蛋购买球员位置」控制（2026-12-14 用户口径）：
+          关掉后不为它探卡池，笔记继承到手就停。
 
         例外只有三种（都是游戏/开关的硬限制）：
         - **第7周周日不能出行**：`today_places` 已返回空计划，这里不插；
@@ -280,10 +281,10 @@ class MapPlace:
         周末任何一天都照探（用户 2026-11-15 口径：这是最高优先级，不看体力）
         ——买到就花掉一天，没买到退出继续原计划。
 
-        2026-11-17 用户口径：两张目标卡都到手后**不再探**（`top_gacha_got`）。
+        2026-11-17 用户口径：启用的目标卡都到手后**不再探**（`top_gacha_got`）。
 
         计划里已经有步行街（扭蛋流钱够 / 打折改道）时不插：
-        正常模式照旧买最好的卡，这两张已经靠排序键排第一。
+        正常模式照旧买最好的卡，启用的目标卡已经靠排序键排第一。
         """
         if not steps:
             return steps
@@ -295,9 +296,9 @@ class MapPlace:
             return steps
         if any(s.place == "步行街" for s in steps):
             return steps
-        if set(street.TOP_GACHA_NAMES) <= self.top_gacha_got():
+        if set(self.gacha_targets()) <= self.top_gacha_got():
             return steps
-        self.log_info("周末：先去步行街找「笔记继承/球员位置」")
+        self.log_info("周末：先去步行街找「%s」" % "/".join(self.gacha_targets()))
         return [WeekendStep("步行街", False, True)] + steps
 
     # ---------- 事件层：地图标签 → 要不要改道 ----------

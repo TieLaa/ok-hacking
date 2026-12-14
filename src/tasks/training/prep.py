@@ -1,21 +1,21 @@
-"""准备页三模式（自动选择 / 半自动 / 预配置）的决策层。
+"""准备页两模式（自动选择 / 半自动）的决策层。
 
 只做**判断**，不点击；点击仍由 `handlers/entry.py` 的三个 handler 执行。
 这样模式规则只有一份，三个页面不会各写一遍。
 
-阶段 1：预配置是占位，行为等同自动选择；真正的选人逻辑在阶段 2。
+2026-12-14 用户口径：删除「预配置」占位模式；旧存档里的「预配置」
+由 `_ALIASES` 回落到自动选择。
 """
 
 import time
 
 MODE_AUTO = "自动选择"
 MODE_SEMI = "半自动"
-MODE_PRESET = "预配置"
-MODES = (MODE_AUTO, MODE_SEMI, MODE_PRESET)
+MODES = (MODE_AUTO, MODE_SEMI)
 KEY = "准备页模式"
 
 # 旧叫法（用户早期口径）→ 新选项
-_ALIASES = {"全自动": MODE_AUTO}
+_ALIASES = {"全自动": MODE_AUTO, "预配置": MODE_AUTO}
 
 PAGE_LABELS = {
     "team": "选择队友",
@@ -63,7 +63,7 @@ def decide(task, page, empty):
         # 状态未知不盲点，继续等；这是半自动唯一安全的兜底
         return "next" if full else "wait"
 
-    # 自动选择 / 预配置（阶段 1 占位）：
+    # 自动选择：
     # 第一局保持现状，始终点自动选择；后续局满了才直接下一步。
     if is_first_round(task):
         return "auto"

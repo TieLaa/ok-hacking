@@ -108,10 +108,10 @@ class TrainingTask(TrainingFlowMixin, TrainingParsersMixin, TrainingScoringMixin
         self._day_clicks = 0
         self._day_fixes = 0
         self._sig_changed_at = 0.0
-        # 当前流派（用户 2026-10-29）：默认按队长带出并存进「指定流派」；
-        # 2026-11-23 起流派是独立存储值，选队长时带出一次，之后各改各的。
+        # 当前流派（用户 2026-10-29）：2026-12-13 起「先流派、后队长」——
+        # 流派是独立存储值，队长只决定开局选谁，不改流派。
         self._style = None
-        self._style_name = None         # 日历上读到的队长名（日志/复盘用）
+        self._style_name = None         # 本局实际队长（选队长页/日历识别，报告/评分用）
 
     # 顺序见 training/handlers/__init__.py
     HANDLERS = HANDLERS

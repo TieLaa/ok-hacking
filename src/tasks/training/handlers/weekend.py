@@ -255,7 +255,7 @@ class WeekendHandlers:
                             "detail": i.get("detail")} for i in fresh],
                     note="商店未登记商品")
 
-        info = roster.lookup(self.configured_captain())
+        info = roster.lookup(self.effective_captain())
         pick, reason = self.pick_shop_item(
             items, money, policy, stamina=bar.get("stamina"),
             stamina_max=bar.get("stamina_max"),
@@ -644,10 +644,11 @@ class WeekendHandlers:
         # 「买没买成」交给 gacha_spent 决定要不要去餐厅打工。
         self.mark_visited("步行街")
         self.mark_tried()
-        # 探卡池（所有流派出行日的第一步）：只买「笔记继承 / 球员位置」的彩色版本，
-        # 其他卡一张不买（用户 2026-11-15）。买到一张目标卡后这一趟转正常逻辑
-        # （2026-11-17 用户口径，见下面 `key` 分支）。`handle_weekend` 点「步行街」
-        # 时把带 probe=True 的 WeekendStep 写进 current_step。
+        # 探卡池（所有流派出行日的第一步）：只买启用目标卡（笔记继承 /
+        # 球员位置）的彩色版本，其他卡一张不买（用户 2026-11-15）。买到一张
+        # 目标卡后这一趟转正常逻辑（2026-11-17 用户口径，见下面 `key` 分支）。
+        # `handle_weekend` 点「步行街」时把带 probe=True 的 WeekendStep 写进
+        # current_step。
         probe = bool(getattr(self._ensure_day().current_step, "probe", False))
         if not cards:
             self.log_warning("扭蛋：" + ("探卡池" if probe else "三张卡都没认出来")
@@ -666,7 +667,7 @@ class WeekendHandlers:
             self.leave_street()
             return True
 
-        info = roster.lookup(self.configured_captain())
+        info = roster.lookup(self.effective_captain())
         best, detail, _all = self.gacha_candidates(
             cards, stamina, stamina_max, money,
             priority=attributes.priority_attrs(info.get("position")),
@@ -681,7 +682,8 @@ class WeekendHandlers:
             if self._try_gacha_refresh(texts, money, detail):
                 return True
             if probe:
-                self.log_info(f"扭蛋探卡池：{detail} → 没有笔记继承/球员位置，退出"
+                self.log_info(f"扭蛋探卡池：{detail} → 没有"
+                              f"{'/'.join(self.gacha_targets())}，退出"
                               f"（零用钱 {money}，精力 {stamina}）")
             else:
                 self.log_info(f"扭蛋：{detail} → 没有可买的"
@@ -708,13 +710,14 @@ class WeekendHandlers:
             st = self._ensure_day()
             if getattr(st.current_step, "probe", False):
                 st.current_step = st.current_step._replace(probe=False)
-            # 目标卡「笔记继承 / 球员位置」到手就记一笔：两张齐了以后探卡池
-            # 就不用再为它们留 120（用户 2026-11-15 口径）。
+            # 启用的目标卡「笔记继承 / 球员位置」到手就记一笔：都齐了以后
+            # 探卡池就不用再为它们留 120（用户 2026-11-15 口径）。
             key = street.top_gacha_key(best["name"])
             if key:
                 self.top_gacha_got().add(key)
                 self.log_info(f"扭蛋：目标卡「{key}」已到手"
-                              f"（{len(self.top_gacha_got())}/{len(street.TOP_GACHA_NAMES)}）")
+                              f"（{len(self.top_gacha_got())}/"
+                              f"{len(self.gacha_targets())}）")
         else:
             self.dump_debug_once(texts, "fixed_click_gacha_confirm")
             self.click(int(self.width * 0.5), int(self.height * 0.93), after_sleep=0.8)
@@ -753,7 +756,7 @@ class WeekendHandlers:
 
         money = self.read_money(texts)
         cards = self.arcade_cards(texts)
-        info = roster.lookup(self.configured_captain())
+        info = roster.lookup(self.effective_captain())
         pick, reason = self.pick_arcade_card(
             cards, money,
             priority=attributes.priority_attrs(info.get("position")),

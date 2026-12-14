@@ -33,12 +33,12 @@ class MonitorKitTab(MonitorTab):
             self._view.deleteLater()
         task = self._task()
         config = dict(getattr(task, "config", {}) or {}) if task else {}
-        # 当前队长/下拉记忆要带上：流派就算被 `CAPTAIN_DROPDOWN_STYLES` 隐藏，
+        # 当前队长要带上：流派就算被 `CAPTAIN_DROPDOWN_STYLES` 隐藏，
         # 下拉里也得留着这个人，否则回填不到 / 一勾就被换成训练流。
+        # 不再带「队长下拉选择」记忆：先流派后队长，记忆不能把隐藏流派带出来。
         captain = (config.get("指定队长") or "").strip()
-        memory = (config.get("队长下拉选择") or "").strip()
         self._view = MonitorKitView(self._layout_data, _Actions(self),
-                                    captains=self._captains(captain or memory),
+                                    captains=self._captains(captain),
                                     style_options=list(styles.STYLE_OPTIONS))
         self.add_widget(self._view)
         self._update_data()
