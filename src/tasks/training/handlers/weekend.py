@@ -689,7 +689,8 @@ class WeekendHandlers:
             week=bar.get("week"),
             day=bar.get("day"),
             allow_others=not probe,
-            gacha_spent=self._ensure_day().gacha_spent)
+            gacha_spent=self._ensure_day().gacha_spent,
+            discounted=self.match_text(texts, "打折") is not None)
         if best is None:
             if self._try_gacha_refresh(texts, money, detail):
                 return True

@@ -150,12 +150,14 @@ class FakeTask(DryRunTask):
         return self._mates[idx] if idx < len(self._mates) else False
 
 
-def gacha_texts(cards, stamina=None, money=None, price="60", refresh=False):
+def gacha_texts(cards, stamina=None, money=None, price="60", refresh=False,
+                discounted=False):
     """cards = [(名字, 效果), ...]，生成扭蛋页的 OCR 框。
 
     某张卡的 price 给 `("原价", "实付价")` 二元组，就生成「打折」卡：
     价格药丸里两个数字都被 OCR 读到（截图里 100 被划掉、右边 90 才是实付价）。
     `refresh=True` 加上右上角「转运刷新」按钮（新角色天赋）。
+    `discounted=True` 给每张卡加「打折」标签（2026-12-14 蓝卡放开判据）。
     """
     texts = [box(760, 80, "请选择1个扭蛋i", 400, 70)]
     if refresh:
@@ -168,6 +170,8 @@ def gacha_texts(cards, stamina=None, money=None, price="60", refresh=False):
     for i, (name, effect) in enumerate(cards):
         texts.append(box(xs[i], 330, name, 280, 60))
         texts.append(box(xs[i], 520, effect, 280, 60))
+        if discounted:
+            texts.append(box(xs[i] - 40, 640, "打折", 80, 30))
         p = price[i] if isinstance(price, (list, tuple)) else price
         if isinstance(p, (list, tuple)):
             texts.append(box(xs[i] - 70, 703, p[0], 60, 22))    # 划掉的原价（小字，左边）
@@ -6427,6 +6431,92 @@ class GachaTopCardRules(unittest.TestCase):
             cards, stamina=100, stamina_max=130, money=150, week=6,
             allow_others=True)
         self.assertEqual(best["name"], "运控增加+++")
+
+
+class GachaDiscountRules(unittest.TestCase):
+    """2026-12-14 用户口径：步行街打折时，「今天已买过扭蛋」才放开蓝/其他。
+
+    未买过时先买彩/金/紫（第一张买蓝卡就结束会浪费一周）；买过之后蓝卡
+    也买，但非目标卡仍要留 120（笔记继承/球员位置最高优先，不受 120）。
+    """
+
+    @staticmethod
+    def _card(name, quality="蓝", price=60):
+        return {"name": name, "quality": quality, "price": price, "mate": False,
+                "enhanced": False, "clear": False, "effect": "",
+                "recover": 0, "recover_immediate": 0, "full_recover": False,
+                "x": 0, "y": 0}
+
+    def test_discount_blue_rejected_before_spent(self):
+        task = FakeTask([])
+        best, _d, _ = task.gacha_candidates(
+            [self._card("运控增加")], stamina=100, stamina_max=130,
+            money=300, week=6, discounted=True, gacha_spent=False)
+        self.assertIsNone(best)
+
+    def test_discount_blue_bought_after_spent(self):
+        task = FakeTask([])
+        best, _d, _ = task.gacha_candidates(
+            [self._card("运控增加")], stamina=100, stamina_max=130,
+            money=300, week=6, discounted=True, gacha_spent=True)
+        self.assertEqual(best["name"], "运控增加")
+
+    def test_discount_blue_keeps_120(self):
+        task = FakeTask([])
+        best, detail, _ = task.gacha_candidates(
+            [self._card("运控增加")], stamina=100, stamina_max=130,
+            money=170, week=6, discounted=True, gacha_spent=True)
+        self.assertIsNone(best)
+        self.assertIn("留 120", detail)
+
+    def test_blue_rejected_without_discount(self):
+        task = FakeTask([])
+        best, _d, _ = task.gacha_candidates(
+            [self._card("运控增加")], stamina=100, stamina_max=130,
+            money=300, week=6, gacha_spent=True)
+        self.assertIsNone(best)
+
+    def test_discount_color_still_first(self):
+        task = FakeTask([])
+        cards = [self._card("运控增加"),
+                 self._card("运控增加+++", quality="彩", price=120)]
+        best, _d, _ = task.gacha_candidates(
+            cards, stamina=100, stamina_max=130, money=300, week=6,
+            discounted=True, gacha_spent=True)
+        self.assertEqual(best["name"], "运控增加+++")
+
+    def test_probe_mode_unchanged_with_discount(self):
+        task = FakeTask([])
+        best, _d, _ = task.gacha_candidates(
+            [self._card("运控增加")], stamina=100, stamina_max=130,
+            money=200, week=6, allow_others=False, discounted=True,
+            gacha_spent=True)
+        self.assertIsNone(best)
+
+    def test_handle_street_discount_buys_blue_after_spent(self):
+        texts = gacha_texts([
+            ("运控增加", "主力运控+30"),
+            ("器材暴击", "训练暴击率+"),
+            ("防守增加", "主力防守+20"),
+        ], stamina="100/130", money="300", price="60", discounted=True)
+        task = FakeTask(texts, qualities=["蓝", "蓝", "蓝"])
+        st = task.day_state()
+        st.current_step = WeekendStep("步行街", False)
+        st.gacha_spent = True
+        self.assertTrue(task.handle_street(texts))
+        self.assertIn("选「", "".join(task.logs))
+
+    def test_handle_street_discount_blue_rejected_before_spent(self):
+        texts = gacha_texts([
+            ("运控增加", "主力运控+30"),
+            ("器材暴击", "训练暴击率+"),
+            ("防守增加", "主力防守+20"),
+        ], stamina="100/130", money="300", price="60", discounted=True)
+        task = FakeTask(texts, qualities=["蓝", "蓝", "蓝"])
+        st = task.day_state()
+        st.current_step = WeekendStep("步行街", False)
+        self.assertTrue(task.handle_street(texts))
+        self.assertNotIn("选「", "".join(task.logs))
 
 
 class StylePlanRules(unittest.TestCase):

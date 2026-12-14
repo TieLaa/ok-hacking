@@ -210,7 +210,7 @@ class StreetPlace:
     def gacha_candidates(self, cards, stamina, stamina_max, money,
                          priority=None, attrs=None, caps=None, gap_limit=100,
                          week=None, day=None, allow_others=True,
-                         gacha_spent=False):
+                         gacha_spent=False, discounted=False):
         """三张卡里哪些值得买、买哪张。
 
         返回 (best, detail, all_cards)：
@@ -227,6 +227,10 @@ class StreetPlace:
         `gacha_spent=True` = 今天已经在步行街买到过卡（`DayState.gacha_spent`）。
         第 7 周周六是最后一次出行：买到一张后「再买一次」页不再限制品质，
         蓝/其他也买（2026-12-04 用户口径）；第一张仍只买 彩/金/紫。
+
+        `discounted=True` = 本帧扭蛋页有「打折」标签（2026-12-14 用户口径）：
+        今天已经买过卡后品质白名单也放开（蓝/其他也买，仍留 120）；还没买过
+        时不放开，第一张仍只买 彩/金/紫（买张蓝卡就结束会浪费一周）。
 
         参数里 `stamina` / `money` / `week` 可能是 None（读不到）——
         读不到零用钱或价格时**不买**（买不起点「确定」游戏不扣钱、页面也不关，
@@ -356,7 +360,10 @@ class StreetPlace:
             #   全属性增加(蓝/50币/0) → 选「精力转换-体能」`）。
             # 2026-12-04 用户口径：第 7 周周六是最后一次出行，买到过一张卡
             # （「再买一次」页）后品质白名单也放开，蓝/其他都买。
-            if c["quality"] not in base_of and not (final_weekend and gacha_spent):
+            # 2026-12-14 用户口径：步行街打折时同样——**今天已经买过扭蛋**
+            # 才放开蓝/其他；未买过时先买彩/金/紫（第一张买蓝卡会浪费一周）。
+            if (c["quality"] not in base_of
+                    and not ((final_weekend or discounted) and gacha_spent)):
                 continue
             # 六维「XX暴涨」：第 7 周（赛季最后一周）之前不买（2026-11-15 用户口径）。
             # 周数读不到（week=None）按不买：买错的代价是封掉一门训练。
