@@ -813,10 +813,10 @@
       "money": false,
       "week_min": 0,
       "base_value": 60,
-      "origin": "inferred",
+      "origin": "observed",
       "inferred_from": "同族六科：运控升级包已实测",
-      "confidence": "high",
-      "note": ""
+      "confidence": "",
+      "note": "2026-12-14 23:20 扭蛋实拍确认（卡名 OCR 缺科目；效果：意识属性+20，意识训练等级+1）"
     },
     {
       "source": "gacha",
@@ -3735,6 +3735,57 @@
       "inferred_from": "",
       "confidence": "",
       "note": "2026-11-12 实拍（旧商品表有，TSV 未收录）",
+      "slot": 3
+    },
+    {
+      "source": "shop",
+      "name": "奇妙投射秘籍",
+      "category": "attribute",
+      "layer": "color",
+      "styles": [],
+      "exclusive": false,
+      "rank": 0,
+      "attr_kind": "weird",
+      "attr_target": "投射",
+      "base_value": null,
+      "origin": "observed",
+      "inferred_from": "",
+      "confidence": "",
+      "note": "2026-12-14 23:xx 商店实拍（图鉴未收录）",
+      "slot": 3
+    },
+    {
+      "source": "shop",
+      "name": "大师课程",
+      "category": "attribute",
+      "layer": "color",
+      "styles": [],
+      "exclusive": false,
+      "rank": 0,
+      "attr_kind": "all",
+      "attr_target": "ALL",
+      "base_value": null,
+      "origin": "observed",
+      "inferred_from": "",
+      "confidence": "",
+      "note": "2026-12-14 23:xx 商店实拍（图鉴未收录）",
+      "slot": 3
+    },
+    {
+      "source": "shop",
+      "name": "怪味饮料",
+      "category": "stamina",
+      "layer": "conditional",
+      "styles": [],
+      "exclusive": false,
+      "rank": 0,
+      "attr_kind": "",
+      "attr_target": "",
+      "base_value": null,
+      "origin": "observed",
+      "inferred_from": "",
+      "confidence": "",
+      "note": "2026-12-14 商店实拍（图鉴未收录）；负面随机：按精力缺口门槛（0 元仍可拿）",
       "slot": 3
     }
   ]
