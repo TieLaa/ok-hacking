@@ -7,6 +7,16 @@ here, it falls back to that version's commit messages.
 Format: `## <version>` starts a version, `- ` starts one change. The About page
 lists the entries of **every** version between the installed one and the target.
 
+## v0.3.6
+
+- The Monitor page now asks for a training style first: the captain dropdown lists only that style, and leaving the captain empty keeps using the captain the game restored.
+- Preparation pages now have two modes (auto / semi-auto) plus a "buy player position" toggle; the removed preconfigured mode falls back to auto, and layouts migrate to v9.
+- Gacha and shop classification now share one item catalog: training-only items, globally skipped items, target priority (notes > player position > allowance card > style-exclusive > quality), and unknown items are logged to the Monitor page.
+- Walk-street buying follows the allowance: below 360 only target cards/allowance cards/style-exclusive cards are bought, discounts also allow blue cards after a gacha, and the 120 reserve is kept unless all target cards are collected.
+- Turning off "buy player position" stops buying it, probing for it, and reserving 120 for it.
+- The Monitor page logs each gacha decision, with every card's buy/skip reason; read/unclassified frames are only saved after the animation settles.
+- Leaving the gacha page mid-animation no longer clicks the old cards; stamina-clearing cards are no longer mistaken for recovery cards.
+
 ## v0.3.5
 
 - Adapted to upstream OCRv6 changes: OCR recognition has been substantially strengthened, greatly reducing misreads.
