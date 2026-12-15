@@ -3804,6 +3804,40 @@
       "confidence": "",
       "note": "2026-12-14 23:37 商店实拍（图鉴未收录）",
       "slot": 3
+    },
+    {
+      "source": "shop",
+      "name": "奇妙运控秘籍",
+      "category": "attribute",
+      "layer": "color",
+      "styles": [],
+      "exclusive": false,
+      "rank": 0,
+      "attr_kind": "weird",
+      "attr_target": "运控",
+      "base_value": null,
+      "origin": "observed",
+      "inferred_from": "",
+      "confidence": "",
+      "note": "2026-12-15 08:28 商店实拍（图鉴未收录）",
+      "slot": 3
+    },
+    {
+      "source": "shop",
+      "name": "奇妙体能秘籍",
+      "category": "attribute",
+      "layer": "color",
+      "styles": [],
+      "exclusive": false,
+      "rank": 0,
+      "attr_kind": "weird",
+      "attr_target": "体能",
+      "base_value": null,
+      "origin": "observed",
+      "inferred_from": "",
+      "confidence": "",
+      "note": "2026-12-15 08:46 商店实拍（图鉴未收录）",
+      "slot": 3
     }
   ]
 }

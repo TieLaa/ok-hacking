@@ -728,6 +728,8 @@ class TrainingParsersMixin:
                 continue
             if "时间" in s or "商店" in s:
                 continue
+            if any(k in s for k in labels.SHOP_BANNER_TEXTS) or s.endswith(("！", "!")):
+                continue
             if not (2 <= len(s) <= 12):
                 continue
             if not any("\u4e00" <= ch <= "\u9fff" for ch in s):

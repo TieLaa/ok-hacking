@@ -573,6 +573,21 @@ class GachaRules(unittest.TestCase):
         self.assertEqual(len(items), 1)
         self.assertEqual(items[0]["name"], "大乐透")
 
+    def test_shop_banner_is_not_an_item(self):
+        """商店内页左上角「额外周末！」横幅不是商品名（2026-12-15 实拍）。"""
+        texts = [
+            box(223, 262, "额外周末！", 290, 72),
+            box(600, 288, "体能秘籍++", 172, 48),
+            box(421, 506, "130", 72, 36),
+            box(868, 288, "专属饮料+", 148, 48),
+            box(678, 506, "130", 72, 36),
+            box(934, 506, "100", 72, 36),
+        ]
+        task = FakeTask(texts)
+        names = [i["name"] for i in task.read_shop_items(texts)]
+        self.assertNotIn("额外周末！", names)
+        self.assertEqual(sorted(names), ["专属饮料+", "体能秘籍++"])
+
     def test_shop_second_row_name_also_found(self):
         """第二行的卡名靠「相对价格的距离」定位，不是固定 cy 区间。"""
         w, h = 1920, 1080
