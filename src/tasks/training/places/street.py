@@ -436,10 +436,11 @@ class StreetPlace:
                 continue
             # 2026-12-16 用户口径：额外零用钱回本看「之后还能拿几个周六」：
             #   第 1–5 周：至少还能拿第 6、7 周两次到账 → 三档无条件下买（纯赚）；
-            #   第 6 周：只剩第 7 周 1 次到账 → 打折或增强版（+ / ++）占一个即可；
+            #   第 6 周：只剩第 7 周 1 次到账 → 打折或卡面「增强款」斜标占一个即可
+            #     （增强款返钱提高：实拍蓝 40→80、紫 80→120；和歌「扭蛋升级」
+            #     还能概率超增强，属额外收益，不参与门槛）；都没有就不回本；
             #   第 7 周：之后没有周六 → 纯亏不买；周数读不到保守不买。
-            tier = attributes.extra_allowance_tier(c["name"])
-            if tier is not None:
+            if attributes.is_extra_allowance(c["name"]):
                 if week is None:
                     c["reject"] = "额外零用钱：周数读不到，不买"
                     continue
@@ -447,11 +448,11 @@ class StreetPlace:
                     c["reject"] = (f"额外零用钱：第{SHOP_SEASON_WEEKS}周"
                                    "无后续周六，不买")
                     continue
-                if (week == SHOP_SEASON_WEEKS - 1 and tier == 0
-                        and not discounted):
+                if (week == SHOP_SEASON_WEEKS - 1
+                        and not discounted and not c.get("enhanced")):
                     c["reject"] = (
                         f"额外零用钱：第{SHOP_SEASON_WEEKS - 1}周只剩"
-                        "1次40到账，不打折又不增强不回本")
+                        "1次到账，不打折又不是增强款不回本")
                     continue
             # 正常模式也留 120（用户 2026-11-17 口径）：探卡池买到目标卡会
             # 转成正常逻辑继续买，不能把留给其它启用目标卡的钱花掉。

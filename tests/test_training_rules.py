@@ -6307,9 +6307,9 @@ class GachaTopCardRules(unittest.TestCase):
     """「笔记继承 / 球员位置」彩色版：全局第一优先（用户 2026-11-15）。"""
 
     @staticmethod
-    def _card(name, quality="彩", price=120, effect="", mate=False):
+    def _card(name, quality="彩", price=120, effect="", mate=False, enhanced=False):
         return {"name": name, "quality": quality, "price": price, "mate": mate,
-                "enhanced": False, "clear": False, "effect": effect,
+                "enhanced": enhanced, "clear": False, "effect": effect,
                 "recover": 0, "recover_immediate": 0, "full_recover": False,
                 "x": 0, "y": 0}
 
@@ -6488,7 +6488,7 @@ class GachaTopCardRules(unittest.TestCase):
         cards = [self._card("额外零用钱+", quality="紫", price=80,
                             effect="接下来每个周六开始前，获得80零用钱")]
         best, _detail, _ = task.gacha_candidates(
-            cards, stamina=100, stamina_max=130, money=200, week=6,
+            cards, stamina=100, stamina_max=130, money=200, week=5,
             allow_others=False)
         self.assertEqual(best["name"], "额外零用钱+")
 
@@ -6497,7 +6497,7 @@ class GachaTopCardRules(unittest.TestCase):
         task = FakeTask([])
         cards = [self._card("额外零用钱+", quality="紫", price=80)]
         best, _detail, _ = task.gacha_candidates(
-            cards, stamina=100, stamina_max=130, money=199, week=6,
+            cards, stamina=100, stamina_max=130, money=199, week=5,
             allow_others=False)
         self.assertIsNone(best)
 
@@ -6505,18 +6505,17 @@ class GachaTopCardRules(unittest.TestCase):
         """2026-12-16 用户口径：额外零用钱回本门槛。
 
         第 1–5 周：三档无条件买（还能拿第 6/7 周两次到账）；
-        第 6 周：打折或增强版（+ / ++）占一个即可，蓝无印不打折拒；
+        第 6 周：只剩第 7 周 1 次到账，打折或卡面「增强款」斜标占一个才买，
+        两者都没有就不买（+ / ++ 后缀不算增强款）；
         第 7 周：无后续周六，打折/增强也拒；周数读不到拒。
         """
-        from src.tasks.training.attributes import extra_allowance_tier
-        self.assertEqual(extra_allowance_tier("额外零用钱"), 0)
-        self.assertEqual(extra_allowance_tier("额外零用钱+"), 1)
-        self.assertEqual(extra_allowance_tier("额外零用钱++"), 2)
-        self.assertIsNone(extra_allowance_tier("超前消费"))
         task = FakeTask([])
         blue = self._card("额外零用钱", quality="蓝", price=60)
         purple = self._card("额外零用钱+", quality="紫", price=80)
         gold = self._card("额外零用钱++", quality="金", price=100)
+        blue_enh = self._card("额外零用钱", quality="蓝", price=60, enhanced=True)
+        purple_enh = self._card("额外零用钱+", quality="紫", price=80, enhanced=True)
+        gold_enh = self._card("额外零用钱++", quality="金", price=100, enhanced=True)
 
         def buy(card, week, discounted=False):
             best, _d, _ = task.gacha_candidates(
@@ -6527,15 +6526,19 @@ class GachaTopCardRules(unittest.TestCase):
         for week in (1, 5):
             for card in (blue, purple, gold):
                 self.assertEqual(buy(card, week), card["name"])
-        self.assertIsNone(buy(blue, 6))
-        self.assertEqual(buy(blue, 6, discounted=True), "额外零用钱")
-        self.assertEqual(buy(purple, 6), "额外零用钱+")
-        self.assertEqual(buy(gold, 6), "额外零用钱++")
-        self.assertIsNone(buy(blue, 7, discounted=True))
-        self.assertIsNone(buy(purple, 7, discounted=True))
-        self.assertIsNone(buy(gold, 7, discounted=True))
+        # 第 6 周：无折扣、无增强款斜标 → 三档都不买（增益档位本身不算）
+        for card in (blue, purple, gold):
+            self.assertIsNone(buy(card, 6))
+        # 第 6 周：打折或增强款斜标占一个就买
+        for card in (blue, purple, gold):
+            self.assertEqual(buy(card, 6, discounted=True), card["name"])
+        for card in (blue_enh, purple_enh, gold_enh):
+            self.assertEqual(buy(card, 6), card["name"])
+        # 第 7 周：打折/增强款也拒（增强版不是+后缀，见上；这里试斜标）
+        for card in (blue_enh, purple_enh, gold_enh):
+            self.assertIsNone(buy(card, 7, discounted=True))
         self.assertIsNone(buy(blue, None))
-        self.assertIsNone(buy(purple, None))
+        self.assertIsNone(buy(purple_enh, None))
 
         best, detail, _ = task.gacha_candidates(
             [blue], stamina=100, stamina_max=130, money=500, week=6)
@@ -6553,7 +6556,7 @@ class GachaTopCardRules(unittest.TestCase):
                  self._card("运控增加+++"),
                  self._card("球员位置", effect="增加一个比赛位置")]
         best, _detail, _ = task.gacha_candidates(
-            cards, stamina=100, stamina_max=130, money=500, week=6)
+            cards, stamina=100, stamina_max=130, money=500, week=5)
         self.assertEqual(best["name"], "球员位置")
 
     def test_non_color_top_name_is_not_special(self):

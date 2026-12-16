@@ -111,19 +111,10 @@ def is_extra_allowance(name):
     """是不是每周六发钱的「额外零用钱」系列（不含超前消费）。
 
     2026-12-16 用户口径：蓝卡品质白名单只给这一族开例外（零用钱卡最高优先）；
-    超前消费是立刻拿钱、打工收入打折，不在此列。
+    超前消费是立刻拿钱、打工收入打折，不在此列。回本看周数 + 卡面「增强款」
+    斜标（`c["enhanced"]`），和名字里的 +/++ 档位无关。
     """
     return EXTRA_ALLOWANCE_NAME in (name or "")
-
-
-def extra_allowance_tier(name):
-    """「额外零用钱」档位：0=无印(蓝/40)、1=+(紫/80)、2=++(金/110)；
-
-    不是这一族返回 None。周数回本门槛按档位判「增强版」（tier > 0）。
-    """
-    if not is_extra_allowance(name):
-        return None
-    return (name or "").count("+")
 
 
 def is_money_card(name):
