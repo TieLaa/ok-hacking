@@ -101,6 +101,19 @@ class CodexCatalogGate(unittest.TestCase):
         self.assertEqual(attributes.item_attr_target("全能饮料+"), "ALL")
         self.assertEqual(sorted(set(SHOP_ITEMS) - set(self.by_name)), [])
 
+    def test_ocr_typo_chite_to_tetiao(self):
+        """PP-OCRv6 把「特调」读成「持调」：查询入口纠正后三个变体都认得。"""
+        from src.tasks.training import codex
+        from src.tasks.training.places.shop import ShopPlace
+        place = ShopPlace()
+        for suffix in ("", "+", "++"):
+            bad = "持调专属饮料" + suffix
+            want = "特调专属饮料" + suffix
+            self.assertTrue(codex.known(bad), bad)
+            self.assertEqual(codex.lookup(bad)["name"], want)
+            self.assertTrue(place.shop_known(bad), bad)
+        self.assertIsNone(codex.lookup("持调不存在"))
+
 
 if __name__ == "__main__":
     unittest.main()

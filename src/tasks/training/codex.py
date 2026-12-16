@@ -16,6 +16,10 @@ _PATH = os.path.join(_HERE, "strategy", "codex_catalog.json")
 _data = None
 _by_name = None
 
+# 商品名 OCR 纠错：PP-OCRv6 把「特调」读成「持调」（logs/1216-134747、1216-200222）。
+# 「持调」不是词表里的商品词，在查询入口统一纠正，所有分类/商店判据共用。
+_OCR_NAME_FIXES = (("持调", "特调"),)
+
 
 def _load():
     global _data, _by_name
@@ -33,9 +37,21 @@ def reload():
 
 
 def lookup(name):
-    """按卡名/商品名精确查一条；查不到返回 None。"""
+    """按卡名/商品名查一条；查不到返回 None。
+
+    精确查不到时按 `_OCR_NAME_FIXES` 纠正一次 OCR 误读再查。
+    """
     _load()
-    return _by_name.get((name or "").strip())
+    s = (name or "").strip()
+    item = _by_name.get(s)
+    if item is not None:
+        return item
+    fixed = s
+    for wrong, right in _OCR_NAME_FIXES:
+        fixed = fixed.replace(wrong, right)
+    if fixed == s:
+        return None
+    return _by_name.get(fixed)
 
 
 def known(name):
