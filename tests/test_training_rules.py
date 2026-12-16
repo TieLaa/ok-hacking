@@ -682,6 +682,36 @@ class GachaRules(unittest.TestCase):
         self.assertTrue(task.handle_street(task._texts))
         self.assertEqual(task.actions[0][1], 1100)      # 零用钱卡跨流派优先
 
+    def test_blue_extra_allowance_bought_over_higher_quality(self):
+        """2026-12-16 用户口径：蓝「额外零用钱」不被蓝卡白名单拦，按零用钱卡优先。"""
+        from src.tasks.training.attributes import is_extra_allowance
+        self.assertTrue(is_extra_allowance("额外零用钱"))
+        self.assertTrue(is_extra_allowance("额外零用钱++"))
+        self.assertFalse(is_extra_allowance("超前消费"))
+        task = FakeTask(gacha_texts([
+            ("器材暴击++", "全部器材熟练度+10"),
+            ("额外零用钱", "接下来每个周六开始前，获得40零用钱。"),
+            ("投射增加+", "主力投射+48，队友属性大幅提升"),
+        ], stamina="128/130", money="322", price="60"),
+            qualities=["金", "蓝", "紫"])
+        task._style = "扭蛋流"
+        self.assertTrue(task.handle_street(task._texts))
+        self.assertIn("选「额外零用钱」", "".join(task.logs))
+        self.assertEqual(task.actions[0][1], 1100)      # 中间那张蓝零用钱
+
+    def test_blue_chaoyue_still_rejected(self):
+        """例外只管额外零用钱：蓝「超前消费」仍按蓝卡不买（第 5 周过了周数门槛也拒）。"""
+        texts = gacha_texts([
+            ("超前消费", "立刻获取300零用钱。所有打工的基础零用钱-60。队友属性大幅提升"),
+            ("投射增加+", "主力投射+48，队友属性大幅提升"),
+            ("意识增加+", "主力意识+48，队友属性中幅提升"),
+        ], stamina="128/130", money="344", price="80")
+        texts.append(box(30, 20, "第5周", 120, 40))
+        task = FakeTask(texts, qualities=["蓝", "金", "金"])
+        task._style = "训练流"
+        self.assertTrue(task.handle_street(task._texts))
+        self.assertIn("超前消费(蓝·蓝卡不买", "".join(task.logs))
+
     def test_chaoyue_blocked_before_week4(self):
         """2026-12-07 用户口径：超前消费第 4 周前不买（剩余打工次数多，净亏）。"""
         texts = gacha_texts([
@@ -6497,6 +6527,18 @@ class GachaTopCardRules(unittest.TestCase):
         self.assertTrue(task.handle_street(texts))
         log = "".join(task.logs)
         self.assertIn("选「笔记继承」", log)
+
+    def test_handle_street_probe_buys_blue_extra_allowance(self):
+        """探卡池：蓝「额外零用钱」也过品质白名单并买（同屏彩/金普通卡不买）。"""
+        texts = gacha_texts([
+            ("运控增加+++", "主力运控+72"),
+            ("额外零用钱", "接下来每个周六开始前，获得40零用钱。"),
+            ("运控增加++", "主力运控+48"),
+        ], stamina="100/130", money="300", price="60")
+        task = FakeTask(texts, qualities=["彩", "蓝", "金"])
+        task.day_state().current_step = WeekendStep("步行街", False, True)
+        self.assertTrue(task.handle_street(texts))
+        self.assertIn("选「额外零用钱」", "".join(task.logs))
 
     def test_handle_street_probe_skips_other_cards(self):
         """探卡池模式：没有目标卡/零用钱卡就退出，彩/金/紫都不买。"""

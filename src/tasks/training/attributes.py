@@ -103,7 +103,17 @@ def effect_attr_target(effect):
 #   额外零用钱++ → 「获得110零用钱。」
 #   超前消费     → 「立刻获取300零用钱。所有打工的基础零用钱-60。」
 # 「超可消费」是同一族（OCR 变体）。
-MONEY_CARD_NAMES = ("额外零用钱", "超前消费", "超可消费")
+EXTRA_ALLOWANCE_NAME = "额外零用钱"
+MONEY_CARD_NAMES = (EXTRA_ALLOWANCE_NAME, "超前消费", "超可消费")
+
+
+def is_extra_allowance(name):
+    """是不是每周六发钱的「额外零用钱」系列（不含超前消费）。
+
+    2026-12-16 用户口径：蓝卡品质白名单只给这一族开例外（零用钱卡最高优先，
+    不做回本判断）；超前消费是立刻拿钱、打工收入打折，不在此列。
+    """
+    return EXTRA_ALLOWANCE_NAME in (name or "")
 
 
 def is_money_card(name):

@@ -381,7 +381,10 @@ class StreetPlace:
             # 2026-12-16 用户口径：第 7 周周六/周日是最后一次出行，第一张起
             # 就放开品质，蓝/其他都买；打折日仍只在今天已买过一张后放开
             # （未买过时先买彩/金/紫，第一张买蓝卡会浪费一周）。
+            # 2026-12-16：蓝「额外零用钱」本身是零用钱卡最高优先，不按蓝卡拦
+            # （探卡池/正常模式都生效；不做回本判断；超前消费不豁免）。
             if (c["quality"] not in base_of
+                    and not attributes.is_extra_allowance(c["name"])
                     and not (final_weekend
                              or (discounted and gacha_spent))):
                 c["reject"] = f"{c['quality']}卡不买"
