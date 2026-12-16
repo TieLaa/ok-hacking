@@ -195,6 +195,7 @@ class TrialTask(MatchHandlers, TrainingParsersMixin, TrainingScoringMixin,
                     continue
                 if handler(self, texts):
                     self._last_state = handler.__name__
+                    self._reset_handler_leave_states(handler.__name__)
                     self._note_hit(texts, sig, handler.__name__)
                     self.log_debug(f"命中 {handler.__name__}")
                     if handler in (MatchHandlers.handle_match_intro,

@@ -183,6 +183,9 @@ class MatchHandlers:
             self.log_info("活动赛：继续匹配")
             self._match_intro_at = 0.0          # 上一局的开场窗口作废
             return True
+        # 「赛前准备」胜利预测页（跳过比赛后两队战力对比 + 确认）：不是结算页，交给 handle_prepare。
+        if pages.is_page(self, texts, "prepare"):
+            return False
         # 排除「关卡列表页」（关卡加成 + 奖励预览）。
         # 2026-11-14 改名：签名表里这一条原来叫 `match_result`，
         # 和 `pages.py` 的 `match_result`（比赛结算页）同名不同义 ——
@@ -477,16 +480,23 @@ class MatchHandlers:
         return best
 
     def handle_prepare(self, texts):
-        """赛前准备页：跳过比赛 / 前往比赛。
+        """赛前准备页：跳过比赛 / 前往比赛 / 胜利预测确认。
 
         规则（用户实测）：只有**打赢过**的比赛才能跳过；没打赢的必须进比赛，
         而且只能在比赛里点加速。所以这里做两级降级：
         先点「跳过比赛」，下一拍如果还在这一页，就改点「前往比赛」。
+        「赛前准备 + 胜利 + 确认」是跳过比赛后的战力预测页，只点「确认」。
         """
         skip = self.match_text(texts, labels.BUTTONS["skip_match"])
         go = self.match_text(texts, "前往比赛")
         if skip is None and go is None:
-            return False
+            confirm = self.exact_text(texts, labels.BUTTONS["confirm"])
+            if confirm is None or self.match_text(texts, "赛前准备") is None:
+                return False
+            self._skip_tries = 0
+            self.click_box(confirm, after_sleep=0.6)
+            self.log_info("赛前准备：确认（胜利预测页）")
+            return True
 
         if self.ensure_speed(texts):
             return True

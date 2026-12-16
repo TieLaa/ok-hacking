@@ -620,6 +620,21 @@ class BaseGirlsTask(AttemptSupport, BaseTask):
             finder=lambda t: self.match_text(t, labels.TAP_TO_CONTINUE_HINTS) is None)
         return True
 
+    def _reset_handler_leave_states(self, hit_name):
+        """命中 `hit_name` 后，把**其它** handler 声明的瞬时状态清回默认值。
+
+        声明表在 `handlers/__init__.py: LEAVE_RESETS` —— 谁的状态谁声明，
+        这里不认识任何具体 handler 名字，所以**加 handler 不用改本文件**。
+        TrainingTask / TrialTask / NationalCupTask 的自定义循环共用这一处。
+        """
+        from src.tasks.training.handlers import LEAVE_RESETS   # 局部导入，避开导入环
+
+        for owner, defaults in LEAVE_RESETS.items():
+            if owner == hit_name:
+                continue
+            for attr, default in defaults.items():
+                setattr(self, attr, default() if callable(default) else default)
+
     def dump_unmark(self, texts, tag, cards=None, picked=None, note=""):
         """把「还没登记成正式 handler、只能按品质色猜着选」的页面存成未标注样本。
 

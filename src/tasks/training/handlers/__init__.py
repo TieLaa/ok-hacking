@@ -163,7 +163,7 @@ HANDLERS = (
 )
 
 # handler 的**瞬时状态**声明：谁的状态谁声明。
-# 命中别的 handler 时，这些字段自动清零（flow._reset_handler_leave_states）。
+# 命中别的 handler 时，这些字段自动清零（BaseGirlsTask._reset_handler_leave_states）。
 #
 # 为什么要有这张表：以前的写法是在 flow._handle_any 里
 #     if name != "handle_prepare": self._skip_tries = 0

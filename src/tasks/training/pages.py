@@ -529,6 +529,9 @@ def _is_match_result(task, texts):
     """
     if task.match_text(texts, "失败率") is not None:
         return False
+    # 赛前准备（含胜利预测确认页）不是比赛结算页，「胜利」大字会误命中。
+    if task.match_text(texts, "赛前准备") is not None:
+        return False
     # 2026-12-08 实拍：结算弹层的「结算」会被读成「十」、「下一步」也偶尔漏读，
     # 但「获得 + 零用钱N」奖励行和底部黄色按钮是稳定的。只认这种组合，
     # 避免商店/正文里的「获得…零用钱」把别的页面抢走。
@@ -564,10 +567,13 @@ def _is_prepare(task, texts):
     """赛前准备页：标题「赛前准备」+（跳过比赛 / 前往比赛）。
 
     两个词同时出现才算 —— 单看「跳过比赛」会撞活动赛赛程页。
+    「赛前准备 + 胜利 + 确认」（跳过比赛后的战力预测页）也归这一页。
     """
     if task.match_text(texts, "赛前准备") is None:
         return False
-    return task.match_text(texts, ("跳过比赛", "前往比赛")) is not None
+    if task.match_text(texts, ("跳过比赛", "前往比赛")) is not None:
+        return True
+    return task.exact_text(texts, labels.BUTTONS["confirm"]) is not None
 
 
 def _is_skill_select(task, texts):

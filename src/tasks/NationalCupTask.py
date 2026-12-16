@@ -48,6 +48,11 @@ class NationalCupTask(MatchHandlers, EntryHandlers, TrainingParsersMixin,
         self._left_stage_list = False
         self._challenge_clicks = 0
         self._in_match = False
+        # BaseGirlsTask 的「点击屏幕继续」防卡死计数靠每拍 _steps / _page_id 判相邻拍
+        self._steps = 0
+        self._page_id = None
+        self._result_wait_since = 0.0
+        self._reset_tap_state()
 
     # ---------- MCP 契约 ----------
 
@@ -64,20 +69,30 @@ class NationalCupTask(MatchHandlers, EntryHandlers, TrainingParsersMixin,
             f"起始校验失败：要先回大厅（当前识别为 {page}）")
         return True
 
+    def _reset_tap_state(self):
+        """一局（及一次 run）开始清「点击屏幕继续」的连续点击计数。"""
+        self._tap_sig = None
+        self._tap_count = 0
+        self._tap_step = -99
+
     def tick(self, texts):
         """走一步：认页面 → 点入口 / 交给比赛 handler。返回 (页面, 是否动作)。"""
         page, _ = classify_page(self, texts)
+        self._page_id = page
+        self._steps += 1                   # 防卡死计数按步号判相邻拍，必须每拍递增
         self._pages.append(page)
         if page == "lobby":
             target = self.exact_text(texts, ("赛事",))
             if target is not None:
                 self.click_box(target, after_sleep=1.2)
+                self._reset_handler_leave_states(page)
                 self.log_info("大厅 → 赛事")
                 return page, True
         elif page == "national_menu":
             target = self.exact_text(texts, ("全国大赛",))
             if target is not None:
                 self.click_box(target, after_sleep=1.2)
+                self._reset_handler_leave_states(page)
                 self.log_info("玩法目录 → 全国大赛")
                 return page, True
         elif page == "national_stage_list":
@@ -90,6 +105,7 @@ class NationalCupTask(MatchHandlers, EntryHandlers, TrainingParsersMixin,
             target = self.exact_text(texts, ("前往挑战",))
             if target is not None:
                 self.click_box(target, after_sleep=1.0)
+                self._reset_handler_leave_states(page)
                 self._started = True
                 self._challenge_clicks += 1
                 # 每局重新给「跳过比赛」一次机会：handle_prepare 靠 _skip_tries
@@ -101,6 +117,7 @@ class NationalCupTask(MatchHandlers, EntryHandlers, TrainingParsersMixin,
             return page, False
         for handler in self.HANDLERS:
             if handler(self, texts):
+                self._reset_handler_leave_states(handler.__name__)
                 if handler in (MatchHandlers.handle_match_intro,
                                MatchHandlers.handle_in_match):
                     self._in_match = True
@@ -117,10 +134,12 @@ class NationalCupTask(MatchHandlers, EntryHandlers, TrainingParsersMixin,
         self._left_stage_list = False
         self._challenge_clicks = 0
         self._in_match = False
+        self._reset_tap_state()
         last = None
         for _ in range(MAX_STEPS):
             texts = self._ocr_region()
             if not texts or self.is_loading(texts):
+                self._steps += 1
                 self.sleep(0.6)
                 continue
             clicks_before = self._challenge_clicks
@@ -154,6 +173,10 @@ class NationalCupTask(MatchHandlers, EntryHandlers, TrainingParsersMixin,
     def run(self):
         self.begin_attempt()
         self._pages = []
+        self._steps = 0
+        self._page_id = None
+        self._result_wait_since = 0.0
+        self._reset_tap_state()
         started_at = time.monotonic()
         rounds = []
         for index in range(MAX_ROUNDS):

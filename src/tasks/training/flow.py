@@ -1016,20 +1016,6 @@ class TrainingFlowMixin:
         if folder:
             self.log_info(f"调试包已保存：{folder}")
 
-    def _reset_handler_leave_states(self, hit_name):
-        """命中 `hit_name` 后，把**其它** handler 声明的瞬时状态清回默认值。
-
-        声明表在 `handlers/__init__.py: LEAVE_RESETS` —— 谁的状态谁声明，
-        这里不认识任何具体 handler 名字，所以**加 handler 不用改本文件**。
-        """
-        from src.tasks.training.handlers import LEAVE_RESETS   # 局部导入，避开导入环
-
-        for owner, defaults in LEAVE_RESETS.items():
-            if owner == hit_name:
-                continue
-            for attr, default in defaults.items():
-                setattr(self, attr, default() if callable(default) else default)
-
     def _note_page(self, texts):
         """旁路页面分类：记录「这一帧是什么页面」，并把 PageID 返回给调用方。
 

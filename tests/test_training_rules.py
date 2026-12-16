@@ -8208,6 +8208,120 @@ class DrawMatchResult(unittest.TestCase):
         self.assertEqual(task.actions[-1][1], "下一步")
 
 
+class PrepareVictoryConfirm(unittest.TestCase):
+    """2026-12-15 全国大赛实跑：跳过比赛后出现「赛前准备 / 胜利 / 确认」战力预测页。
+
+    旧判据被「胜利」大字认成比赛结算页，handle_match_result 等 3 秒找不到控件
+    后 blind_fallback 停任务；这页实际要点右下「确认」继续。
+    """
+
+    TEXTS = [box(151, 39, "赛前准备", 151, 50),
+             box(670, 28, "胜利", 258, 148),
+             box(736, 222, "胜利", 129, 73),
+             box(1335, 781, "确认", 85, 51)]
+
+    def test_classified_as_prepare_not_match_result(self):
+        from src.tasks.training.pages import classify_page
+        task = FakeTask(list(self.TEXTS))
+        page, candidates = classify_page(task, task._texts)
+        self.assertEqual(page, "prepare")
+        self.assertEqual(candidates, ("prepare",))
+
+    def test_match_result_lets_prepare_through(self):
+        task = FakeTask(list(self.TEXTS))
+        self.assertFalse(task.handle_match_result(task._texts))
+        self.assertEqual(task.actions, [])
+
+    def test_prepare_clicks_confirm(self):
+        task = FakeTask(list(self.TEXTS))
+        self.assertTrue(task.handle_prepare(task._texts))
+        self.assertEqual(task.actions[-1][1], "确认")
+
+
+class NationalCupTapCounter(unittest.TestCase):
+    """2026-12-15 全国大赛实跑：每局 MVP 页的「点击屏幕继续」第 4 次触发停任务。
+
+    NationalCupTask 自己写 play_round/tick 循环，原来不递增 _steps 也不写 _page_id，
+    tap_hint_advance 的「相邻拍」判定永远成立 → 整个 run 内各局 MVP 共用同一计数。
+    """
+
+    MVP = [box(543, 135, "MVP", 594, 357),
+           box(1134, 284, "百目鬼", 263, 107),
+           box(717, 455, "得分", 92, 58),
+           box(878, 458, "篮板", 92, 50),
+           box(997, 458, "成功防守", 173, 50),
+           box(1196, 458, "助攻", 92, 50),
+           box(1356, 458, "盖帽", 91, 51),
+           box(722, 828, "点击屏幕继续", 160, 32)]
+    OTHER = [box(760, 20, "第1周 星期一", 300, 40)]
+
+    @staticmethod
+    def _task():
+        from src.tasks.NationalCupTask import NationalCupTask
+        from src.tasks.training.handlers.match import MatchHandlers
+        from tools.check_handlers import _FakeExecutor
+
+        class Cup(NationalCupTask):
+
+            def __init__(self):
+                self._executor = _FakeExecutor(np.zeros((900, 1600, 3), dtype=np.uint8))
+                self.config = {}
+                self.actions = []
+                self.logs = []
+                self.info = {}
+                self.name = "cup"
+                self._texts = []
+                self.init_match_state()
+                self._pages = []
+                self._started = False
+                self._left_stage_list = False
+                self._challenge_clicks = 0
+                self._in_match = False
+                self._steps = 0
+                self._page_id = None
+                self._result_wait_since = 0.0
+                self._reset_tap_state()
+                self.HANDLERS = (MatchHandlers.handle_tap_to_continue,)
+
+            def click_box(self, b, **kwargs):
+                self.actions.append(("click_box", b.name))
+
+            def click(self, x=-1, y=-1, **kwargs):
+                self.actions.append(("click", int(x), int(y)))
+
+            def sleep(self, *args, **kwargs):
+                pass
+
+            def log_info(self, msg, **kwargs):
+                self.logs.append(str(msg))
+
+            log_debug = log_info
+            log_warning = log_info
+            log_error = log_info
+
+            def _ocr_region(self, *args, **kwargs):
+                return list(self._texts)
+
+        return Cup()
+
+    def test_fourth_mvp_still_clicks(self):
+        cup = self._task()
+        for i in range(4):
+            page, acted = cup.tick(list(self.MVP))
+            self.assertEqual(page, "match_result")
+            self.assertTrue(acted, f"第 {i + 1} 个 MVP 应该点提示")
+            self.assertEqual(cup.actions[-1], ("click_box", "点击屏幕继续"))
+            cup.tick(list(self.OTHER))
+        self.assertEqual(cup._steps, 8)
+        self.assertEqual(cup._page_id, None)
+
+    def test_hitting_other_handler_resets_leave_states(self):
+        cup = self._task()
+        cup._result_wait_since = 12.5
+        cup.tick(list(self.MVP))
+        self.assertEqual(cup._result_wait_since, 0.0)
+
+
 class SettlementWithoutNextText(unittest.TestCase):
     """比赛结算弹层（2026-12-08 实拍）：OCR 漏读「下一步」时点底部黄色按钮。
 
