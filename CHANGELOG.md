@@ -7,6 +7,16 @@ here, it falls back to that version's commit messages.
 Format: `## <version>` starts a version, `- ` starts one change. The About page
 lists the entries of **every** version between the installed one and the target.
 
+## v0.3.8
+
+- Fixed OCR misreading "特调" as "持调" and missing the item in the codex.
+- When the registered-player cap is reached, training stops with a notice instead of tapping Start repeatedly.
+- The Monitor page's six attributes now also update in the match-day lounge.
+- Extra allowance shops follow remaining-Saturday payback: buy during weeks 1–5, in week 6 only discounted or "enhanced" diagonal-badge cards, and not in week 7; blue "extra allowance" gacha cards are no longer blocked by the blue-card rule.
+- On the last week-7 street trip, blue cards are allowed from the first card; gacha/minigame styles take only essential items from the Saturday shop and open up on Sunday.
+- National Cup and Trial Match no longer stall on the victory-prediction page or repeated continue prompts.
+- Shop banners are no longer mistaken for products; two more technique cards were added to the codex.
+
 ## v0.3.7
 
 - Same features as v0.3.6; this build includes the catalog fixture used by the release checks (no runtime changes).
