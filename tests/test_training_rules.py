@@ -1387,25 +1387,26 @@ class GachaSurgeCards(unittest.TestCase):
             [card], stamina=100, stamina_max=130, money=180, week=6, day="六")
         self.assertIsNone(best_week6)
 
-    def test_week7_saturday_after_spending_buys_blue(self):
-        """第7周周六买到过一张后，「再买一次」页放开品质（2026-12-04）。"""
+    def test_week7_saturday_buys_blue_without_spending(self):
+        """第7周周六最后一次出行：第一张也放开品质（2026-12-16 用户口径）。"""
         card = {"name": "投射增加", "quality": "蓝", "price": 60, "mate": False,
                 "enhanced": False, "clear": False, "effect": "投射+30",
                 "recover": 0, "x": 0, "y": 0}
         task = FakeTask([])
-        before, _detail, _ = task.gacha_candidates(
+        first, _detail, _ = task.gacha_candidates(
             [card], stamina=100, stamina_max=130, money=200,
             week=7, day="六", gacha_spent=False)
-        self.assertIsNone(before)
-        after, _detail, _ = task.gacha_candidates(
-            [card], stamina=100, stamina_max=130, money=200,
-            week=7, day="六", gacha_spent=True)
-        self.assertEqual(after["name"], "投射增加")
+        self.assertEqual(first["name"], "投射增加")
         # 平时（第6周周六）即使已经买过也不放开
         normal, _detail, _ = task.gacha_candidates(
             [card], stamina=100, stamina_max=130, money=200,
             week=6, day="六", gacha_spent=True)
         self.assertIsNone(normal)
+        # 打折日仍需当天已买过一张才放开（非第7周最后一次出行）
+        discount, _detail, _ = task.gacha_candidates(
+            [card], stamina=100, stamina_max=130, money=200,
+            week=6, day="六", discounted=True, gacha_spent=False)
+        self.assertIsNone(discount)
 
     def test_non_attribute_surge_is_never_card(self):
         """「熟练度暴涨」归 never：第 6 周也不买（2026-12-14 用户口径）。"""
@@ -1433,8 +1434,8 @@ class GachaSurgeCards(unittest.TestCase):
                 self.assertNotIn("选「防守暴涨」", log)
                 self.assertIn("属性暴涨卡", log)
 
-    def test_handle_street_last_saturday_after_spending_buys_blue(self):
-        """接线：第7周周六已买过卡（再买一次页）→ 蓝卡也买。"""
+    def test_handle_street_last_saturday_buys_blue_first_card(self):
+        """接线：第7周周六第一张就放开品质 → 三张蓝卡也不退出（2026-12-16）。"""
         texts = gacha_texts([
             ("投射增加", "主力投射+30"),
             ("运控增加", "主力运控+30"),
@@ -1443,7 +1444,6 @@ class GachaSurgeCards(unittest.TestCase):
         texts.append(box(60, 20, "第7周", 120, 40))
         texts.append(box(200, 20, "星期六", 130, 40))
         task = FakeTask(texts, qualities=["蓝", "蓝", "蓝"])
-        task.day_state().gacha_spent = True
         self.assertTrue(task.handle_street(texts))
         log = "".join(task.logs)
         self.assertIn("选「", log)
@@ -6848,6 +6848,14 @@ class GachaDiscountRules(unittest.TestCase):
         st.current_step = WeekendStep("步行街", False)
         self.assertTrue(task.handle_street(texts))
         self.assertNotIn("选「", "".join(task.logs))
+
+    def test_final_weekend_blue_allowed_without_spent_when_discounted(self):
+        # 第 7 周最后一次出行时打折也直接放开；上面的打折日限制只针对平时。
+        task = FakeTask([])
+        best, _d, _ = task.gacha_candidates(
+            [self._card("运控增加")], stamina=100, stamina_max=130,
+            money=300, week=7, day="六", discounted=True, gacha_spent=False)
+        self.assertEqual(best["name"], "运控增加")
 
 
 class StylePlanRules(unittest.TestCase):
