@@ -191,6 +191,10 @@ LEAVE_RESETS = {
     "handle_training_day": {"_hub_ticks": 0, "_outing_wait": 0, "_outing_clicks": 0,
                             "_event_at": None,
                             "_lounge_snapshot_done": False, "_extra_train_tries": 0},
+    # 比赛日休息室（主按钮 VS/比赛）：同样有六维面板，也要拍一次快照；
+    # 字段不能和 handle_training_day 同名，否则离开重置会把当前页的计数每拍清零。
+    "handle_training_hub": {"_training_hub_ticks": 0,
+                            "_training_hub_snapshot_done": False},
     # 笔记学习页的等待/点击计数：离开这页就清零（下次遇到重新等、重新点）
     "handle_note_study": {"_note_study_wait": 0, "_note_study_clicks": 0,
                           "_note_study_pending": False},

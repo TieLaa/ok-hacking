@@ -3928,7 +3928,7 @@ class AttributeValues(unittest.TestCase):
 
 
 class LoungeSnapshot(unittest.TestCase):
-    """进休息室（训练日主界面）时的一次性快照：六维 + 精力 + 零用钱。
+    """进休息室（训练日 / 比赛日主界面）时的一次性快照：六维 + 精力 + 零用钱。
 
     2026-11-03 用户口径：**只在这一页更新**。校门口/地图没有六维面板；
     周末加的是零碎属性（属性+10 / 精力+…），回头累加既对不上面板也没意义。
@@ -3989,6 +3989,29 @@ class LoungeSnapshot(unittest.TestCase):
         before = dict(task.info["attrs"])
         task.handle_training_day(texts)
         self.assertEqual(task.info["attrs"], before)
+
+    def test_match_day_hub_snapshot_once(self):
+        """比赛日休息室也显示六维面板：handle_training_hub 同样拍快照、且每次进页只拍一次。"""
+        texts = self.TOPBAR + self.PANEL + [box(1450, 900, "比赛", 120, 60)]
+        task = self._task()
+        self.assertTrue(task.handle_training_hub(texts))    # 头一拍只等淡入
+        self.assertNotIn("attrs", task.info)
+        self.assertEqual(task.actions, [])
+        self.assertTrue(task.handle_training_hub(texts))    # 第二拍：拍快照再点主按钮
+        self.assertEqual(task.info["attrs"], {"投射": 501, "弹跳": 999})
+        self.assertEqual(task.info["coin"], 80)
+        self.assertEqual(task.info["stamina"], 115)
+        self.assertEqual(len(task.actions), 1)
+        self.assertTrue(task._training_hub_snapshot_done)
+        newer = [box(384, 834, "601/1300", 186, 55) if b.name == "501/1300" else b
+                 for b in texts]
+        task.handle_training_hub(newer)                     # 同一页不重复拍
+        self.assertEqual(task.info["attrs"], {"投射": 501, "弹跳": 999})
+        task._reset_handler_leave_states("handle_shop")     # 离开后重进：重新拍
+        task.handle_training_hub(newer)                     # 头一拍仍等淡入
+        self.assertEqual(task.info["attrs"], {"投射": 501, "弹跳": 999})
+        task.handle_training_hub(newer)
+        self.assertEqual(task.info["attrs"], {"投射": 601, "弹跳": 999})
 
 
 class SubjectRanking(unittest.TestCase):

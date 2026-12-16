@@ -196,16 +196,20 @@ class TrainingHandlers:
         return True
 
     def handle_training_hub(self, texts):
-        """训练日主界面：六维属性 + 右下角主按钮。
+        """休息室（主按钮为 `比赛 / VS` 的页面）：六维属性 + 右下角主按钮。
 
         只有右下角真的写着「比赛 / VS / 训练」时才点，避免在科目选择页误触。
-
-        六维不需要在这里读：这一页的刷新点是 `handle_training_day` 的决策拍
-        （`parsers.snapshot_lounge`，每次进休息室拍一次）。
+        比赛日休息室与训练日一样显示六维面板，训练日按钮判据（休息/训练）让它
+        落到这里，所以快照也要在这里拍（2026-12-16：之前只在 handle_training_day 拍，
+        剩下 3 天没更新）。头一拍只等不拍不点，躲开整页淡入时的半截数字。
         """
         action = self.texts_in_region(texts, "main_action")
         if self.match_text(action, ("VS", "比赛", "训练")) is None:
             return False
+        self._training_hub_ticks = getattr(self, "_training_hub_ticks", 0) + 1
+        if self._training_hub_ticks <= self.HUB_SETTLE_TICKS:
+            return True
+        self.snapshot_lounge_once(texts, "_training_hub_snapshot_done")
         self.click_main_action(after_sleep=0.5)
         return True
 
@@ -406,9 +410,7 @@ class TrainingHandlers:
         # 校门口/地图没有六维面板；周末加的是零碎属性，回头累加对不上面板。
         # 放在「决策拍」之后：躲开整页淡入时读到的半截数字。
         # 一次性由 `_lounge_snapshot_done` 保证，离开页面时由 LEAVE_RESETS 清掉。
-        if not getattr(self, "_lounge_snapshot_done", False):
-            self._lounge_snapshot_done = True
-            self.snapshot_lounge(texts)
+        self.snapshot_lounge_once(texts, "_lounge_snapshot_done")
         # 周六加训：连点几次「训练」页面都没翻（精力真的不够时游戏不认）→
         # 退出来按「出行」处理（用户 2026-11-15 口径：有就进，不行就继续出行）。
         if extra_train and getattr(self, "_extra_train_tries", 0) >= self.EXTRA_TRAIN_TRIES:

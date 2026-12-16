@@ -1049,9 +1049,10 @@ runtime，reload_tasks 只刷新已注册任务模块。
 - 修法（2026-11-03 用户最终口径，两次纠正后的结论）：
   1. `parsers.refresh_attr_info()` **合并**写 `info["attrs"]`（值变了才写日志），
      旧写法是整块替换，某一帧被说明气泡挡住的那一项会直接掉成「—」；
-  2. **刷新点 = 进入休息室**：`handle_training_day` 的决策拍调 `parsers.snapshot_lounge()`，
-     **六维 + 精力 + 零用钱**三项一起拍，`_lounge_snapshot_done` 保证每次进这页只拍一次
-     （离开时由 `LEAVE_RESETS` 清掉）。科目页**不再**承担刷新，只消费 `info["attrs"]` 做排行的兜底；
+  2. **刷新点 = 进入休息室**：`handle_training_day` 的决策拍、`handle_training_hub`
+     识别到比赛日休息室时调 `parsers.snapshot_lounge_once()`（两处各用各的一次性标记，
+     在 `LEAVE_RESETS` 声明、离开时清掉）。科目页**不再**承担刷新，只消费
+     `info["attrs"]` 做排行的兜底；
   3. 不在主循环「每拍读」：校门口 / 地图没有六维面板，周末加的是零碎属性
      （属性+10、精力+…），回头累加既对不上面板也没意义 —— **只在该拍的地方拍一次**；
   4. 顺手补上零用钱（`parsers.read_money()`，周末商店/游戏厅本来就在用同一份取法，

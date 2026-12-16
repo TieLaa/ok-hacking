@@ -3038,11 +3038,13 @@ class TrainingParsersMixin:
     def refresh_attr_info(self, texts):
         """读底部六维面板并**合并**进 `info["attrs"]`（监控页「六维 / 分数预测」用）。
 
-        **只在「进休息室」时调一次**（`handlers/training.py:handle_training_day` →
-        `snapshot_lounge`），不挂在科目页、也不是每拍读（2026-11-03 用户口径）。
+        **只在「进休息室」时调一次**（`handlers/training.py:handle_training_day` /
+        `handle_training_hub` → `snapshot_lounge`），不挂在科目页、也不是每拍读
+        （2026-11-03 用户口径；2026-12-16 补上比赛日休息室也由 `handle_training_hub`
+        拍快照 —— 那一页同样显示完整六维面板，主按钮是 `VS/比赛`）。
         原因：
-        - 六维面板只在休息室（训练日主界面）这几页是**当前角色的完整面板**；
-          校门口 / 地图根本没有；
+        - 六维面板在休息室（训练日 / 比赛日主界面）是**当前角色的完整面板**；
+          校门口 / 地图没有；
         - 周末加的是零碎属性（属性+10、精力+…），回头再累加没有意义，也不该拿来算。
 
         成本：只是对**本拍已有的 OCR 文本**做过滤（`read_attribute_values`），
@@ -3064,8 +3066,15 @@ class TrainingParsersMixin:
             self.log_debug(f"六维当前值：{merged}")
         return merged
 
+    def snapshot_lounge_once(self, texts, done_attr):
+        """进休息室只拍一次快照：`done_attr` 由调用方 handler 在 LEAVE_RESETS 声明。"""
+        if getattr(self, done_attr, False):
+            return
+        setattr(self, done_attr, True)
+        self.snapshot_lounge(texts)
+
     def snapshot_lounge(self, texts):
-        """进休息室（训练日主界面）时的一次性快照：**六维 + 精力 + 零用钱**。
+        """进休息室（训练日 / 比赛日主界面）时的一次性快照：**六维 + 精力 + 零用钱**。
 
         用户 2026-11-03 口径：
         - 只在**进入休息室**时更新这三项，其它页面不刷；
