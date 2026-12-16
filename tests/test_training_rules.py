@@ -9240,6 +9240,24 @@ class PurchaseRules(unittest.TestCase):
             self.assertTrue(task.handle_shop(texts))
             self.assertIn("买「老板的馈赠」", "".join(task.logs))
 
+    def test_shop_week7_saturday_nugget_style_only_must_take(self):
+        """2026-12-16 用户口径：只拿必拿保持到第 7 周周六，周日才放开。"""
+        for style in ("扭蛋流", "小游戏流"):
+            task, texts = self._shop([("弹跳秘籍+", 100)], money=300, week=7,
+                                     day="六", style=style)
+            task.info["attrs"] = {"弹跳": 800}
+            task._attr_caps = {"弹跳": 1575}
+            self.assertTrue(task.handle_shop(texts))
+            self.assertNotIn("买「弹跳秘籍+」", "".join(task.logs))
+            self.assertIn("只买必拿", "".join(task.logs))
+            # 第 7 周周日：放开只拿必拿，按最后一天规则买属性商品
+            task, texts = self._shop([("弹跳秘籍+", 100)], money=300, week=7,
+                                     day="日", style=style)
+            task.info["attrs"] = {"弹跳": 800}
+            task._attr_caps = {"弹跳": 1575}
+            self.assertTrue(task.handle_shop(texts))
+            self.assertIn("买「弹跳秘籍+」", "".join(task.logs))
+
     def test_shop_week6_training_style_buys_normally(self):
         """2026-11-11 用户口径：训练流/商店流前 6 周没有「留钱给周末」那条。
 

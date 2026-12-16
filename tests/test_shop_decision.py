@@ -105,6 +105,32 @@ class ShopDecisionBaseline(unittest.TestCase):
             [item("器材手册+", 100), item("赠品", 0, "蓝")],
             week=3, style="扭蛋流"))
 
+    def test_gacha_minigame_only_must_take_through_week7_saturday(self):
+        # 2026-12-16 用户口径：只拿必拿保持到第 7 周周六，周日才放开。
+        for style in ("扭蛋流", "小游戏流"):
+            self.assertIsNone(self.pick(
+                [item("投射秘籍", 60)], week=7, day="六", style=style))
+
+    def test_gacha_minigame_opens_week7_sunday(self):
+        # 第 7 周周日（最后一天）才解除只拿必拿；周日只买属性 + 0 元，蓝色也买。
+        for style in ("扭蛋流", "小游戏流"):
+            self.assertEqual(self.pick(
+                [item("投射秘籍", 60)], week=7, day="日", style=style),
+                "投射秘籍")
+            self.assertEqual(self.pick(
+                [item("投射秘籍", 60, "蓝")], week=7, day="日", style=style),
+                "投射秘籍")
+
+    def test_gacha_week7_unknown_day_stays_restricted(self):
+        # 第 7 周但星期读不到：按未到周日保守处理，继续只拿必拿。
+        self.assertIsNone(self.pick(
+            [item("投射秘籍", 60)], week=7, day=None, style="扭蛋流"))
+
+    def test_training_style_week7_saturday_buys_attribute(self):
+        # 训练流没有留钱限制，第 7 周周六照常按第 7 周规则买属性。
+        self.assertEqual(self.pick(
+            [item("投射秘籍", 60)], week=7, day="六"), "投射秘籍")
+
     def test_training_style_buys_paid_before_week7(self):
         # 训练流没有「留钱给周末」这条，进店就按顺序买。
         self.assertEqual(self.pick(
