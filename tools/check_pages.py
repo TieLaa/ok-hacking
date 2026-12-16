@@ -63,6 +63,7 @@ EXPECT = {
     "handle_equipment": "equipment",
     "handle_stamina_recover": "stamina_recover",
     "handle_stamina_short": "stamina_short",
+    "handle_register_limit": "register_limit",
     "handle_dialog_continue": "dialog_continue",
     "handle_ingredient_select": "ingredient_select",
     "handle_match_result": "match_result",

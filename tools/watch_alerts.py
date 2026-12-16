@@ -38,6 +38,7 @@ EXPECT = {
     "skill_select": "handle_skill_select", "spin_wheel": "handle_spin_wheel",
     "stamina_recover": "handle_stamina_recover",
     "stamina_short": "handle_stamina_short", "stock_pick": "handle_stock_pick",
+    "register_limit": "handle_register_limit",
     "street": "handle_street", "team": "handle_team",
     "theme_select": "handle_theme_select",
     "training_entry": "handle_training_entry",

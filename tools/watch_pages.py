@@ -98,6 +98,7 @@ PAGE_TO_HANDLER = {
     "spin_wheel": "handle_spin_wheel",
     "stamina_recover": "handle_stamina_recover",
     "stamina_short": "handle_stamina_short",
+    "register_limit": "handle_register_limit",
     "stock_pick": "handle_stock_pick",
     "street": "handle_street",
     "team": "handle_team",
