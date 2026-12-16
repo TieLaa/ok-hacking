@@ -660,24 +660,26 @@ class GachaRules(unittest.TestCase):
 
         实跑：金「器材暴击++」赢了紫「额外零用钱+」——零用钱才是这些流派的瓶颈。
         """
-        task = FakeTask(gacha_texts([
+        texts = gacha_texts([
             ("器材暴击++", "全部器材熟练度+10"),
             ("额外零用钱+", "接下来每个周六开始前，获得80零用钱。"),
             ("投射增加+", "主力投射+48，队友属性大幅提升"),
-        ], stamina="128/130", money="322", price="80"),
-            qualities=["金", "紫", "紫"])
+        ], stamina="128/130", money="322", price="80")
+        texts.append(box(30, 20, "第1周", 120, 40))
+        task = FakeTask(texts, qualities=["金", "紫", "紫"])
         task._style = "扭蛋流"
         self.assertTrue(task.handle_street(task._texts))
         self.assertEqual(task.actions[0][1], 1100)      # 中间那张额外零用钱+
 
     def test_money_card_first_for_all_styles(self):
         """2026-11-24 分类板 essential：零用钱卡所有流派都优先。"""
-        task = FakeTask(gacha_texts([
+        texts = gacha_texts([
             ("器材暴击++", "全部器材熟练度+10"),
             ("额外零用钱+", "接下来每个周六开始前，获得80零用钱。"),
             ("投射增加+", "主力投射+48，队友属性大幅提升"),
-        ], stamina="128/130", money="322", price="80"),
-            qualities=["金", "紫", "紫"])
+        ], stamina="128/130", money="322", price="80")
+        texts.append(box(30, 20, "第1周", 120, 40))
+        task = FakeTask(texts, qualities=["金", "紫", "紫"])
         task._style = "训练流"
         self.assertTrue(task.handle_street(task._texts))
         self.assertEqual(task.actions[0][1], 1100)      # 零用钱卡跨流派优先
@@ -688,12 +690,13 @@ class GachaRules(unittest.TestCase):
         self.assertTrue(is_extra_allowance("额外零用钱"))
         self.assertTrue(is_extra_allowance("额外零用钱++"))
         self.assertFalse(is_extra_allowance("超前消费"))
-        task = FakeTask(gacha_texts([
+        texts = gacha_texts([
             ("器材暴击++", "全部器材熟练度+10"),
             ("额外零用钱", "接下来每个周六开始前，获得40零用钱。"),
             ("投射增加+", "主力投射+48，队友属性大幅提升"),
-        ], stamina="128/130", money="322", price="60"),
-            qualities=["金", "蓝", "紫"])
+        ], stamina="128/130", money="322", price="60")
+        texts.append(box(30, 20, "第1周", 120, 40))
+        task = FakeTask(texts, qualities=["金", "蓝", "紫"])
         task._style = "扭蛋流"
         self.assertTrue(task.handle_street(task._texts))
         self.assertIn("选「额外零用钱」", "".join(task.logs))
@@ -6330,6 +6333,7 @@ class GachaTopCardRules(unittest.TestCase):
                  ("器材暴击", "训练暴击率+"),
                  ("防守增加", "主力防守+20")]
         texts = gacha_texts(cards, money="332")
+        texts.append(box(30, 20, "第2周", 120, 40))
         task = FakeTask(texts, qualities=["紫", "蓝", "蓝"])
         task.day_state().current_step = WeekendStep("步行街", False, True)
         self.assertTrue(task.handle_street(texts))
@@ -6431,6 +6435,7 @@ class GachaTopCardRules(unittest.TestCase):
             ("器材暴击", "训练暴击率+"),
             ("防守增加", "主力防守+20"),
         ], money="150", price="60")
+        texts.append(box(30, 20, "第2周", 120, 40))
         task = FakeTask(texts, qualities=["紫", "蓝", "蓝"])
         task.day_state().current_step = WeekendStep("步行街", False, True)
         self.assertTrue(task.handle_street(texts))
@@ -6496,6 +6501,51 @@ class GachaTopCardRules(unittest.TestCase):
             allow_others=False)
         self.assertIsNone(best)
 
+    def test_extra_allowance_payback_by_week_tier_discount(self):
+        """2026-12-16 用户口径：额外零用钱回本门槛。
+
+        第 1–5 周：三档无条件买（还能拿第 6/7 周两次到账）；
+        第 6 周：打折或增强版（+ / ++）占一个即可，蓝无印不打折拒；
+        第 7 周：无后续周六，打折/增强也拒；周数读不到拒。
+        """
+        from src.tasks.training.attributes import extra_allowance_tier
+        self.assertEqual(extra_allowance_tier("额外零用钱"), 0)
+        self.assertEqual(extra_allowance_tier("额外零用钱+"), 1)
+        self.assertEqual(extra_allowance_tier("额外零用钱++"), 2)
+        self.assertIsNone(extra_allowance_tier("超前消费"))
+        task = FakeTask([])
+        blue = self._card("额外零用钱", quality="蓝", price=60)
+        purple = self._card("额外零用钱+", quality="紫", price=80)
+        gold = self._card("额外零用钱++", quality="金", price=100)
+
+        def buy(card, week, discounted=False):
+            best, _d, _ = task.gacha_candidates(
+                [card], stamina=100, stamina_max=130, money=500,
+                week=week, discounted=discounted)
+            return best["name"] if best else None
+
+        for week in (1, 5):
+            for card in (blue, purple, gold):
+                self.assertEqual(buy(card, week), card["name"])
+        self.assertIsNone(buy(blue, 6))
+        self.assertEqual(buy(blue, 6, discounted=True), "额外零用钱")
+        self.assertEqual(buy(purple, 6), "额外零用钱+")
+        self.assertEqual(buy(gold, 6), "额外零用钱++")
+        self.assertIsNone(buy(blue, 7, discounted=True))
+        self.assertIsNone(buy(purple, 7, discounted=True))
+        self.assertIsNone(buy(gold, 7, discounted=True))
+        self.assertIsNone(buy(blue, None))
+        self.assertIsNone(buy(purple, None))
+
+        best, detail, _ = task.gacha_candidates(
+            [blue], stamina=100, stamina_max=130, money=500, week=6)
+        self.assertIsNone(best)
+        self.assertIn("不回本", detail)
+        best, detail, _ = task.gacha_candidates(
+            [purple], stamina=100, stamina_max=130, money=500, week=7)
+        self.assertIsNone(best)
+        self.assertIn("无后续周六", detail)
+
     def test_top_card_beats_everything(self):
         """压过同屏彩卡和「额外零用钱」卡。"""
         task = FakeTask([])
@@ -6535,6 +6585,7 @@ class GachaTopCardRules(unittest.TestCase):
             ("额外零用钱", "接下来每个周六开始前，获得40零用钱。"),
             ("运控增加++", "主力运控+48"),
         ], stamina="100/130", money="300", price="60")
+        texts.append(box(30, 20, "第1周", 120, 40))
         task = FakeTask(texts, qualities=["彩", "蓝", "金"])
         task.day_state().current_step = WeekendStep("步行街", False, True)
         self.assertTrue(task.handle_street(texts))

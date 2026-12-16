@@ -382,7 +382,7 @@ class StreetPlace:
             # 就放开品质，蓝/其他都买；打折日仍只在今天已买过一张后放开
             # （未买过时先买彩/金/紫，第一张买蓝卡会浪费一周）。
             # 2026-12-16：蓝「额外零用钱」本身是零用钱卡最高优先，不按蓝卡拦
-            # （探卡池/正常模式都生效；不做回本判断；超前消费不豁免）。
+            # （探卡池/正常模式都生效；回本门槛见下方周数闸；超前消费不豁免）。
             if (c["quality"] not in base_of
                     and not attributes.is_extra_allowance(c["name"])
                     and not (final_weekend
@@ -434,6 +434,25 @@ class StreetPlace:
             if money is not None and c["price"] > money:
                 c["reject"] = f"买不起（{c['price']}>{money}）"
                 continue
+            # 2026-12-16 用户口径：额外零用钱回本看「之后还能拿几个周六」：
+            #   第 1–5 周：至少还能拿第 6、7 周两次到账 → 三档无条件下买（纯赚）；
+            #   第 6 周：只剩第 7 周 1 次到账 → 打折或增强版（+ / ++）占一个即可；
+            #   第 7 周：之后没有周六 → 纯亏不买；周数读不到保守不买。
+            tier = attributes.extra_allowance_tier(c["name"])
+            if tier is not None:
+                if week is None:
+                    c["reject"] = "额外零用钱：周数读不到，不买"
+                    continue
+                if week >= SHOP_SEASON_WEEKS:
+                    c["reject"] = (f"额外零用钱：第{SHOP_SEASON_WEEKS}周"
+                                   "无后续周六，不买")
+                    continue
+                if (week == SHOP_SEASON_WEEKS - 1 and tier == 0
+                        and not discounted):
+                    c["reject"] = (
+                        f"额外零用钱：第{SHOP_SEASON_WEEKS - 1}周只剩"
+                        "1次40到账，不打折又不增强不回本")
+                    continue
             # 正常模式也留 120（用户 2026-11-17 口径）：探卡池买到目标卡会
             # 转成正常逻辑继续买，不能把留给其它启用目标卡的钱花掉。
             if (allow_others and need_reserve and not self.is_top_gacha(c)
