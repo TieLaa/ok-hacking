@@ -48,6 +48,8 @@ PRIORITY = {
     # 而且它的三行卡片会被当成竖排三选一 —— 2026-11-15 用户实跑里
     # event_choice 抢走它连点「钻石购买」112 下，所以紧跟弹框。
     "stamina_recover": 6,
+    # 注册球员达到上限弹窗：同样叠加在确认编队页上，必须先于 confirm_team 认领。
+    "register_limit": 7,
     "game_title": 10,
     "construction": 20,
     "register_player": 25,
@@ -212,6 +214,15 @@ def _is_activity_map(task, texts):
     """
     return all(task.exact_text(texts, (f"第{i}章",)) is not None
                for i in (1, 2, 3))
+
+
+def _is_register_limit(task, texts):
+    """注册球员达到上限弹窗：「注册球员达到上限无法开始新的训练」。
+
+    2026-12-16 14:08 实拍：点「开始训练」时弹出，底下「确认编队 / 开始训练」还在；
+    不先认它就会被 handle_confirm_team 反复点「开始训练」（连点 12 次）。
+    """
+    return task.match_text(texts, labels.REGISTER_LIMIT_TEXTS) is not None
 
 
 def _is_confirm_team(task, texts):
@@ -974,6 +985,7 @@ _ANCHORS = {
     "breath_difficulty": _is_breath_difficulty,
     "stamina_short": _is_stamina_short,
     "stamina_recover": _is_stamina_recover,
+    "register_limit": _is_register_limit,
 }
 
 

@@ -27,6 +27,7 @@ PAGE_HANDLERS = {
     "register_player": "handle_register_player",
     "stamina_short": "handle_stamina_short",
     "stamina_recover": "handle_stamina_recover",
+    "register_limit": "handle_register_limit",
     "rest_confirm": "handle_rest_confirm",
     "training_plan": "handle_training_plan",
     "match_intro": "handle_match_intro",

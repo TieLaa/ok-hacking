@@ -7136,6 +7136,32 @@ class StylePlanRules(unittest.TestCase):
         self.assertIsNone(task._style)
         self.assertEqual(task.style, "训练流")      # 还没认出来时的兜底
 
+    def test_register_limit_aborts_instead_of_clicking_confirm_team(self):
+        """「注册球员达到上限无法开始新的训练」叠在确认编队页上：停任务，别反复点开始训练。
+
+        2026-12-16 14:08 实跑（logs/1216-140752_第3局_和歌初咲）：没认出这个提示，
+        handle_confirm_team 连点 12 次「开始训练」直到用户手动停。
+        """
+        from src.tasks.training.pages import classify_page
+        from src.tasks.training import page_handlers
+        from src.tasks.training.handlers import HANDLERS
+        texts = [box(700, 100, "确认编队", 300, 50),
+                 box(900, 800, "开始训练", 240, 60),
+                 box(500, 500, "注册球员达到上限无法开始新的训练", 700, 40),
+                 box(700, 900, "开始训练，确定要继续吗？", 400, 40)]
+        task = FakeTask(texts)
+        page, _cands = classify_page(task, texts)
+        self.assertEqual(page, "register_limit")
+        self.assertEqual(page_handlers.handlers_for(page), ("handle_register_limit",))
+        self.assertTrue(task.handle_register_limit(texts))
+        self.assertIn("注册球员达到上限", task._abort_reason or "")
+        self.assertEqual(task.actions, [], "只停任务，不许再点「开始训练」")
+        names = [h.__name__ for h in HANDLERS]
+        self.assertLess(names.index("handle_register_limit"),
+                        names.index("handle_confirm_team"))
+        self.assertLess(names.index("handle_register_limit"),
+                        names.index("handle_popup"))
+
     def test_start_training_keeps_run_captain_name(self):
         """没有指定队长时，选队长页识别到的实际队长不能在这一步被清掉。"""
         texts = [box(700, 100, "确认编队", 300, 50),

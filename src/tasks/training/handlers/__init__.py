@@ -38,6 +38,9 @@ HANDLERS = (
     # 专注不足弹窗（「训练所需专注还差25，是否进行回复呢？」）必须在 handle_popup
     # 之前：popup 在没有「确定」时会点「取消」，于是「差 25 → 取消 → 再点训练」死循环。
     StaminaHandlers.handle_stamina_short,
+    # 注册球员达到上限弹窗（「注册球员达到上限无法开始新的训练」）叠在确认编队页上，
+    # 必须在 handle_confirm_team / handle_popup 之前：否则反复点「开始训练」（2026-12-16）。
+    EntryHandlers.handle_register_limit,
     # 「专注恢复」整页（大厅顶栏「+」进来）：三张卡只点「使用」，钻石行永不点。
     # 排在前面是因为这一页盖在大厅上，背景还能 OCR 到「训练/赛事」，
     # 交给 handle_lobby 会去点背后的按钮。

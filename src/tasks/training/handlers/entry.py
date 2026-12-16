@@ -647,6 +647,21 @@ class EntryHandlers:
         self.log_info("器材：下一步" if ok else "点「下一步」没反应")
         return True
 
+    def handle_register_limit(self, texts):
+        """「注册球员达到上限无法开始新的训练」弹窗：直接停任务提示用户。
+
+        2026-12-16 14:08 实拍（logs/1216-140752_第3局_和歌初咲）：点「开始训练」
+        时弹出，底下的「确认编队 / 开始训练」仍然读得到；旧版没认出它，
+        被 handle_confirm_team 每拍反复点「开始训练」连点 12 次直到用户手动停。
+        叠在确认编队页上，必须排在 handle_confirm_team / handle_popup 之前。
+        """
+        if self.match_text(texts, labels.REGISTER_LIMIT_TEXTS) is None:
+            return False
+        self._abort_reason = ("注册球员达到上限，无法开始新的训练 → 已停止自动训练；"
+                              "请先处理注册球员后再继续")
+        self.log_warning(self._abort_reason, notify=True)
+        return True
+
     def handle_confirm_team(self, texts):
         """确认编队：点「开始训练」（扣专注、中途取消不返还）。"""
         if self.match_text(texts, "确认编队") is None:
