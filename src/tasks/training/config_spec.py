@@ -241,10 +241,10 @@ ALL = TRAINING + WEEKEND + SHOP + GACHA + ARCADE + MATCH + PREP + FLOW + QUEUE
 
 
 def _packaged():
-    """安装包运行时 pyappify 会注入 app_version；源码直跑为空/None。"""
+    """安装包由 pyappify 启动器设置 pyappify_version；源码直跑（哪怕检出在 tag 上）为空。"""
     try:
         import pyappify
-        return bool(getattr(pyappify, "app_version", "") or "")
+        return bool(getattr(pyappify, "pyappify_version", ""))
     except Exception:                                # noqa: BLE001
         return False
 
