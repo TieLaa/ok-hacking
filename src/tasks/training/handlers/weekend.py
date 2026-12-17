@@ -329,33 +329,28 @@ class WeekendHandlers:
     SHOP_DETAIL_REGION = (0.55, 0.12, 0.90, 0.72)
 
     def read_shop_details(self, items, money):
-        """逐张点选商品卡 → 读右侧详情，把效果文本/类别挂到 item 上。
+        """只给**图鉴未收录**的商品点开右侧详情；catalog 已知商品直接当已缓存。
 
-        2026-11-12 用户口径：商品卡只有名字/价格/品质色，**效果在右侧详情**；
-        靠 `SHOP_ITEMS` 推类别要求图鉴点亮，而每个账号点亮进度不同。
-        选中不花钱（购买是右下黄色条），一天最多 6 件。
-
-        只看值得看的：买不起的、明确蓝/白的跳过（点它们纯浪费）。
-        同一局内按名字缓存 —— 买完一件下一拍重新 OCR 时不再重复点。
+        2026-12-17 用户口径：图鉴 catalog 已覆盖全部已知商店商品（分类/目标数值
+        都在 catalog + SHOP_ITEMS / SHOP_STAMINA_ITEMS），没必要逐张点详情复认；
+        已知商品一律不点卡（否则每个新名字第一次都要点一次，光标来回跳）。
+        真正未收录的（`codex.known` 为假）才点详情识别类别，读到后写入
+        `_shop_detail_cache`（None 也缓存，避免每拍重复点同一张不认识卡）。
+        未登记商品仍一律读详情（不管买不买得起），给 `unmark/shop_item` 留样本。
         """
         cache = getattr(self, "_shop_detail_cache", None)
         if cache is None:
             cache = self._shop_detail_cache = {}
         # 最后一场比赛（第 7 周周日）不分品质：蓝/白商品的详情也要读，
         # 否则只能靠名字表判断类别，未登记的蓝卡会被漏掉。
-        final_match = self.current_day() == (SHOP_SEASON_WEEKS, "日")
+        # 已知商品一律跳过（catalog 已收录，见 docstring）。
         for item in items:
             if item["price"] == 0:
                 continue                        # 0 元（红包）直接买，不用看详情
-            # 未登记商品**一律读详情**（不管买不买得起）：详情文本会进
-            # `unmark/shop_item` 样本，之后补 `SHOP_ITEMS` 不用再回头截图。
-            if self.shop_known(item["name"]):
-                if money is not None and item["price"] > money:
-                    continue
-                if (item.get("quality") in self.SHOP_SKIP_QUALITIES
-                        and not final_match):
-                    continue
             name = item["name"]
+            if codex.known(name):
+                # catalog 已收录：分类/数值/恢复量都从表读，不点详情。
+                continue
             if name in cache:
                 detail = cache[name]            # None = 上次就没读到，别重复点
                 if detail is None:

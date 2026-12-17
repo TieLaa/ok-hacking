@@ -9344,6 +9344,28 @@ class PurchaseRules(unittest.TestCase):
         title, _ = task.shop_select({"name": "老板的馈赠+", "x": 400, "y": 300})
         self.assertIsNone(title)
 
+    def test_shop_details_skip_known_and_cache_unknown(self):
+        """2026-12-17：catalog 已知商品不点详情；未收录的点一次并存缓存。"""
+        task = FakeTask([])
+        calls = []
+        task.probe_shop_detail = (
+            lambda item: calls.append(item["name"]) or "全属性+3")
+        known = [{"name": "摇摆专属饮料", "price": 130, "quality": "金",
+                  "x": 785, "y": 338}]
+        task.read_shop_details(known, 1500)
+        self.assertEqual(calls, [])
+        self.assertNotIn("detail_category", known[0])
+        unknown = [{"name": "未收录测试品", "price": 100, "quality": "金",
+                    "x": 357, "y": 338}]
+        task.read_shop_details(unknown, 1500)
+        self.assertEqual(calls, ["未收录测试品"])
+        self.assertEqual(unknown[0]["detail_category"], "attribute")
+        # 同一名字下一拍走缓存，不再点
+        task.read_shop_details(
+            [{"name": "未收录测试品", "price": 100, "quality": "金",
+              "x": 357, "y": 338}], 1500)
+        self.assertEqual(calls, ["未收录测试品"])
+
     def test_close_shop_clicks_x_ink_center_not_box_center(self):
         """OCR 框左右留白不对称 → 点框内墨迹质心（框中心会偏左一两个像素）。"""
         task, texts = self._shop([("精力饮料", 30)])
