@@ -7,6 +7,10 @@ here, it falls back to that version's commit messages.
 Format: `## <version>` starts a version, `- ` starts one change. The About page
 lists the entries of **every** version between the installed one and the target.
 
+## v0.3.10
+
+- Fixed packaged-build detection: source runs checked out on a release tag are treated as dev builds again, so dev-only unknown-item detail screenshots keep working; installed builds are unchanged.
+
 ## v0.3.9
 
 - Simulated stock trading now prefers the most expensive affordable card; teammates only break ties.
