@@ -2854,10 +2854,9 @@
       "category": "equipment_boost",
       "layer": "style",
       "styles": [
-        "训练流",
-        "商店流"
+        "训练流"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "rank": 0,
       "attr_kind": "",
       "attr_target": "",
@@ -2874,10 +2873,9 @@
       "category": "equipment_boost",
       "layer": "style",
       "styles": [
-        "训练流",
-        "商店流"
+        "训练流"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "rank": 0,
       "attr_kind": "",
       "attr_target": "",
@@ -2893,8 +2891,10 @@
       "name": "特训牛奶",
       "category": "milk",
       "layer": "conditional",
-      "styles": [],
-      "exclusive": false,
+      "styles": [
+        "训练流"
+      ],
+      "exclusive": true,
       "rank": 0,
       "attr_kind": "",
       "attr_target": "",
@@ -2910,8 +2910,10 @@
       "name": "特训牛奶+",
       "category": "milk",
       "layer": "conditional",
-      "styles": [],
-      "exclusive": false,
+      "styles": [
+        "训练流"
+      ],
+      "exclusive": true,
       "rank": 0,
       "attr_kind": "",
       "attr_target": "",
@@ -2962,10 +2964,9 @@
       "category": "textbook",
       "layer": "style",
       "styles": [
-        "训练流",
-        "商店流"
+        "训练流"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "rank": 0,
       "attr_kind": "",
       "attr_target": "投射",
@@ -2982,10 +2983,9 @@
       "category": "textbook",
       "layer": "style",
       "styles": [
-        "训练流",
-        "商店流"
+        "训练流"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "rank": 0,
       "attr_kind": "",
       "attr_target": "弹跳",
@@ -3002,10 +3002,9 @@
       "category": "equipment_boost",
       "layer": "style",
       "styles": [
-        "训练流",
-        "商店流"
+        "训练流"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "rank": 0,
       "attr_kind": "",
       "attr_target": "",
@@ -3022,10 +3021,9 @@
       "category": "equipment_boost",
       "layer": "style",
       "styles": [
-        "训练流",
-        "商店流"
+        "训练流"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "rank": 0,
       "attr_kind": "",
       "attr_target": "",
@@ -3458,10 +3456,9 @@
       "category": "textbook",
       "layer": "style",
       "styles": [
-        "训练流",
-        "商店流"
+        "训练流"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "rank": 0,
       "attr_kind": "",
       "attr_target": "投射",
@@ -3478,10 +3475,9 @@
       "category": "textbook",
       "layer": "style",
       "styles": [
-        "训练流",
-        "商店流"
+        "训练流"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "rank": 0,
       "attr_kind": "",
       "attr_target": "弹跳",
@@ -3498,10 +3494,9 @@
       "category": "textbook",
       "layer": "style",
       "styles": [
-        "训练流",
-        "商店流"
+        "训练流"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "rank": 0,
       "attr_kind": "",
       "attr_target": "防守",
@@ -3518,10 +3513,9 @@
       "category": "textbook",
       "layer": "style",
       "styles": [
-        "训练流",
-        "商店流"
+        "训练流"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "rank": 0,
       "attr_kind": "",
       "attr_target": "防守",
@@ -3538,10 +3532,9 @@
       "category": "textbook",
       "layer": "style",
       "styles": [
-        "训练流",
-        "商店流"
+        "训练流"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "rank": 0,
       "attr_kind": "",
       "attr_target": "体能",
@@ -3558,10 +3551,9 @@
       "category": "textbook",
       "layer": "style",
       "styles": [
-        "训练流",
-        "商店流"
+        "训练流"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "rank": 0,
       "attr_kind": "",
       "attr_target": "体能",
@@ -3578,10 +3570,9 @@
       "category": "textbook",
       "layer": "style",
       "styles": [
-        "训练流",
-        "商店流"
+        "训练流"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "rank": 0,
       "attr_kind": "",
       "attr_target": "运控",
@@ -3598,10 +3589,9 @@
       "category": "textbook",
       "layer": "style",
       "styles": [
-        "训练流",
-        "商店流"
+        "训练流"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "rank": 0,
       "attr_kind": "",
       "attr_target": "运控",
@@ -3618,10 +3608,9 @@
       "category": "textbook",
       "layer": "style",
       "styles": [
-        "训练流",
-        "商店流"
+        "训练流"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "rank": 0,
       "attr_kind": "",
       "attr_target": "意识",
@@ -3638,10 +3627,9 @@
       "category": "textbook",
       "layer": "style",
       "styles": [
-        "训练流",
-        "商店流"
+        "训练流"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "rank": 0,
       "attr_kind": "",
       "attr_target": "意识",

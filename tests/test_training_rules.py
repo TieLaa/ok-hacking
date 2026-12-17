@@ -4876,19 +4876,20 @@ class PlaceModulesRules(unittest.TestCase):
         self.assertEqual(pick["attr"], "弹跳")     # 队友优先（尽管奖励上限低）
 
     def test_shop_pick_by_policy(self):
-        """商店：分组（牛奶→精力）之后才排品质 彩→金→紫（2026-11-12）。
+        """2026-12-17：同品质内按新口径；「不买」策略总否决。
 
-        2026-11-13 起同品质内再按 教程/指导书→手册→教科书→属性
-        （`test_shop_same_color_kind_order` 单独覆盖）。
+        流派白名单见新用例（`test_shop_decision`）；这里用训练专属教科书验证
+        彩/金/紫策略与蓝卡不买。
         """
         items = [
-            {"name": "器材手册", "price": 60, "quality": "紫", "x": 100, "y": 100},
-            {"name": "训练手册", "price": 100, "quality": "金", "x": 100, "y": 200},
+            {"name": "投射教科书", "price": 100, "quality": "紫", "x": 100, "y": 100},
+            {"name": "防守教科书", "price": 100, "quality": "金", "x": 100, "y": 200},
             {"name": "旧货", "price": 45, "quality": "蓝", "x": 100, "y": 300},
         ]
         task = FakeTask([])
+        task._style = "训练流"
         pick, _ = task.pick_shop_item(items, 500, "红包→彩→金→紫")
-        self.assertEqual(pick["name"], "训练手册")      # 金 > 紫；蓝卡直接不买
+        self.assertEqual(pick["name"], "防守教科书")      # 金 > 紫；蓝卡直接不买
         pick3, reason3 = task.pick_shop_item(items, 500, "不买")
         self.assertIsNone(pick3)
         self.assertIn("不买", reason3)
@@ -4933,12 +4934,13 @@ class PlaceModulesRules(unittest.TestCase):
         「有没有登记」不能当购买前提：那等于要求把整个图鉴人工补一遍。
         取色失败只让它排序垫底（`SHOP_QUALITY_RANK` 给 9），不是不买的理由。
         """
-        items = [{"name": "神秘道具", "price": 120,
+        items = [{"name": "投射教科书", "price": 120,
                   "quality": "其他", "x": 100, "y": 100}]
         task = FakeTask([])
+        task._style = "训练流"
         pick, _ = task.pick_shop_item(items, 500, "红包→彩→金→紫")
         self.assertIsNotNone(pick)
-        self.assertEqual(pick["name"], "神秘道具")
+        self.assertEqual(pick["name"], "投射教科书")
 
     def test_shop_base_name_covers_variants(self):
         """2026-11-12 用户口径：只认**基础名**，+/++ 变体不用单独登记。
@@ -5004,11 +5006,11 @@ class PlaceModulesRules(unittest.TestCase):
     def test_shop_detail_beats_name_table(self):
         """详情读到的类别优先于名字表 —— 新商品/OCR 错字都不怕。"""
         items = [{"name": "神秘道具", "price": 120, "quality": "金",
-                  "x": 100, "y": 100, "detail_category": "milk"}]
+                  "x": 100, "y": 100, "detail_category": "stamina"}]
         task = FakeTask([])
         pick, _ = task.pick_shop_item(items, 500, "红包→彩→金→紫")
         self.assertEqual(pick["name"], "神秘道具")
-        self.assertEqual(task.item_category(pick), "milk")
+        self.assertEqual(task.item_category(pick), "stamina")
 
     def test_shop_stamina_gate_blocks_overflow(self):
         """2026-11-12：满精力不买酸奶/精力饮料。
@@ -5032,23 +5034,24 @@ class PlaceModulesRules(unittest.TestCase):
     def test_shop_skips_blue_when_only_blue(self):
         """2026-11-12 用户口径：默认不买蓝色 —— 店里只剩蓝/白就关店。"""
         items = [
-            {"name": "全能饮料", "price": 70, "quality": "蓝", "x": 100, "y": 100},
-            {"name": "意识秘籍", "price": 60, "quality": "蓝", "x": 100, "y": 200},
+            {"name": "投射教科书", "price": 100, "quality": "蓝", "x": 100, "y": 100},
         ]
         task = FakeTask([])
+        task._style = "训练流"
         pick, reason = task.pick_shop_item(items, 500, "红包→彩→金→紫")
         self.assertIsNone(pick)
         self.assertIn("蓝/白", reason)
 
     def test_shop_free_item_first(self):
-        """商店：免费商品优先拿（钱读不到也能拿）。"""
+        """商店：0 元功能商品优先拿（钱读不到也能拿）。"""
         items = [
-            {"name": "训练手册", "price": 100, "quality": "金", "x": 100, "y": 100},
-            {"name": "赠品", "price": 0, "quality": "蓝", "x": 100, "y": 200},
+            {"name": "投射教科书", "price": 100, "quality": "金", "x": 100, "y": 100},
+            {"name": "精力饮料", "price": 0, "quality": "蓝", "x": 100, "y": 200},
         ]
         task = FakeTask([])
+        task._style = "训练流"
         pick, _ = task.pick_shop_item(items, None, "红包→彩→金→紫")
-        self.assertEqual(pick["name"], "赠品")
+        self.assertEqual(pick["name"], "精力饮料")
 
     def test_shop_never_spends_all(self):
         """2026-11-05：**任何日子都不清空**（比赛日也不清空）。
@@ -5056,10 +5059,10 @@ class PlaceModulesRules(unittest.TestCase):
         没有「把钱花光」分支：钱不够就停手，不会为了清空去买买不起的东西。
         """
         items = [
-            {"name": "旧货", "price": 45, "quality": "蓝", "x": 100, "y": 100},
-            {"name": "废纸", "price": 30, "quality": "白", "x": 100, "y": 200},
+            {"name": "投射教科书", "price": 100, "quality": "金", "x": 100, "y": 100},
         ]
         task = FakeTask([])
+        task._style = "训练流"
         pick, reason = task.pick_shop_item(items, 0, "红包→彩→金→紫")
         self.assertIsNone(pick)
         self.assertIn("没有买得起", reason)
@@ -5069,12 +5072,13 @@ class PlaceModulesRules(unittest.TestCase):
         self.assertEqual(list(params)[:3], ["items", "money", "policy"])
 
     def test_shop_buys_crit_card_when_policy_enabled(self):
-        """2026-11-06：策略白名单 = 彩/金/紫。彩卡买（商店暂无彩卡，留缺口）。"""
+        """2026-11-06：策略白名单 = 彩/金/紫（训练专属教科书彩 > 金）。"""
         items = [
-            {"name": "传说手册", "price": 120, "quality": "彩", "x": 100, "y": 50},
-            {"name": "训练手册", "price": 100, "quality": "金", "x": 100, "y": 200},
+            {"name": "投射教科书", "price": 120, "quality": "彩", "x": 100, "y": 50},
+            {"name": "防守教科书", "price": 100, "quality": "金", "x": 100, "y": 200},
         ]
         task = FakeTask([])
+        task._style = "训练流"
         pick, _ = task.pick_shop_item(items, 500, "红包→彩→金→紫")
         self.assertEqual(pick["quality"], "彩")            # 彩 > 金
 
@@ -9379,22 +9383,27 @@ class PurchaseRules(unittest.TestCase):
         self.assertIn("右侧详情对不上", "".join(task.logs))
         self.assertNotIn("买「精力饮料」", "".join(task.logs))
 
-    def test_shop_week6_nugget_style_only_must_take(self):
-        """2026-11-11 用户口径：扭蛋流/小游戏流前 6 周只拿必拿，钱留周末。"""
+    def test_shop_week6_nugget_style_only_cash_and_stamina(self):
+        """2026-12-17：扭蛋流/小游戏流最后一天前只买现金+精力；预留 120 照旧。"""
         for style in ("扭蛋流", "小游戏流"):
             task, texts = self._shop([("精力饮料", 30)], money=120, week=6,
                                      style=style)
             self.assertTrue(task.handle_shop(texts))
             self.assertNotIn("买「精力饮料」", "".join(task.logs))
-            self.assertIn("只买必拿", "".join(task.logs))
+            self.assertIn("要留 120", "".join(task.logs))
             # 必拿（老板的馈赠）照拿
             task, texts = self._shop([("老板的馈赠", 0)], money=0, week=6,
                                      style=style)
             self.assertTrue(task.handle_shop(texts))
             self.assertIn("买「老板的馈赠」", "".join(task.logs))
+            # 教科书/牛奶不买（训练流专属）
+            task, texts = self._shop([("投射教科书", 100), ("特训牛奶", 50)],
+                                     money=300, week=6, style=style)
+            self.assertTrue(task.handle_shop(texts))
+            self.assertNotIn("买「", "".join(task.logs))
 
-    def test_shop_week7_saturday_nugget_style_only_must_take(self):
-        """2026-12-16 用户口径：只拿必拿保持到第 7 周周六，周日才放开。"""
+    def test_shop_week7_saturday_nugget_style_only_cash(self):
+        """2026-12-17：最后一天前属性不买；第 7 周周六扭蛋/小游戏只剩现金。"""
         for style in ("扭蛋流", "小游戏流"):
             task, texts = self._shop([("弹跳秘籍+", 100)], money=300, week=7,
                                      day="六", style=style)
@@ -9402,8 +9411,8 @@ class PurchaseRules(unittest.TestCase):
             task._attr_caps = {"弹跳": 1575}
             self.assertTrue(task.handle_shop(texts))
             self.assertNotIn("买「弹跳秘籍+」", "".join(task.logs))
-            self.assertIn("只买必拿", "".join(task.logs))
-            # 第 7 周周日：放开只拿必拿，按最后一天规则买属性商品
+            self.assertIn("最后一周", "".join(task.logs))
+            # 第 7 周周日（最后一天）：只买属性清余额
             task, texts = self._shop([("弹跳秘籍+", 100)], money=300, week=7,
                                      day="日", style=style)
             task.info["attrs"] = {"弹跳": 800}
@@ -9411,23 +9420,19 @@ class PurchaseRules(unittest.TestCase):
             self.assertTrue(task.handle_shop(texts))
             self.assertIn("买「弹跳秘籍+」", "".join(task.logs))
 
-    def test_shop_week6_training_style_buys_normally(self):
-        """2026-11-11 用户口径：训练流/商店流前 6 周没有「留钱给周末」那条。
-
-        2026-11-15 起只有一条限制：买完要留 120 给扭蛋（`shop.keep_money_before_last_day`），
-        所以这里给 300 —— 买 130 还剩 170。
-        """
+    def test_shop_week6_training_style_buys_allowed_categories(self):
+        """2026-12-17：训练流/商店流第 6 周可买精力（预留 120 照旧）。"""
         for style in ("训练流", "商店流"):
-            task, texts = self._shop([("弹跳秘籍++", 130)], money=300,
+            task, texts = self._shop([("精力饮料+", 50)], money=300,
                                      week=6, style=style)
             self.assertTrue(task.handle_shop(texts))
-            self.assertIn("买「弹跳秘籍++」", "".join(task.logs))
+            self.assertIn("买「精力饮料+」", "".join(task.logs))
 
     def test_shop_attribute_special_beats_all_attr(self):
         """2026-12-09：属性类内部全属性排在其他专项之后。"""
         task, texts = self._shop(
             [("全能饮料+", 110), ("意识秘籍+", 100)],
-            money=500, quality="金")
+            money=500, quality="金", week=7, day="日")
         task.configured_captain = lambda: "佐久间雨乃"   # 大前 → 弹跳/防守
         task.info["attrs"] = {"意识": 800}
         task._attr_caps = {"意识": 1575}
@@ -9435,37 +9440,40 @@ class PurchaseRules(unittest.TestCase):
         self.assertIn("买「意识秘籍+」", "".join(task.logs))
 
     def test_shop_same_color_kind_order(self):
-        """2026-11-13：同品质内 教程/指导书 > 手册 > 教科书；教程与指导书同档按数值分。"""
+        """2026-12-17：训练流专属档内 教程/指导书 > 教科书；教程与指导书同级按数值。"""
         task, texts = self._shop(
-            [("投射教科书", 100), ("器材手册", 100), ("器材指导教程", 100)],
-            money=500, quality="紫")
+            [("投射教科书", 100), ("器材指导教程", 100)],
+            money=500, quality="紫", style="训练流")
         self.assertTrue(task.handle_shop(texts))
         self.assertIn("买「器材指导教程」", "".join(task.logs))
 
         task, texts = self._shop(
-            [("投射教科书", 100), ("器材手册", 100)], money=500, quality="紫")
+            [("投射教科书", 100), ("器材指导书", 100)],
+            money=500, quality="紫", style="训练流")
         self.assertTrue(task.handle_shop(texts))
-        self.assertIn("买「器材手册」", "".join(task.logs))
+        self.assertIn("买「器材指导书」", "".join(task.logs))
 
         # 同档：教程(40%) 比 指导书(20%) 先
         task, texts = self._shop(
-            [("器材指导书", 100), ("器材指导教程", 100)], money=500, quality="紫")
+            [("器材指导书", 100), ("器材指导教程", 100)], money=500,
+            quality="紫", style="训练流")
         self.assertTrue(task.handle_shop(texts))
         self.assertIn("买「器材指导教程」", "".join(task.logs))
 
-    def test_shop_quality_still_beats_kind(self):
-        """2026-11-13 用户口径：品类只在同品质内比较（金教科书 > 紫教程）。"""
+    def test_shop_tier_beats_quality(self):
+        """2026-12-17：专属档位先于品质（紫教程 > 金教科书）。"""
         task, texts = self._shop([("投射教科书", 100), ("器材指导教程", 100)],
-                                 money=500)
+                                 money=500, style="训练流")
         task.card_quality = lambda name, pt: (
             "金" if "教科书" in name.name else "紫", 30, 150)
         self.assertTrue(task.handle_shop(texts))
-        self.assertIn("买「投射教科书」", "".join(task.logs))
+        self.assertIn("买「器材指导教程」", "".join(task.logs))
 
     def test_shop_attribute_sub_order(self):
         """2026-11-13：属性内 优先属性 > 专属饮料 > 奇妙秘籍 > 其他。"""
         def task_with(items):
-            task, texts = self._shop(items, money=500, quality="金")
+            task, texts = self._shop(items, money=500, quality="金",
+                                     week=7, day="日")
             task.configured_captain = lambda: "佐久间雨乃"   # 大前 → 弹跳/防守
             task.info["attrs"] = {"弹跳": 800, "投射": 800}
             task._attr_caps = {"弹跳": 1575, "投射": 1575}
@@ -9482,9 +9490,9 @@ class PurchaseRules(unittest.TestCase):
         self.assertIn("买「专属饮料++」", "".join(task.logs))
 
     def test_shop_skips_attr_with_small_gap(self):
-        """2026-11-13：属性缺口 < 100 → 不买该属性的商品。"""
+        """2026-11-13：属性缺口 < 100 → 不买该属性的商品（最后一天也适用）。"""
         task, texts = self._shop([("弹跳秘籍+", 100), ("意识秘籍+", 100)],
-                                 money=500, quality="金")
+                                 money=500, quality="金", week=7, day="日")
         task.configured_captain = lambda: "佐久间雨乃"
         task.info["attrs"] = {"弹跳": 1500, "意识": 800}
         task._attr_caps = {"弹跳": 1575, "意识": 1575}
@@ -9527,8 +9535,8 @@ class PurchaseRules(unittest.TestCase):
 
     def test_shop_random_drink_ranked_after_determined(self):
         task, texts = self._shop(
-            [("偶然饮料+", 50), ("弹跳秘籍+", 100)], money=300, week=6,
-            quality="紫")
+            [("偶然饮料+", 50), ("弹跳秘籍+", 100)], money=300, week=7,
+            day="日", quality="紫")
         task.info["attrs"] = {"弹跳": 800}
         task._attr_caps = {"弹跳": 1575}
         self.assertTrue(task.handle_shop(texts))
@@ -9536,17 +9544,14 @@ class PurchaseRules(unittest.TestCase):
         self.assertIn("买「弹跳秘籍+」", log)
 
     def test_shop_week7_skips_paid_drink(self):
-        """2026-11-13 用户口径：第 7 周（赛季末）不再买付费的牛奶/精力。
-
-        训练增益类在最后一周没价值了；0 元商品不受限（见下一条测试）。
-        2026-11-14 补充：第 7 周**整周**都过滤器材/教科书/牛奶/精力，
-        所以「只剩付费饮料」现在由**新规则**接管（关店理由不同）。
-        """
+        """2026-12-17：最后一天前属性不买；第 7 周整周牛奶/精力也被滤掉 →
+        周一到周六只剩现金可买。"""
         task, texts = self._shop([("精力饮料", 30), ("弹跳秘籍++", 100)],
                                  money=300, week=7)
         self.assertTrue(task.handle_shop(texts))
-        self.assertNotIn("买「精力饮料」", "".join(task.logs))
-        self.assertIn("买「弹跳秘籍++」", "".join(task.logs))
+        log = "".join(task.logs)
+        self.assertNotIn("买「精力饮料」", log)
+        self.assertNotIn("买「弹跳秘籍++」", log)
         # 只剩付费饮料 → 关店
         task, texts = self._shop([("精力饮料", 30)], money=300, week=7)
         self.assertTrue(task.handle_shop(texts))
@@ -9563,18 +9568,19 @@ class PurchaseRules(unittest.TestCase):
         self.assertTrue(task.handle_shop(texts))
         self.assertIn("买「弹跳秘籍+」", "".join(task.logs))
 
-    def test_final_week_skips_equipment_and_textbook(self):
-        """第 7 周整周：器材/教科书/牛奶/精力不买（2026-11-14 用户口径）。"""
+    def test_final_week_skips_attribute_and_equipment(self):
+        """2026-12-17：第 7 周平日属性留到最后一天；器材/教科书也被滤掉 → 关店。"""
         task, texts = self._shop(
             [("器材指导书", 80), ("弹跳教科书+", 100), ("弹跳秘籍+", 100)],
-            money=300, week=7, day="六", quality="金")
+            money=300, week=7, day="六", quality="金", style="训练流")
         task.info["attrs"] = {"弹跳": 800}
         task._attr_caps = {"弹跳": 1575}
         self.assertTrue(task.handle_shop(texts))
         log = "".join(task.logs)
-        self.assertIn("买「弹跳秘籍+」", log)
+        self.assertNotIn("买「弹跳秘籍+」", log)
         self.assertNotIn("买「器材指导书」", log)
         self.assertNotIn("买「弹跳教科书+」", log)
+        self.assertIn("最后一周", log)
 
     def test_final_match_skips_equipment_and_textbook(self):
         """第7周周日（最后一场比赛）：器材/教科书兑现不了 → 不买。
@@ -9614,22 +9620,22 @@ class PurchaseRules(unittest.TestCase):
         self.assertIn("只剩蓝/白商品", "".join(task.logs))
 
     def test_final_match_only_on_sunday(self):
-        """第7周周六不启用：蓝属性仍按平时的「不买蓝白」处理。"""
+        """第7周周六不启用；属性最后一天前不买 → 关店。"""
         task, texts = self._shop(
             [("弹跳秘籍+", 100)], money=300, week=7, day="六", quality="蓝")
         task.info["attrs"] = {"弹跳": 800}
         task._attr_caps = {"弹跳": 1575}
         self.assertTrue(task.handle_shop(texts))
-        self.assertIn("只剩蓝/白商品", "".join(task.logs))
+        self.assertNotIn("买「弹跳秘籍+」", "".join(task.logs))
 
     def test_final_match_needs_day(self):
-        """星期读不到时不猜「最后一场」：按平时规则，蓝属性不买。"""
+        """星期读不到时不猜「最后一场」：保守不买属性。"""
         task, texts = self._shop(
             [("弹跳秘籍+", 100)], money=300, week=7, day=None, quality="蓝")
         task.info["attrs"] = {"弹跳": 800}
         task._attr_caps = {"弹跳": 1575}
         self.assertTrue(task.handle_shop(texts))
-        self.assertIn("只剩蓝/白商品", "".join(task.logs))
+        self.assertNotIn("买「弹跳秘籍+」", "".join(task.logs))
 
     def test_shop_still_buys_free_drink_from_week7(self):
         """第 7 周以后：免费的精力饮料照样拿（0 元不花零用钱）。"""
@@ -9744,62 +9750,75 @@ class PurchaseRules(unittest.TestCase):
             self.assertNotIn(f"买「{name}」", "".join(task.logs))
 
     def test_shop_training_buff_only_training_style(self):
-        """2026-11-24：神之庇佑/同心护符是训练流专属，最后一周也不买。"""
-        task, texts = self._shop([("神之庇佑", 70)], money=500, style="训练流")
+        """2026-12-17：神之庇佑永不买；同心护符仍训练流专属（最后一周过滤）。"""
+        for name in ("神之庇佑", "神之庇佑+", "神之庇佑++"):
+            task, texts = self._shop([(name, 70)], money=500, style="训练流")
+            self.assertTrue(task.handle_shop(texts))
+            self.assertNotIn(f"买「{name}」", "".join(task.logs))
+        task, texts = self._shop([("同心护符", 100)], money=500, style="训练流")
         self.assertTrue(task.handle_shop(texts))
-        self.assertIn("买「神之庇佑」", "".join(task.logs))
-        task, texts = self._shop([("神之庇佑", 70)], money=500, style="商店流")
+        self.assertIn("买「同心护符」", "".join(task.logs))
+        task, texts = self._shop([("同心护符", 100)], money=500, style="商店流")
         self.assertTrue(task.handle_shop(texts))
-        self.assertNotIn("买「神之庇佑」", "".join(task.logs))
-        task, texts = self._shop([("神之庇佑", 70)], money=500,
+        self.assertNotIn("买「同心护符」", "".join(task.logs))
+        task, texts = self._shop([("同心护符", 100)], money=500,
                                  week=7, style="训练流")
         self.assertTrue(task.handle_shop(texts))
-        self.assertNotIn("买「神之庇佑」", "".join(task.logs))
+        self.assertNotIn("买「同心护符」", "".join(task.logs))
 
     def test_shop_attribute_drinks_are_buyable(self):
-        """2026-11-11 用户口径：全能/专属/偶然是属性类，不再是永不买。"""
+        """2026-12-17：属性/秘籍最后一天才买；牛奶仅训练流专属。"""
         for name in ("全能饮料+", "专属饮料+", "偶然饮料+"):
-            task, texts = self._shop([(name, 60)], money=500)
+            task, texts = self._shop([(name, 60)], money=500, week=7, day="日")
             self.assertTrue(task.handle_shop(texts))
             self.assertIn(f"买「{name}」", "".join(task.logs))
-        # 牛奶对所有流派都参与排序（商店内顺序统一）
-        task, texts = self._shop([("特训牛奶+", 60)], money=500)
+        task, texts = self._shop([("特训牛奶+", 60)], money=500, style="训练流")
         self.assertTrue(task.handle_shop(texts))
         self.assertIn("买「特训牛奶+」", "".join(task.logs))
 
     def test_shop_unknown_item_goes_last(self):
         """未登记商品（不在表里、不匹配前缀）排最后，不抢已知商品的位。"""
         task, texts = self._shop([("弹跳秘籍++", 130), ("神秘手册", 150)],
-                                 money=500)
+                                 money=500, week=7, day="日")
         self.assertTrue(task.handle_shop(texts))
         self.assertIn("买「弹跳秘籍++」", "".join(task.logs))
         self.assertIn("未登记商品", "".join(task.logs))
-        # 只剩未登记商品时照买（属性类兜底）
-        task, texts = self._shop([("神秘手册", 60)], money=500)
+        # 只剩未登记商品时照买（属性类兜底，仅最后一天）
+        task, texts = self._shop([("神秘手册", 60)], money=500,
+                                 week=7, day="日")
         self.assertTrue(task.handle_shop(texts))
         self.assertIn("买「神秘手册」", "".join(task.logs))
 
-    def test_shop_priority_order_is_style_independent(self):
-        """商店内顺序不吃流派：牛奶 > 精力 > 同品质其余（含教科书/属性）。
-
-        2026-11-11 用户口径：商店里同一件商品的相对价值与流派无关，
-        流派只决定「进不进店、带多少钱」。
-        """
-        for style in ("训练流", "商店流", "扭蛋流", "小游戏流"):
-            task, texts = self._shop([("特训牛奶+", 60), ("弹跳秘籍++", 130)],
-                                     money=500, style=style)
-            self.assertTrue(task.handle_shop(texts))
-            self.assertIn("买「特训牛奶+」", "".join(task.logs))
-
-            task, texts = self._shop([("精力饮料++", 70), ("弹跳秘籍++", 130)],
+    def test_shop_priority_order_new_rules(self):
+        """2026-12-17：训练流按 精力→专属档 排序；其他流派只买精力；属性最后一天前不买。"""
+        # 训练流：牛奶 > 属性（属性最后一天前不买）
+        task, texts = self._shop([("特训牛奶+", 60), ("弹跳秘籍++", 130)],
+                                 money=500, style="训练流")
+        self.assertTrue(task.handle_shop(texts))
+        log = "".join(task.logs)
+        self.assertIn("买「特训牛奶+」", log)
+        self.assertNotIn("买「弹跳秘籍++」", log)
+        # 精力 > 牛奶（专属档）
+        task, texts = self._shop([("精力饮料++", 70), ("特训牛奶+", 60)],
+                                 money=500, style="训练流", stamina="40/130")
+        self.assertTrue(task.handle_shop(texts))
+        self.assertIn("买「精力饮料++」", "".join(task.logs))
+        # 教科书 > 属性（最后一天前）
+        task, texts = self._shop([("投射教科书", 100), ("弹跳秘籍++", 130)],
+                                 money=500, style="训练流")
+        self.assertTrue(task.handle_shop(texts))
+        self.assertIn("买「投射教科书」", "".join(task.logs))
+        # 非训练流：牛奶/教科书不买，精力照买
+        for style in ("商店流", "扭蛋流", "小游戏流"):
+            task, texts = self._shop([("特训牛奶+", 60), ("精力饮料++", 70)],
                                      money=500, style=style, stamina="40/130")
             self.assertTrue(task.handle_shop(texts))
-            self.assertIn("买「精力饮料++」", "".join(task.logs))
-
-            task, texts = self._shop([("投射教科书", 100), ("弹跳秘籍++", 130)],
-                                     money=500, style=style)
+            log = "".join(task.logs)
+            self.assertIn("买「精力饮料++」", log)
+            self.assertNotIn("买「特训牛奶+」", log)
+            task, texts = self._shop([("特训牛奶+", 60)], money=500, style=style)
             self.assertTrue(task.handle_shop(texts))
-            self.assertIn("买「投射教科书」", "".join(task.logs))
+            self.assertNotIn("买「特训牛奶+」", "".join(task.logs))
 
     def test_shop_yogurt_beats_attribute(self):
         """2026-11-11 用户口径：酸奶（精力 T2）排在属性商品（T5）前面。"""
@@ -9808,29 +9827,27 @@ class PurchaseRules(unittest.TestCase):
         self.assertIn("买「酸奶」", "".join(task.logs))
 
     def test_shop_stamina_gate_blocks_overflow(self):
-        """2026-11-08 用户口径①：登记了恢复量的饮料，当前+恢复量超上限不买。"""
-        from src.tasks.training.constants import SHOP_STAMINA_ITEMS
-        SHOP_STAMINA_ITEMS["测试精力饮料"] = ("immediate", 60)
-        try:
-            # 100+60 > 130 → 拒买饮料，买其余商品
-            task, texts = self._shop([("测试精力饮料", 50), ("训练手册", 100)],
-                                     money=300, stamina="100/130")
-            self.assertTrue(task.handle_shop(texts))
-            self.assertIn("买「训练手册」", "".join(task.logs))
-            # 只剩饮料且溢出 → 关店，日志带拒因
-            task, texts = self._shop([("测试精力饮料", 50)], money=300,
-                                     stamina="100/130")
-            self.assertTrue(task.handle_shop(texts))
-            self.assertIn("恢复精力商品不满足门槛", "".join(task.logs))
-            self.assertIn("溢出", "".join(task.logs))
-        finally:
-            del SHOP_STAMINA_ITEMS["测试精力饮料"]
+        """2026-12-17：精力门槛照旧：100+70 > 130 溢出拒买，其余可买项照买。"""
+        task, texts = self._shop([("精力饮料++", 50), ("投射教科书", 100)],
+                                 money=300, stamina="100/130", style="训练流")
+        self.assertTrue(task.handle_shop(texts))
+        log = "".join(task.logs)
+        self.assertIn("买「投射教科书」", log)
+        self.assertNotIn("买「精力饮料++」", log)
+        # 只剩饮料且溢出 → 关店，日志带拒因
+        task, texts = self._shop([("精力饮料++", 50)], money=300,
+                                 stamina="100/130", style="训练流")
+        self.assertTrue(task.handle_shop(texts))
+        self.assertIn("恢复精力商品不满足门槛", "".join(task.logs))
+        self.assertIn("溢出", "".join(task.logs))
 
     def test_shop_stamina_gate_full_and_daily(self):
         """2026-11-08 用户口径②③：全部恢复缺口 >100、持续型精力 < 一半才买。"""
-        from src.tasks.training.constants import SHOP_STAMINA_ITEMS
+        from src.tasks.training.constants import SHOP_ITEMS, SHOP_STAMINA_ITEMS
         SHOP_STAMINA_ITEMS["测试回满"] = ("full", None)
+        SHOP_ITEMS["测试回满"] = ("stamina", 50, None)
         SHOP_STAMINA_ITEMS["测试持续"] = ("daily", None)
+        SHOP_ITEMS["测试持续"] = ("stamina", 50, None)
         try:
             task, texts = self._shop([("测试回满", 50)], money=200, stamina="40/130")
             self.assertTrue(task.handle_shop(texts))
@@ -9846,7 +9863,9 @@ class PurchaseRules(unittest.TestCase):
             self.assertIn("买「测试持续」", "".join(task.logs))
         finally:
             del SHOP_STAMINA_ITEMS["测试回满"]
+            del SHOP_ITEMS["测试回满"]
             del SHOP_STAMINA_ITEMS["测试持续"]
+            del SHOP_ITEMS["测试持续"]
 
     def test_shop_stamina_unregistered_amount_is_estimated(self):
         """2026-11-12 用户口径：恢复量未登记的精力商品**不再直接放行**。
@@ -9880,15 +9899,17 @@ class PurchaseRules(unittest.TestCase):
 
     def test_shop_closes_when_nothing_affordable(self):
         """买不起任何东西才关店（不是「余额低于门槛」）。"""
-        task, texts = self._shop([("器材手册+", 150)], money=80)
+        task, texts = self._shop([("投射教科书+", 150)], money=80,
+                                 style="训练流")
         self.assertTrue(task.handle_shop(texts))
         self.assertIn("没有买得起的商品了", "".join(task.logs))
 
     def test_shop_unknown_money_buys_nothing_paid(self):
         """零用钱读不到时不盲买（旧游戏厅死循环就是这么来的）。"""
-        task, texts = self._shop([("器材手册+", 100)], money=None)
+        task, texts = self._shop([("投射教科书", 100)], money=None,
+                                 style="训练流")
         self.assertTrue(task.handle_shop(texts))
-        self.assertFalse(any("器材手册" in str(a) for a in task.actions))
+        self.assertFalse(any("投射教科书" in str(a) for a in task.actions))
 
     def test_arcade_buys_twice_when_money_changes(self):
         """羽漱川湊能买两次：钱变了就不算「没成交」，不设次数上限。"""

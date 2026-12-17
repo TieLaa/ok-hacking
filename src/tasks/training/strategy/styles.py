@@ -59,11 +59,10 @@
 #   练 / 休        先进科目页     先进科目页     先进科目页         先进科目页
 #   周四低精力     ——            ——            精力 < 60 直接休   精力 < 60 直接休
 #   进店           有标签就进     有标签就进     有标签就进         有标签就进
-#   店内买什么     同顺序         同顺序         同顺序             同顺序
-#   店内留钱       不留           不留           第7周周日前只拿必拿    第7周周日前只拿必拿
+#   店内买什么     现金/精力/专属档  现金/精力      现金/精力          现金/精力
 #   有出行按钮     见第四节       见第四节       见第四节           见第四节
 #
-#   已迁  周日前只拿必拿   → places/shop.py: save_money_for_weekend（读 saves_money）
+#   已迁  最后一天前白名单   → places/shop.py: pick_shop_item（2026-12-17，取代 saves_money）
 #   已迁  周四低精力阈值   → styles.py: Style.should_rest（thursday_rest + 参数）
 #
 # ============================================================================
@@ -137,7 +136,6 @@ class Style:
     weekend_main = None           # 周末花钱去哪个地点？None = 周末不专门消费
     weekend_plan = ("餐厅",)      # 没有主地点时，今天按顺序去哪？
     ends_day_after_venue = False  # 主地点买到/玩完，今天还去餐厅打工吗？
-    saves_money = False           # 第 7 周周日前商店要不要少买、把钱留给周末？
     cash_first = False            # 步行街：先看钱够不够，还是先看卡好不好？
     teammate_first = False        # 公园：队友多 2 个就改划船吗？
     discount_bonus = False        # 主地点贴「打折！」且钱差一点时，先绕过去？
@@ -377,7 +375,7 @@ class GachaStyle(Style):
 
     工作日
         · 周四精力 < 60 直接休息（保证周五还能进出行地图）
-        · 商店第 7 周周日前只拿必拿，钱留给周末
+        · 商店第 7 周周日前只买现金和精力（属性留到最后一天清余额）
     周末
         · 去步行街；钱 < 360 就先只去餐厅打工攒钱，攒够再去
         · 抽到卡当天收工，不再去餐厅 —— 钱已经花掉了
@@ -389,7 +387,6 @@ class GachaStyle(Style):
     weekend_main = "步行街"
     weekend_plan = ("步行街", "餐厅")
     ends_day_after_venue = True
-    saves_money = True
     cash_first = True
     teammate_first = True
     discount_bonus = True
@@ -399,7 +396,7 @@ class GachaStyle(Style):
 class MiniGameStyle(Style):
     """小游戏流（周末去游戏厅玩小游戏那类队长）。
 
-    和扭蛋流几乎一样：周末去游戏厅、第 7 周周日前留钱、钱不够先打工、周四低精力休息。
+    和扭蛋流几乎一样：周末去游戏厅、第 7 周周日前商店只买现金和精力、钱不够先打工、周四低精力休息。
     唯一不同：玩完小游戏游戏会自己结束，「今天去过游戏厅」本身就是标记，
     不需要额外的「收工」开关（ends_day_after_venue = False）。
     """
@@ -407,7 +404,6 @@ class MiniGameStyle(Style):
     name = "小游戏流"
     weekend_main = "游戏厅"
     weekend_plan = ("游戏厅", "餐厅")
-    saves_money = True
     cash_first = True
     teammate_first = True
     thursday_rest = True
@@ -424,15 +420,13 @@ STYLE_OPTIONS = tuple(STYLES)
 CONFIG_STYLE_OPTIONS = (UNSET_STYLE, *STYLE_OPTIONS)
 
 # 流派没定 / 认不出名字时的兜底：`cash_first` / `teammate_first` 按
-# **非训练流**处理（与收口前的 `style != "训练流"` 等价）；`saves_money` 更保守 ——
-# 认不出流派时宁可少花钱（同 `shop.save_money_for_weekend`）。
+# **非训练流**处理（与收口前的 `style != "训练流"` 等价）。
 class UnknownStyle(Style):
     """兜底流派：名字为空，行为按「非训练流」走。"""
 
     name = ""
     cash_first = True
     teammate_first = True
-    saves_money = True
 
 
 UNKNOWN = UnknownStyle()

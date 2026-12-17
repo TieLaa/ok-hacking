@@ -17,16 +17,20 @@
 
 2026-11-05 用户口径：进了店就按「商店购买策略」正常顺序买，**不清空**。
 
-2026-11-11 用户口径（**取代**「第 7 周前只买 0 元」和「彩金紫」两套旧规则）：
-- 商店内顺序**对所有流派相同**（2026-11-13 定稿：现金 → 牛奶 → 精力 →
-  器材指导教程/指导书 → 器材手册 → 教科书 → 属性）。流派只决定「进不进店、
-  带多少钱」，不决定买什么；
-- **训练流 / 商店流**：进店就按顺序买，不设周数限制；
-- **扭蛋流 / 小游戏流**：第 7 周周六及之前零花钱留给周末的步行街/游戏厅，
-  只拿必拿；第 7 周周日（最后一天）才放开；
-- 现金类（老板的馈赠 / 大乐透）永远最先，纯赚档不看余额；
-- 苦味/怪味、神之庇佑、同心护符：当前策略下不买；
-- 精力商品仍过三类门槛（见 `shop_stamina_gate`）。
+2026-12-17 用户口径（**取代** 11-11/11-13 的「全流派同一顺序」）：
+- 现金类（老板的馈赠 / 大乐透）永远最先；
+- 通用：**神之庇佑、器材手册系列永不买**；**秘籍/属性饮料（attribute 类）
+  最后一天（第 7 周周日）之前不买**（所有流派，含商店流；日期读不到按保守）；
+- 第 1–6 周（及日期读不到）：
+  - **训练流**：精力 → 训练专属档（**牛奶 → 同心护符 → 器材指导教程/指导书
+    （同级）→ 各科教科书**，均为 catalog 训练流 exclusive）；
+  - **扭蛋流 / 小游戏流 / 未知**：只买 精力；
+  - **商店流**：不套白名单（方案待后续按角色天赋定），仍受通用/专属过滤；
+- 第 7 周：原 `final_week` 过滤保留（牛奶/精力/训练/器材/教科书已无价值）；
+  周一到周六属性留到最后一天 → 实际只剩现金；周日 `final_match` 只买
+  0 元 + 属性（蓝也买、白不买）清余额；
+- 牛奶/精力不按颜色筛；训练专属档里的教程/指导书/教科书蓝/白不买；
+- 精力过三类门槛（`shop_stamina_gate`）；买完仍须遵守 120 预留（目标卡未齐时）。
 """
 
 from src.tasks.ui import labels
@@ -83,19 +87,17 @@ EXIT_COORDS = (0.929, 0.162)
 class ShopPlace:
     """商店的判断与状态。**不点击**，只给判断。"""
 
-    # 2026-11-12 用户口径（合并 11-11 的类别优先 + 11-08 的品质判断）：
-    # 顺序 = 现金 → 牛奶 → 精力 → 其余按 **彩/金/紫**（蓝/白不买）
-    # → 同品质内按下面 SHOP_SLOT_RULES。
-    # 牛奶/精力是功能性商品（用户口径里排在品质之前），不按颜色筛。
+    # 2026-12-17 用户口径（合并 11-12 的类别优先 + 12-17 训练流专属档）：
+    # 顺序 = 现金 → 精力 → 训练流专属档（牛奶 → 同心护符 → 教程/指导书 →
+    # 同品质优先科目的教科书）→ 其余按 彩/金/紫；蓝/白不买。
+    # 牛奶/精力是功能性商品，不按颜色筛。
     SHOP_BUY_QUALITIES = ("彩", "金", "紫")
     SHOP_QUALITY_RANK = {"彩": 0, "金": 1, "紫": 2}
-    SHOP_GROUP = {"milk": 0, "stamina": 1}   # 不在表里的进第 2 组（按品质）
     # 只挡**明确取色到**的蓝/白；"其他"=取色失败，不等于蓝卡，照买。
     SHOP_SKIP_QUALITIES = ("蓝", "白")
 
-    # 2026-11-13 用户口径：**同品质内**的先后
-    #   器材指导教程 / 器材指导书（同档，按数值分先后） → 器材手册 → 教科书 → 属性
-    # 牛奶/精力由 SHOP_GROUP 排在品质之前，不参与这张表。
+    # 2026-11-13 用户口径：**同品质内**的先后（教程/指导书与教科书现为训练流专属）
+    #   器材指导教程 / 器材指导书（同级，按数值分先后） → 器材手册 → 教科书 → 属性
     # 名字认不出时退回类别档，OCR 错字只会掉档、不会让商品消失。
     SHOP_SLOT_RULES = (
         ("器材指导教程", 0),
@@ -351,6 +353,13 @@ class ShopPlace:
                 return slot
         return self.SHOP_SLOT_BY_CATEGORY.get(category, 3)
 
+    def _is_style_exclusive(self, name):
+        """catalog 里是不是当前流派的专属商品（exclusive + styles 命中）。"""
+        item = codex.lookup(name)
+        return bool(item and item.get("source") == "shop"
+                    and item.get("exclusive")
+                    and self.style in (item.get("styles") or []))
+
     def shop_known(self, name):
         """这个名字认得出来吗？catalog → 精确表 → 基础名 → 前缀，任一层命中就算。"""
         item = codex.lookup(name)
@@ -385,22 +394,12 @@ class ShopPlace:
         if cat == "textbook":
             return val[1]
         if cat == "equipment_boost":
-            return val[1] if isinstance(val, tuple) else 0
+            if isinstance(val, tuple):
+                return val[1]
+            return val if isinstance(val, (int, float)) else 0
         if cat == "stamina" and isinstance(val, tuple):
             return val[0]
         return val if isinstance(val, (int, float)) else 0
-
-    def save_money_for_weekend(self):
-        """这个流派的零花钱要留给周末自己的场所吗？
-
-        2026-11-11 用户口径：
-        - 扭蛋流（步行街）/ 小游戏流（游戏厅）要留 360，第 7 周周六及之前只拿必拿；
-        - 训练流 / 商店流不设这道限制，进店就按顺序买；
-        - 流派未知时按保守处理（当作要留钱）。
-        """
-        if not self.style_known:
-            return True
-        return styles.style_spec(self.style).saves_money
 
     def shop_targets(self):
         """本局要重点买的科目/属性集合；None = 不筛选（目前默认）。
@@ -460,30 +459,20 @@ class ShopPlace:
         """选哪件商品？返回 (商品, 原因) 或 (None, 原因)。
 
         2026-11-11 重构（用户口径）：**一条管道** admit → tier → rank，
-        不再有「彩金紫」和「精力垫底」的硬编码分支。
-
-        顺序：
-          1. 永不买（苦味/怪味/庇佑/护符）直接剔；
-          2. 「不买」策略总否决；
-          3. 现金类（老板的馈赠/大乐透）无条件优先；
-          4. 扭蛋流/小游戏流第 7 周前只买 0 元；
-          5. 精力类过三类门槛；
-          6. 余额不够的不买；
-          7. 排序分组：**牛奶 → 精力 → 其余**；牛奶/精力不按颜色筛（功能性商品），
-             其余**只挡明确的蓝/白**，取色失败（其他）照买（0 元商品不受限）；
-          8. 时限商品要剩余训练日够；
-          9. 排序：分组 → 其余组的品质 彩→金→紫 → 同品质档位
-             （器材指导教程/指导书 → 器材手册 → 教科书 → 属性）
-             → 属性子档 → 数值 → 价格。
-
-        2026-11-12 用户口径（对 11-11 的补充，不是回退）：
-        现金、牛奶依然最先，接着各种精力商品，然后才按 彩→金→紫 挑；
-        同品质内再按 2026-11-13 的档位表。11-11 的「牛奶/精力优先」保留。
-        「默认不买蓝色」只作用于最后一组 —— 蓝色属性饮料不再被买走。
-
-        2026-11-13 用户口径（最后一场比赛）：第 7 周周日只买直接加六维的
-        属性商品，**不分品质**（蓝/白也买）；器材、教科书、牛奶、精力都不买。
-        属性缺口、`soft_cap` 减半、余额、0 元商品规则照旧。
+        2026-12-17 起按流派/日期口径重排：
+          1. `SHOP_NEVER_BUY`（神之庇佑 / 器材手册）永不买；策略「不买」总否决；
+          2. 现金类（老板的馈赠 / 乐透）最先返回；
+          3. 最后一天前全局禁 attribute（日期读不到同样禁）；
+          4. 第 7 周整周过滤（牛奶/精力/训练/器材/教科书已无价值）；
+          5. 第 7 周周日只买 0 元 + 属性（蓝也买、白不买）；
+          6. 最后一天前白名单（非商店流且非最后一天）：
+             训练流 = 精力 + 训练专属（catalog exclusive 命中）；
+             扭蛋 / 小游戏 / 未知 = 只精力；商店流不套白名单；
+          7. 精力门槛；120 预留（目标卡未齐）；时限商品训练日要求；
+          8. 颜色：牛奶/精力不筛；其余蓝/白不买（final_match 蓝买、白不买）；
+          9. 排序档位：精力 0 → 牛奶 1 → 同心护符 2 → 教程/指导书 3 →
+             教科书 4（同品质：优先属性科目 > 其他，再等级/数值）→ 其他 5
+             （彩→金→紫 → slot → 数值/价格）。档位 0~3 不看品质。
         """
         week, day = self.shop_date()
         items = [i for i in items
@@ -494,7 +483,7 @@ class ShopPlace:
 
         # 现金类：必拿。价格以**表里登记的售价**为准（OCR 把 0 元读成 200
         # 也照拿）；表里没有的才看 OCR 价格。
-        cash = [i for i in items if self.shop_category(i["name"]) == "cash"]
+        cash = [i for i in items if self.item_category(i) == "cash"]
         for i in cash:
             hit = SHOP_ITEMS.get(i["name"])
             if hit is not None:
@@ -516,6 +505,12 @@ class ShopPlace:
         # 属性缺口、soft_cap 减半、余额、0 元商品规则照旧。
         final_week = week is not None and week >= LATE_SHOP_FROM_WEEK
         final_match = week == SHOP_SEASON_WEEKS and day == "日"
+
+        # 通用（2026-12-17 用户口径）：秘籍/属性饮料（attribute 类）最后一天
+        # （第 7 周周日）之前所有流派都不买；日期读不到按保守处理（同样不买）。
+        if not final_match:
+            items = [i for i in items
+                     if self.item_category(i) != "attribute"]
         # 2026-11-17 用户口径：第 7 周**周六起**不再留 120 —— 最后一次出行就在周六，
         # 留着也买不到下一张「笔记继承/球员位置」，反而挡住当天的金/彩卡。
         late_no_reserve = week == SHOP_SEASON_WEEKS and day in ("六", "日")
@@ -535,12 +530,20 @@ class ShopPlace:
             if not items:
                 return None, "最后一场比赛：店里没有属性商品，关店"
 
-        # 扭蛋流 / 小游戏流：第 7 周周六及之前零花钱要留周末，只拿必拿（现金类，
-        # 上面已经返回）；第 7 周周日（最后一天）才放开按顺序买。
-        restricted = (week is not None
-                      and not (week == SHOP_SEASON_WEEKS and day == "日"))
-        if restricted and self.save_money_for_weekend():
-            return None, "第 7 周周日前扭蛋/小游戏只买必拿（零花钱留周末）"
+        # 2026-12-17 用户口径：最后一天（第 7 周周日）之前——
+        #   训练流：只买 精力 + 训练流专属（牛奶/同心护符/教程/指导书/教科书）；
+        #   扭蛋流 / 小游戏流 / 未知流派：只买 精力（现金类已在上面返回）；
+        #   商店流：不套白名单（方案待按天赋再定，但仍受通用/专属过滤）。
+        # 日期读不到按保守处理（走白名单、不买属性）。
+        if self.style != "商店流" and not final_match:
+            if self.style == "训练流":
+                items = [i for i in items
+                         if self.item_category(i) == "stamina"
+                         or self._is_style_exclusive(i["name"])]
+            else:
+                items = [i for i in items if self.item_category(i) == "stamina"]
+            if not items:
+                return None, "最后一天前只买现金/精力/训练专属，关店"
 
         # 精力门槛：按 `SHOP_STAMINA_ITEMS` 登记表判（不是按类别），
         # 免费的不拦；登记表外的商品 `shop_stamina_gate` 直接返回 None。
@@ -557,15 +560,6 @@ class ShopPlace:
                 kept.append(i)
         if not kept:
             return None, "恢复精力商品不满足门槛，关店：" + "、".join(rejected)
-
-        # 2026-11-13 用户口径：第 7 周（赛季最后一周）不再买牛奶/精力。
-        # 0 元商品不受限：白送的不叫购买，和「0 元照拿」的既有口径一致。
-        if week is not None and week >= LATE_SHOP_FROM_WEEK:
-            kept = [i for i in kept
-                    if i["price"] == 0
-                    or self.item_category(i) not in ("milk", "stamina")]
-            if not kept:
-                return None, "第 7 周不买牛奶/精力，关店"
 
         # 余额（2026-11-15 用户口径）：**最后一天之前**买完要剩 120，
         # 保证出行日还买得起步行街的目标卡（笔记继承 / 球员位置）。
@@ -594,10 +588,8 @@ class ShopPlace:
                 if days_left >= SHOP_MIN_DAYS_LEFT.get(
                     self.item_category(i), 0)]
 
-        # 2026-11-12 用户口径（对 11-11 的补充，不是回退）：
-        #   现金 → 牛奶 → 精力 → 其余按 彩/金/紫 → 同品质档位（教程/手册/教科书/属性）。
-        # 牛奶/精力是功能性商品（用户把它们的优先级排在品质之前），**不按颜色筛**；
-        # 其余（教科书/器材/属性）默认只买 彩/金/紫 —— 蓝/白不买。
+        # 颜色：牛奶/精力不筛；其余（含训练专属教程/指导书/教科书）蓝/白不买，
+        # 最后一天蓝买白不买；取色失败（其他）照买 —— **不要求名字已登记**。
         #
         # 2026-11-12 用户口径（品质没认出来时）：**只挡明确的蓝/白**。
         #   - 牛奶/精力不按颜色筛（功能性商品，优先级本来就在品质之前）；
@@ -610,7 +602,7 @@ class ShopPlace:
         for i in affordable:
             cat = self.item_category(i)
             quality = i.get("quality")
-            if i["price"] == 0 or cat in self.SHOP_GROUP:
+            if i["price"] == 0 or cat in ("milk", "stamina"):
                 premium.append(i)
             elif final_match and quality != "白":
                 premium.append(i)
@@ -620,16 +612,17 @@ class ShopPlace:
             return None, "只剩蓝/白商品了（默认不买蓝色）"
         affordable = premium
 
-        # 排序：分组（牛奶→精力→其余）→ 其余组的品质 彩→金→紫
-        #       → 0 元 → 同品质档位（教程/指导书→手册→教科书→属性）
-        #       → 属性子档 → 数值 → 价格 → 屏幕靠上
+        # 2026-12-17 排序档位：
+        #   精力 0 → 牛奶 1 → 同心护符 2 → 教程/指导书 3 → 教科书 4 → 其他 5
+        #   档位 0~3 不看品质；4 起按品质 彩→金→紫，同品质教科书再按
+        #   优先属性科目 > 其他科目（attr_sub）→ 等级 → 数值/价格。
         ranked = []
         priority = set(priority or ())
         attrs = attrs or {}
         caps = caps or {}
         for i in affordable:
             cat = self.item_category(i)
-            # 流派独占商品（神之庇佑 / 同心护符 = 训练流）：catalog exclusive 为准。
+            # 流派独占商品：catalog exclusive 为准（非本流派跳过）。
             item = codex.lookup(i["name"])
             if item is not None and item.get("source") == "shop":
                 if (item.get("exclusive")
@@ -638,9 +631,21 @@ class ShopPlace:
             elif cat == "training" and self.style != "训练流":
                 continue
             slot = self.shop_slot(i["name"], cat)
-            group = self.SHOP_GROUP.get(cat, 2)
-            quality = (0 if group != 2
-                       else self.SHOP_QUALITY_RANK.get(i.get("quality"), 9))
+            exclusive = self._is_style_exclusive(i["name"])
+            if cat == "stamina":
+                tier = 0
+            elif exclusive and cat == "milk":
+                tier = 1
+            elif exclusive and "同心护符" in i["name"]:
+                tier = 2
+            elif exclusive and cat != "textbook":
+                tier = 3
+            elif cat == "textbook":
+                tier = 4
+            else:
+                tier = 5
+            quality = (self.SHOP_QUALITY_RANK.get(i.get("quality"), 9)
+                       if tier >= 4 else 0)
             # 2026-11-13：属性类内部 优先属性 > 专属饮料 > 奇妙秘籍 > 其他；
             # 2026-12-09 用户口径：全属性排到其他专项之后、随机效果之前。
             # 缺口不足 `gap_limit` 的不买，过 `soft_cap` 的数值减半。
@@ -670,8 +675,12 @@ class ShopPlace:
                         continue
                     if cur >= soft_cap:
                         value *= 0.5
+            elif cat == "textbook":
+                # 2026-12-17：同品质内优先属性科目 > 其他科目。
+                target = self.shop_attr_target(i["name"])
+                attr_sub = 0 if target in priority else 1
             ranked.append(ShopRank(
-                group, quality, 0 if i["price"] == 0 else 1, slot,
+                tier, quality, 0 if i["price"] == 0 else 1, slot,
                 attr_sub,
                 0 if self.shop_known(i["name"]) else 1,
                 self._target_penalty(i),

@@ -21,7 +21,6 @@ class StyleTable(unittest.TestCase):
 
     def test_unknown_is_conservative(self):
         self.assertIs(style_spec("不在表里"), UNKNOWN)
-        self.assertTrue(style_spec(None).saves_money)
         self.assertIsNone(style_spec("").weekend_main)
         # 其余两项按「非训练流」处理，与收口前的 `style != "训练流"` 等价
         self.assertTrue(style_spec("").cash_first)
@@ -39,8 +38,6 @@ class StyleTable(unittest.TestCase):
         self.assertFalse(style_spec("训练流").teammate_first)
         self.assertTrue(style_spec("扭蛋流").ends_day_after_venue)
         self.assertFalse(style_spec("小游戏流").ends_day_after_venue)
-        self.assertTrue(style_spec("小游戏流").saves_money)
-        self.assertFalse(style_spec("商店流").saves_money)
 
 
 if __name__ == "__main__":

@@ -16,6 +16,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
 from src.tasks.training import config_spec  # noqa: E402
+from src.tasks.training.constants import SHOP_ITEMS  # noqa: E402
 from src.tasks.training.places.shop import ShopPlace  # noqa: E402
 from src.tasks.training.places.street import StreetPlace  # noqa: E402
 
@@ -99,20 +100,20 @@ class ShopDecisionBaseline(unittest.TestCase):
         self.assertIsNone(self.pick([item("大乐透", 60)], money=50))
 
     # ---------- 第 7 周前后 ----------
-    def test_gacha_style_before_week7_only_takes_cash(self):
-        # 扭蛋流 / 小游戏流前 6 周零花钱留给周末：连 0 元商品都不买，只拿现金必拿。
+    def test_gacha_style_before_week7_only_takes_cash_and_stamina(self):
+        # 2026-12-17：扭蛋/小游戏最后一天前只买现金+精力；手册永不买、0元非功能不买。
         self.assertIsNone(self.pick(
             [item("器材手册+", 100), item("赠品", 0, "蓝")],
             week=3, style="扭蛋流"))
 
-    def test_gacha_minigame_only_must_take_through_week7_saturday(self):
-        # 2026-12-16 用户口径：只拿必拿保持到第 7 周周六，周日才放开。
+    def test_gacha_minigame_no_attribute_through_week7_saturday(self):
+        # 2026-12-17：属性/秘籍最后一天前不买（扭蛋/小游戏同样）。
         for style in ("扭蛋流", "小游戏流"):
             self.assertIsNone(self.pick(
                 [item("投射秘籍", 60)], week=7, day="六", style=style))
 
-    def test_gacha_minigame_opens_week7_sunday(self):
-        # 第 7 周周日（最后一天）才解除只拿必拿；周日只买属性 + 0 元，蓝色也买。
+    def test_gacha_minigame_buys_attribute_week7_sunday(self):
+        # 第 7 周周日（最后一天）：只买属性 + 0 元，蓝色也买。
         for style in ("扭蛋流", "小游戏流"):
             self.assertEqual(self.pick(
                 [item("投射秘籍", 60)], week=7, day="日", style=style),
@@ -122,19 +123,19 @@ class ShopDecisionBaseline(unittest.TestCase):
                 "投射秘籍")
 
     def test_gacha_week7_unknown_day_stays_restricted(self):
-        # 第 7 周但星期读不到：按未到周日保守处理，继续只拿必拿。
+        # 第 7 周但星期读不到：保守按未到周日处理（不买属性）。
         self.assertIsNone(self.pick(
             [item("投射秘籍", 60)], week=7, day=None, style="扭蛋流"))
 
-    def test_training_style_week7_saturday_buys_attribute(self):
-        # 训练流没有留钱限制，第 7 周周六照常按第 7 周规则买属性。
-        self.assertEqual(self.pick(
-            [item("投射秘籍", 60)], week=7, day="六"), "投射秘籍")
+    def test_training_style_week7_saturday_no_attribute(self):
+        # 2026-12-17：属性/秘籍最后一天（第 7 周周日）之前不买，周六也不买。
+        self.assertIsNone(self.pick(
+            [item("投射秘籍", 60)], week=7, day="六"))
 
     def test_training_style_buys_paid_before_week7(self):
-        # 训练流没有「留钱给周末」这条，进店就按顺序买。
+        # 训练流第 1–6 周可买训练专属（牛奶）和精力等，不再「只拿必拿」。
         self.assertEqual(self.pick(
-            [item("器材手册+", 100)], week=3), "器材手册+")
+            [item("特训牛奶", 50)], week=3), "特训牛奶")
 
     def test_gacha_style_before_week7_on_shop_page_without_date(self):
         # 商店内页顶栏没有日期：current_day 读不到，沿用当天状态的日期。
@@ -152,7 +153,7 @@ class ShopDecisionBaseline(unittest.TestCase):
 
     def test_gacha_first_day_uses_flow_day_key(self):
         # 第一天进店时 `_day` 还没建过：回退 flow 每拍维护的 `_day_key`，
-        # 否则前 6 周留钱规则会整条跳过（2026-12-03 实跑买了 50 元饮料）。
+        # 否则日期白名单会整条跳过（2026-12-03 实跑买了 50 元饮料）。
         task = FirstDayShopTask()
         pick, _reason = task.pick_shop_item(
             [item("偶然饮料+", 50, "紫")], 170, POLICY)
@@ -160,13 +161,13 @@ class ShopDecisionBaseline(unittest.TestCase):
 
     # ---------- 最后一天之前留 120 给扭蛋（2026-11-15 用户口径） ----------
     def test_keeps_120_for_gacha_before_last_day(self):
-        # 149 块买 60 的卡，买完只剩 89 < 120 → 不买
-        self.assertIsNone(self.pick([item("投射秘籍", 60)], money=149, week=6))
+        # 149 块买 60 的教科书（训练专属），买完只剩 89 < 120 → 不买
+        self.assertIsNone(self.pick([item("投射教科书", 60)], money=149, week=6))
 
     def test_spends_only_above_the_floor(self):
         # 200 块买 60，剩 140 ≥ 120 → 买
-        self.assertEqual(self.pick([item("投射秘籍", 60)], money=200, week=6),
-                         "投射秘籍")
+        self.assertEqual(self.pick([item("投射教科书", 60)], money=200, week=6),
+                         "投射教科书")
 
     def test_last_day_ignores_the_floor(self):
         # 第 7 周周日是最后一天：149 也照样买
@@ -183,15 +184,15 @@ class ShopDecisionBaseline(unittest.TestCase):
         self.assertEqual(pick["name"], "投射秘籍")
 
     def test_floor_does_not_block_free_items(self):
-        self.assertEqual(self.pick([item("赠品", 0, "蓝")], money=30, week=6),
-                         "赠品")
+        self.assertEqual(self.pick([item("精力饮料", 0, "蓝")], money=30, week=6),
+                         "精力饮料")
 
     def test_floor_kept_until_both_targets_got(self):
         # 只拿到笔记继承：球员位置还没到手（开关默认开）→ 仍要留 120
         task = ShopTask(day=(6, "一"))
         task._top_gacha_got = {"笔记继承"}
         pick, _reason = task.pick_shop_item(
-            [item("投射秘籍", 60)], 149, POLICY)
+            [item("投射教科书", 60)], 149, POLICY)
         self.assertIsNone(pick)
 
     def test_floor_dropped_after_both_targets_got(self):
@@ -199,8 +200,8 @@ class ShopDecisionBaseline(unittest.TestCase):
         task = ShopTask(day=(6, "一"))
         task._top_gacha_got = {"笔记继承", "球员位置"}
         pick, _reason = task.pick_shop_item(
-            [item("投射秘籍", 60)], 149, POLICY)
-        self.assertEqual(pick["name"], "投射秘籍")
+            [item("投射教科书", 60)], 149, POLICY)
+        self.assertEqual(pick["name"], "投射教科书")
 
     def test_floor_only_note_when_player_position_off(self):
         # 关闭球员位置：笔记继承到手就放开，不用等球员位置
@@ -208,8 +209,20 @@ class ShopDecisionBaseline(unittest.TestCase):
         task.config["扭蛋购买球员位置"] = False
         task._top_gacha_got = {"笔记继承"}
         pick, _reason = task.pick_shop_item(
-            [item("投射秘籍", 60)], 149, POLICY)
-        self.assertEqual(pick["name"], "投射秘籍")
+            [item("投射教科书", 60)], 149, POLICY)
+        self.assertEqual(pick["name"], "投射教科书")
+
+    def test_floor_applies_to_all_styles(self):
+        # 2026-12-17：预留 120 所有流派都遵守（扭蛋流用精力试）。
+        task = ShopTask(style="扭蛋流", day=(6, "一"))
+        pick, _reason = task.pick_shop_item(
+            [item("精力饮料++", 50)], 160, POLICY,
+            stamina=50, stamina_max=130)
+        self.assertIsNone(pick)          # 160-50=110 < 120
+        pick, _reason = task.pick_shop_item(
+            [item("精力饮料++", 50)], 170, POLICY,
+            stamina=50, stamina_max=130)
+        self.assertEqual(pick["name"], "精力饮料++")
 
     def test_floor_is_strategy_param(self):
         from src.tasks.training import params
@@ -218,24 +231,63 @@ class ShopDecisionBaseline(unittest.TestCase):
 
     # ---------- 品质与排序 ----------
     def test_quality_color_first(self):
+        # 同档（教科书）品质先于科目/等级：彩防守 > 紫投射。
         self.assertEqual(self.pick(
-            [item("奇妙投射秘籍", 60, "紫"),
-             item("器材手册+", 100, "金"),
-             item("全能饮料+", 120, "彩")]), "全能饮料+")
+            [item("投射教科书", 100, "紫"),
+             item("防守教科书", 100, "彩")]), "防守教科书")
 
     def test_same_quality_prefers_larger_value(self):
+        # 属性最后一天才买；最后一天同品质 全能++ 值 60 > 全能+ 36。
         self.assertEqual(self.pick(
-            [item("全能饮料+", 110, "金"), item("全能饮料++", 150, "金")]),
-            "全能饮料++")
+            [item("全能饮料+", 110, "金"), item("全能饮料++", 150, "金")],
+            week=7, day="日"), "全能饮料++")
+
+    def test_equipment_manual_series_values(self):
+        # 2026-12-17：器材手册系列按 TSV 详情登记真实效果值（+5/+10/+15）。
+        self.assertEqual(SHOP_ITEMS["器材手册"], ("equipment_boost", 80, 5))
+        self.assertEqual(SHOP_ITEMS["器材手册+"], ("equipment_boost", 100, 10))
+        self.assertEqual(SHOP_ITEMS["器材手册++"], ("equipment_boost", 110, 15))
+
+    def test_equipment_manual_never_bought(self):
+        # 2026-12-17 用户口径：器材手册性价比不高，所有流派不买。
+        for style in ("训练流", "商店流", "扭蛋流", "小游戏流"):
+            self.assertIsNone(self.pick(
+                [item("器材手册", 80), item("器材手册+", 100),
+                 item("器材手册++", 110)], week=6, style=style))
+
+    def test_added_gap_items_values(self):
+        # 2026-12-17 按图鉴 TSV 补齐缺口商品的数值（未采到的 6 条仍不在表内）。
+        self.assertEqual(SHOP_ITEMS["全能饮料"], ("attribute", 70, 18))
+        self.assertEqual(SHOP_ITEMS["精力饮料"], ("stamina", 30, 20))
+        self.assertEqual(SHOP_ITEMS["投射秘籍"], ("attribute", 60, 20))
+        self.assertEqual(SHOP_ITEMS["奇妙防守秘籍++"], ("attribute", 70, 35))
+        self.assertEqual(SHOP_ITEMS["大师课程+"], ("attribute", 100, 60))
+        self.assertEqual(SHOP_ITEMS["大师课程++"], ("attribute", 130, 90))
+
+    def test_textbook_plus_beats_base_by_level(self):
+        # 同品质内 +（训练等级 2）优先基础（等级 1），6 科一致。
+        for name in ("投射教科书", "弹跳教科书", "防守教科书", "体能教科书",
+                     "运控教科书", "意识教科书"):
+            self.assertEqual(self.pick(
+                [item(name, 100, "紫"), item(name + "+", 150, "紫")]),
+                name + "+")
+
+    def test_refreshed_drink_series_orders_by_tier(self):
+        # 属性最后一天才买；特调/摇摆同品质 ++ > + > 基础（value 20/40/60）。
+        for base in ("特调专属饮料", "摇摆专属饮料"):
+            self.assertEqual(self.pick(
+                [item(base, 60), item(base + "+", 100),
+                 item(base + "++", 130)], week=7, day="日"), base + "++")
 
     def test_blue_never_bought(self):
         self.assertIsNone(self.pick([item("投射教科书", 100, "蓝")]))
 
     def test_unknown_money_does_not_buy_paid(self):
-        self.assertIsNone(self.pick([item("器材手册+", 100)], money=None))
+        self.assertIsNone(self.pick([item("投射教科书", 100)], money=None))
 
     def test_free_ignores_money(self):
-        self.assertEqual(self.pick([item("赠品", 0)], money=0), "赠品")
+        self.assertEqual(self.pick([item("精力饮料", 0)], money=0),
+                         "精力饮料")
 
     def test_free_negative_drink_now_buyable(self):
         # 2026-11-24：苦味/怪味不再在永不买名单；0 元免费照拿（不触发精力门槛）
@@ -245,9 +297,10 @@ class ShopDecisionBaseline(unittest.TestCase):
     def test_final_week_no_milk(self):
         self.assertIsNone(self.pick([item("特训牛奶", 50)], week=7, day="三"))
 
-    def test_final_week_attribute_still_ok(self):
-        self.assertEqual(self.pick(
-            [item("全能饮料+", 100)], week=7, day="三"), "全能饮料+")
+    def test_final_week_before_sunday_no_attribute(self):
+        # 2026-12-17：属性/秘籍最后一天之前不买，第 7 周周三也不买。
+        self.assertIsNone(self.pick(
+            [item("全能饮料+", 100)], week=7, day="三"))
 
     def test_final_match_blue_attribute_allowed(self):
         self.assertEqual(self.pick(
@@ -264,13 +317,80 @@ class ShopDecisionBaseline(unittest.TestCase):
             "精力饮料++")
 
     def test_stamina_group_before_other_goods(self):
-        """2026-11-11 起：现金 → 牛奶 → 精力 → 其余（按品质）。
-
-        注意：2026-11-07 的「恢复精力垫底」已被这条管道取代，
-        精力类现在排在普通器材/教科书之前。
-        """
+        """2026-12-17：精力第一档，早于训练专属（教科书等）。"""
         self.assertEqual(self.pick(
-            [item("精力饮料++", 50), item("器材手册+", 100)],
+            [item("精力饮料++", 50), item("投射教科书+", 150)],
+            stamina=50, stamina_max=130), "精力饮料++")
+
+    # ---------- 2026-12-17 新购买口径：白名单 / 专属档 / 属性禁令 ----------
+    def test_training_exclusive_tier_order(self):
+        # 精力 → 牛奶 → 同心护符 → 教程/指导书（同级）→ 教科书。
+        self.assertEqual(self.pick(
+            [item("特训牛奶+", 60), item("精力饮料++", 50)],
+            stamina=50, stamina_max=130), "精力饮料++")
+        self.assertEqual(self.pick(
+            [item("特训牛奶+", 60), item("同心护符", 100)]), "特训牛奶+")
+        self.assertEqual(self.pick(
+            [item("同心护符", 100), item("器材指导教程+", 120)]), "同心护符")
+        self.assertEqual(self.pick(
+            [item("器材指导书", 100), item("器材指导书+", 130)]), "器材指导书+")
+        # 教程与指导书同级：教程 40 > 指导书+ 30。
+        self.assertEqual(self.pick(
+            [item("器材指导书+", 130), item("器材指导教程", 100)]), "器材指导教程")
+        self.assertEqual(self.pick(
+            [item("投射教科书+", 150), item("器材指导书", 100)]), "器材指导书")
+
+    def test_textbook_priority_subject_same_quality(self):
+        # 同品质内优先属性科目 > 其他科目。
+        self.assertEqual(self.pick(
+            [item("防守教科书", 100, "金"), item("投射教科书", 100, "金")],
+            priority={"投射"}), "投射教科书")
+        # 品质仍先于优先科目（彩防守 > 金投射）。
+        self.assertEqual(self.pick(
+            [item("防守教科书", 100, "彩"), item("投射教科书", 100, "金")],
+            priority={"投射"}), "防守教科书")
+
+    def test_milk_only_training_style(self):
+        for style in ("扭蛋流", "小游戏流", "商店流"):
+            self.assertIsNone(self.pick(
+                [item("特训牛奶", 50)], week=3, style=style))
+        self.assertEqual(self.pick(
+            [item("特训牛奶", 50)], week=3, style="训练流"), "特训牛奶")
+
+    def test_gacha_minigame_before_last_day_only_cash_and_stamina(self):
+        # 扭蛋/小游戏：最后一天前只买现金+精力（教科书也不买）。
+        self.assertIsNone(self.pick(
+            [item("投射教科书", 100)], week=3, style="扭蛋流"))
+        self.assertEqual(self.pick(
+            [item("精力饮料++", 50)], week=3, style="扭蛋流",
+            stamina=50, stamina_max=130), "精力饮料++")
+
+    def test_attribute_banned_before_last_day_all_styles(self):
+        # 秘籍/属性饮料最后一天之前所有流派都不买（含商店流、日期读不到）。
+        for style in ("训练流", "扭蛋流", "小游戏流", "商店流"):
+            self.assertIsNone(self.pick(
+                [item("全能饮料+", 100)], week=3, style=style), style)
+            self.assertEqual(self.pick(
+                [item("全能饮料+", 100)], week=7, day="日", style=style),
+                "全能饮料+")
+        task = ShopTask(style="训练流", day=(None, None))
+        pick, _reason = task.pick_shop_item([item("投射秘籍", 60)], 300, POLICY)
+        self.assertIsNone(pick)          # 日期读不到：保守不买属性
+
+    def test_never_buy_items(self):
+        for name in ("神之庇佑", "神之庇佑+", "神之庇佑++"):
+            for style in ("训练流", "商店流"):
+                self.assertIsNone(self.pick(
+                    [item(name, 100)], week=3, style=style))
+
+    def test_store_style_before_last_day(self):
+        # 商店流不套白名单，但受通用/exclusive/never 过滤：只剩精力。
+        self.assertIsNone(self.pick(
+            [item("投射教科书", 100)], week=3, style="商店流"))
+        self.assertIsNone(self.pick(
+            [item("器材指导书", 100)], week=3, style="商店流"))
+        self.assertEqual(self.pick(
+            [item("精力饮料++", 50)], week=3, style="商店流",
             stamina=50, stamina_max=130), "精力饮料++")
 
     # ---------- 总开关 ----------
