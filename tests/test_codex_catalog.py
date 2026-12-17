@@ -84,7 +84,10 @@ class CodexCatalogGate(unittest.TestCase):
         self.assertGreaterEqual(len([i for i in self.data["items"]
                                      if i["source"] == "shop"]), 85)
         self.assertTrue(self.by_name["神之庇佑"]["exclusive"])
-        self.assertFalse(self.by_name["器材手册"]["exclusive"])
+        self.assertTrue(self.by_name["器材手册"]["exclusive"])
+        self.assertEqual(self.by_name["器材手册"]["styles"], ["训练流"])
+        self.assertEqual(self.by_name["特训牛奶"]["styles"], ["训练流"])
+        self.assertEqual(self.by_name["投射教科书"]["styles"], ["训练流"])
         self.assertEqual(self.by_name["神之庇佑"]["category"], "training")
         self.assertEqual(self.by_name["怪味饮料+"]["layer"], "conditional")
         self.assertEqual(self.by_name["怪味饮料+"]["category"], "stamina")

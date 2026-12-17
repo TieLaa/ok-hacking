@@ -249,17 +249,15 @@ class ShopDecisionBaseline(unittest.TestCase):
         self.assertEqual(SHOP_ITEMS["器材手册++"], ("equipment_boost", 110, 15))
 
     def test_equipment_manual_buyable_again(self):
-        # 2026-12-17 最终口径：器材手册系列允许购买，放在训练流专属档最后。
+        # 2026-12-17 最终口径：器材手册是训练流专属，放在训练流专属档最后。
         self.assertEqual(self.pick(
             [item("器材手册", 80), item("器材手册+", 100),
              item("器材手册++", 110)], week=6, style="训练流"), "器材手册++")
         self.assertEqual(self.pick(
             [item("器材手册", 80), item("器材手册+", 100)],
             week=6, style="训练流"), "器材手册+")
-        # 商店流也恢复可买（非专属）；扭蛋/小游戏仍只买精力。
-        self.assertEqual(self.pick(
-            [item("器材手册+", 100)], week=6, style="商店流"), "器材手册+")
-        for style in ("扭蛋流", "小游戏流"):
+        # 训练流专属：商店流 / 扭蛋 / 小游戏都不买。
+        for style in ("商店流", "扭蛋流", "小游戏流"):
             self.assertIsNone(self.pick(
                 [item("器材手册+", 100)], week=6, style=style))
         # 第 7 周价值过滤仍把它挡掉。

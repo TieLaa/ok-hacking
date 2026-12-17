@@ -642,6 +642,8 @@ class ShopPlace:
                 tier = 1
             elif exclusive and "同心护符" in i["name"]:
                 tier = 2
+            elif exclusive and "器材手册" in i["name"]:
+                tier = 5
             elif exclusive and cat == "equipment_boost":
                 tier = 3
             elif cat == "textbook":

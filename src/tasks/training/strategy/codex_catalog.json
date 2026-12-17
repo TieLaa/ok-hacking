@@ -2658,10 +2658,9 @@
       "category": "equipment_boost",
       "layer": "style",
       "styles": [
-        "训练流",
-        "商店流"
+        "训练流"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "rank": 0,
       "attr_kind": "",
       "attr_target": "",
@@ -3297,10 +3296,9 @@
       "category": "equipment_boost",
       "layer": "style",
       "styles": [
-        "训练流",
-        "商店流"
+        "训练流"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "rank": 0,
       "attr_kind": "",
       "attr_target": "",
@@ -3317,10 +3315,9 @@
       "category": "equipment_boost",
       "layer": "style",
       "styles": [
-        "训练流",
-        "商店流"
+        "训练流"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "rank": 0,
       "attr_kind": "",
       "attr_target": "",
