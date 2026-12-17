@@ -73,6 +73,17 @@
 - 旧版启动器（pyappify < v1.2.7）不读 CHANGELOG，升级后仍显示 sync 提交；这类用户
   需要重新跑一次新版安装包换启动器。
 
+## 发版前测试（CI 等价）
+
+- **测试输入必须在仓库里**：需要的样本放 `tests/fixtures/`，不能读 `logs/` / `configs/`
+  （两者都不入库，CI 干净检出没有）。v0.3.6 的 `test_codex_catalog` 就因读
+  `logs/captures/codex/*.tsv` 在 Build 失败。
+- **涉及安装版/版本判定的测试要在打 tag 后的 HEAD 上再跑一次**：pyappify 在源码 tag 检出上
+  也会推断出 `app_version`，判断安装版只能看 `pyappify.pyappify_version`。v0.3.9 的
+  `test_unknown_shop_detail_saved_once_in_dev` 因此失败。
+- **tag 后 Build 在 `Run tests` 失败时不要移动 tag**：修好测试/代码后发下一个 patch
+  （v0.3.6→v0.3.7、v0.3.9→v0.3.10），失败 tag 保留但无 Release。
+
 ## 本地先打一次包（不用等 CI）
 
 `pyappify` 的 pip 包只是运行时更新器，**打包要用 GitHub Releases 里的那个 Rust 启动器**（最新 v1.2.4）：

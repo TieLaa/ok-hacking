@@ -25,6 +25,10 @@
 
 - 业务代码只放 `src/tasks/training/`（flow / parsers / scoring / handlers），`tools/` 只放运维脚本，禁止写游戏业务判据。细则见 `docs/ENGINEERING.md`。
 - 改 handler 判据或顺序后必须跑 `python tools/check_handlers.py --cache`，exit 0 才能提交；新截图先 `--update-expected` 再人工确认。
+- **测试不依赖 `logs/`、`configs/`（CI 干净检出没有）**：需要的数据样本放 `tests/fixtures/` 随仓库提交；缺数据用 mock 或明确 skip，不能在 CI 报 `FileNotFoundError`。
+  <!-- 变更 2026-12-17 · opencode · 新增测试夹具规则 · v0.3.6 Build 因 test_codex_catalog 读 logs/captures 下未入库 TSV 失败 -->
+- **判断安装版只看 `pyappify.pyappify_version`（启动器注入），不能看 `pyappify.app_version`**：源码检出在 tag 上时 app_version 也会被 git 推断，会把开发版误判成安装版；统一走 `training/config_spec.py` 的 `_packaged()` / `is_dev_build()`。
+  <!-- 变更 2026-12-17 · opencode · 新增安装版判定口径 · v0.3.9 Build 因 tag 检出时 app_version 非空、is_dev_build 变 False 失败 -->
 - **跨边界不猜编码。** 字节在进程 / 管道 / 文件 / 终端之间流动时，要么原样传字节，要么在那一处显式写明 encoding；任何一层替你「字节↔文本」的隐式转换，都会拿本机默认（CP936）去猜，`✓`、假名、带音符字母被改写成 `�`/`?`，且不可逆。判断只有一个问句：**这一步谁在解码、用什么码？** 答不上来，就只传字节。
 
   当前实例（供对照，不是判据）：Python 侧用 `$env:PYTHONUTF8="1"`（或 `-X utf8`，不继承子进程）固定自己的 stdio；PowerShell 侧 `|`、`2>`、`*>`、`2>&1` 都会替你转一次文本，不转的只有「不 pipe」和 stdout 的 `>`。踩坑细节见 `docs/PROMPT_PLAYBOOK.md`「跨边界不猜编码」。
