@@ -10521,8 +10521,8 @@ class TalentStockEvent(unittest.TestCase):
         self.assertTrue(tick_stock(task, texts))
         self.assertIn("选「平衡型」", "".join(task.logs))
 
-    def test_stock_page_prefers_teammate_bubble_then_price(self):
-        """151 币、41/120/50：中间和右边都有队友气泡 → 取价格高的中间那张。"""
+    def test_stock_page_price_beats_teammate_bubble(self):
+        """151 币、41/120/50：价格 120 最高（中间），气泡只是同价时的次序。"""
         texts = [box(700, 130, "请选择你要投资的股票", 500, 50),
                  box(1150, 95, "151", 80, 40),
                  box(430, 495, "稳健型", 120, 50),
@@ -10540,7 +10540,7 @@ class TalentStockEvent(unittest.TestCase):
         self.assertIn("选「平衡型」(120)", "".join(task.logs))
         self.assertIn("队友1", "".join(task.logs))
 
-    # ---------- 2026-11-02：默认选「队友多」的那张（数头像，不数气泡） ----------
+    # ---------- 2026-11-02 起数头像；2026-12-17 口径改为价格优先、同价才比队友 ----------
 
     # 实拍取色（logs/debug/1102-234130_stock03.jpg），BGR：
     # 皮肤 (163,192,236) → r-g=44；张开的嘴 (160,172,238) → r-g=66。差 22。
@@ -10572,11 +10572,10 @@ class TalentStockEvent(unittest.TestCase):
         task._executor.frame = self._stock_frame([1, 0, 2])
         self.assertEqual(task.stock_teammate_counts(cards), [1, 0, 2])
 
-    def test_stock_page_prefers_card_with_more_teammates(self):
-        """用户 2026-11-02：左边 1 个队友、右边 2 个 → 选右边（哪怕它更便宜）。
+    def test_stock_page_prefers_price_over_teammates(self):
+        """用户 2026-12-17：左边 40（1 队友）、右边 12（2 队友）→ 选更贵的左边。
 
-        实拍那张：中间 200 买不起（零用钱 90），能买的只有左（1 人/40）和右（2 人/12）。
-        旧规则「气泡数 → 价格取高」会挑左边（40 > 12）；新规则按队友数挑右边。
+        中间 200 买不起（零用钱 90）；旧口径按队友数会挑右边，现在价格优先。
         """
         texts = [box(700, 130, "请选择你要投资的股票", 500, 50),
                  box(1150, 90, "90", 80, 40),
@@ -10593,7 +10592,27 @@ class TalentStockEvent(unittest.TestCase):
         task._executor.frame = self._stock_frame([1, 0, 2])
         self.assertTrue(tick_stock(task, texts))
         self.assertEqual(task.actions[0][0], "click")
-        self.assertGreater(task.actions[0][1], int(task.width * 0.6))   # 最右那张
+        self.assertLess(task.actions[0][1], int(task.width * 0.4))       # 最左那张
+        self.assertIn("选「风险型」(40)", "".join(task.logs))
+
+    def test_stock_page_same_price_prefers_more_teammates(self):
+        """用户 2026-12-17：左右同价 50 时，左边 1 个队友、中间 2 个 → 选中间。"""
+        texts = [box(700, 130, "请选择你要投资的股票", 500, 50),
+                 box(1150, 90, "100", 80, 40),
+                 box(430, 495, "风险型", 120, 50),
+                 box(815, 495, "平衡型", 120, 50),
+                 box(1200, 495, "稳健型", 120, 50),
+                 box(480, 760, "50", 60, 40),
+                 box(870, 760, "50", 60, 40),
+                 box(1255, 760, "200", 60, 40),
+                 box(1030, 960, "确定", 280, 60)]
+        task = FakeTask(texts)
+        task.read_money = lambda texts=None: 100
+        task.dump_stock_frame = lambda texts: None
+        task._executor.frame = self._stock_frame([1, 2, 0])
+        self.assertTrue(tick_stock(task, texts))
+        self.assertEqual(task.actions[0][0], "click")
+        self.assertTrue(int(task.width * 0.38) <= task.actions[0][1] < int(task.width * 0.55))
         self.assertIn("队友2", "".join(task.logs))
 
     # ---------- 2026-11-08 实跑：handle_event_choice 抢走选股页，连点 120+ 次 ----------

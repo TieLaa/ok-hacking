@@ -80,7 +80,7 @@ class TalentHandlers:
         return pairs
 
     def handle_stock_pick(self, texts):
-        """天赋「股神!」的模拟炒股：在**买得起**的卡里选**队友最多**的那张，再点确定。
+        """天赋「股神!」的模拟炒股：在**买得起**的卡里选**价格最高**的那张（同价时队友多的优先），再点确定。
 
         用户 2026-10-29 真机截图：
         - 三张卡「稳健型/平衡型/风险型」，价格 24/120/200，买不起的价格显示红色；
@@ -88,8 +88,8 @@ class TalentHandlers:
           所以「角标」不是可靠判据，可靠的是**价格 ≤ 当前零用钱**。
         - 当时口径：选第一个（最左）能买的那张。
 
-        用户 2026-11-02 改口径（实拍 1102-234130_stock03：左 1 个队友、右 2 个）：
-        **默认选队友多的那张**；队友一样多才按老规则（买得起→价格高的）。
+        用户 2026-12-17 改口径：买得起的里**价格高的优先**，同价才按队友多的。
+        （2026-11-02 旧口径是队友多优先、同档看价格，已反转。）
         队友数 = 卡片头顶那排 chibi 头像的个数（`stock_teammate_counts` 数嘴），
         **不是气泡数** —— 气泡一张卡最多一句，2 个队友也只冒一句，数不出人数。
         """
@@ -131,9 +131,10 @@ class TalentHandlers:
                              notify=True)
             self.click_button("give_up", after_sleep=0.6, must=False)
             return True
-        # 用户口径：买得起的里**队友多**优先，同档价格高的优先。
+        # 用户口径：买得起的里**价格高**优先，同价才比队友数；价格没读到排最后。
         pick, price, marks = max(
-            affordable, key=lambda x: (x[2], x[1] if x[1] is not None else -1))
+            affordable,
+            key=lambda x: (x[1] if x[1] is not None else -1, x[2]))
         badge = f"·队友{marks}" if marks else ""
         cx = pick.x + pick.width / 2
         cy = pick.y + self.height * 0.18
