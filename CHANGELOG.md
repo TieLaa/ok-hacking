@@ -7,6 +7,13 @@ here, it falls back to that version's commit messages.
 Format: `## <version>` starts a version, `- ` starts one change. The About page
 lists the entries of **every** version between the installed one and the target.
 
+## v0.3.9
+
+- Simulated stock trading now prefers the most expensive affordable card; teammates only break ties.
+- Before the final day, the shop buys by style: training style takes exclusive items and textbooks, other styles take only cash/stamina items, and attribute items are saved for the last day to spend down the balance.
+- Equipment manuals are buyable again, exclusive to the training style, and ranked last in the style-exclusive tier.
+- Known shop items no longer open each detail page: only codex-unknown items are read and cached; dev builds save screenshots of unknown item details for manual catalog entry.
+
 ## v0.3.8
 
 - Fixed OCR misreading "特调" as "持调" and missing the item in the codex.
