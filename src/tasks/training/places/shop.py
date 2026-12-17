@@ -466,12 +466,13 @@ class ShopPlace:
           4. 第 7 周整周过滤（牛奶/精力/训练/器材/教科书已无价值）；
           5. 第 7 周周日只买 0 元 + 属性（蓝也买、白不买）；
           6. 最后一天前白名单（非商店流且非最后一天）：
-             训练流 = 精力 + 训练专属（catalog exclusive 命中）；
+             训练流 = 精力 + 器材增益 + 训练专属（catalog exclusive 命中）；
              扭蛋 / 小游戏 / 未知 = 只精力；商店流不套白名单；
           7. 精力门槛；120 预留（目标卡未齐）；时限商品训练日要求；
           8. 颜色：牛奶/精力不筛；其余蓝/白不买（final_match 蓝买、白不买）；
           9. 排序档位：精力 0 → 牛奶 1 → 同心护符 2 → 教程/指导书 3 →
-             教科书 4（同品质：优先属性科目 > 其他，再等级/数值）→ 其他 5
+             教科书 4（同品质：优先属性科目 > 其他，再等级/数值）→
+             器材手册 5（训练流专属档最后）→ 其他 6
              （彩→金→紫 → slot → 数值/价格）。档位 0~3 不看品质。
         """
         week, day = self.shop_date()
@@ -531,14 +532,16 @@ class ShopPlace:
                 return None, "最后一场比赛：店里没有属性商品，关店"
 
         # 2026-12-17 用户口径：最后一天（第 7 周周日）之前——
-        #   训练流：只买 精力 + 训练流专属（牛奶/同心护符/教程/指导书/教科书）；
+        #   训练流：只买 精力 + 器材增益（教程/指导书/器材手册）+ 训练流专属
+        #           （牛奶/同心护符/教科书）；
         #   扭蛋流 / 小游戏流 / 未知流派：只买 精力（现金类已在上面返回）；
         #   商店流：不套白名单（方案待按天赋再定，但仍受通用/专属过滤）。
         # 日期读不到按保守处理（走白名单、不买属性）。
         if self.style != "商店流" and not final_match:
             if self.style == "训练流":
                 items = [i for i in items
-                         if self.item_category(i) == "stamina"
+                         if self.item_category(i) in ("stamina",
+                                                      "equipment_boost")
                          or self._is_style_exclusive(i["name"])]
             else:
                 items = [i for i in items if self.item_category(i) == "stamina"]
@@ -613,7 +616,8 @@ class ShopPlace:
         affordable = premium
 
         # 2026-12-17 排序档位：
-        #   精力 0 → 牛奶 1 → 同心护符 2 → 教程/指导书 3 → 教科书 4 → 其他 5
+        #   精力 0 → 牛奶 1 → 同心护符 2 → 教程/指导书 3 → 教科书 4 →
+        #   器材手册 5（训练流专属档最后）→ 其他 6
         #   档位 0~3 不看品质；4 起按品质 彩→金→紫，同品质教科书再按
         #   优先属性科目 > 其他科目（attr_sub）→ 等级 → 数值/价格。
         ranked = []
@@ -638,12 +642,14 @@ class ShopPlace:
                 tier = 1
             elif exclusive and "同心护符" in i["name"]:
                 tier = 2
-            elif exclusive and cat != "textbook":
+            elif exclusive and cat == "equipment_boost":
                 tier = 3
             elif cat == "textbook":
                 tier = 4
-            else:
+            elif cat == "equipment_boost":
                 tier = 5
+            else:
+                tier = 6
             quality = (self.SHOP_QUALITY_RANK.get(i.get("quality"), 9)
                        if tier >= 4 else 0)
             # 2026-11-13：属性类内部 优先属性 > 专属饮料 > 奇妙秘籍 > 其他；

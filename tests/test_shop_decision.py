@@ -101,7 +101,7 @@ class ShopDecisionBaseline(unittest.TestCase):
 
     # ---------- 第 7 周前后 ----------
     def test_gacha_style_before_week7_only_takes_cash_and_stamina(self):
-        # 2026-12-17：扭蛋/小游戏最后一天前只买现金+精力；手册永不买、0元非功能不买。
+        # 2026-12-17：扭蛋/小游戏最后一天前只买现金+精力；手册/0元非功能不买。
         self.assertIsNone(self.pick(
             [item("器材手册+", 100), item("赠品", 0, "蓝")],
             week=3, style="扭蛋流"))
@@ -248,12 +248,23 @@ class ShopDecisionBaseline(unittest.TestCase):
         self.assertEqual(SHOP_ITEMS["器材手册+"], ("equipment_boost", 100, 10))
         self.assertEqual(SHOP_ITEMS["器材手册++"], ("equipment_boost", 110, 15))
 
-    def test_equipment_manual_never_bought(self):
-        # 2026-12-17 用户口径：器材手册性价比不高，所有流派不买。
-        for style in ("训练流", "商店流", "扭蛋流", "小游戏流"):
+    def test_equipment_manual_buyable_again(self):
+        # 2026-12-17 最终口径：器材手册系列允许购买，放在训练流专属档最后。
+        self.assertEqual(self.pick(
+            [item("器材手册", 80), item("器材手册+", 100),
+             item("器材手册++", 110)], week=6, style="训练流"), "器材手册++")
+        self.assertEqual(self.pick(
+            [item("器材手册", 80), item("器材手册+", 100)],
+            week=6, style="训练流"), "器材手册+")
+        # 商店流也恢复可买（非专属）；扭蛋/小游戏仍只买精力。
+        self.assertEqual(self.pick(
+            [item("器材手册+", 100)], week=6, style="商店流"), "器材手册+")
+        for style in ("扭蛋流", "小游戏流"):
             self.assertIsNone(self.pick(
-                [item("器材手册", 80), item("器材手册+", 100),
-                 item("器材手册++", 110)], week=6, style=style))
+                [item("器材手册+", 100)], week=6, style=style))
+        # 第 7 周价值过滤仍把它挡掉。
+        self.assertIsNone(self.pick(
+            [item("器材手册+", 100)], week=7, day="三", style="训练流"))
 
     def test_added_gap_items_values(self):
         # 2026-12-17 按图鉴 TSV 补齐缺口商品的数值（未采到的 6 条仍不在表内）。
@@ -339,6 +350,14 @@ class ShopDecisionBaseline(unittest.TestCase):
             [item("器材指导书+", 130), item("器材指导教程", 100)]), "器材指导教程")
         self.assertEqual(self.pick(
             [item("投射教科书+", 150), item("器材指导书", 100)]), "器材指导书")
+        # 器材手册在训练流专属档最后（教科书之后）；品质也压不过排位。
+        self.assertEqual(self.pick(
+            [item("器材手册+", 100), item("器材指导书", 100)]), "器材指导书")
+        self.assertEqual(self.pick(
+            [item("投射教科书+", 150), item("器材手册+", 100)]), "投射教科书+")
+        self.assertEqual(self.pick(
+            [item("投射教科书+", 150), item("器材手册+", 100, "彩")]),
+            "投射教科书+")
 
     def test_textbook_priority_subject_same_quality(self):
         # 同品质内优先属性科目 > 其他科目。
