@@ -9344,6 +9344,41 @@ class PurchaseRules(unittest.TestCase):
         title, _ = task.shop_select({"name": "老板的馈赠+", "x": 400, "y": 300})
         self.assertIsNone(title)
 
+    def test_unknown_shop_detail_saved_once_in_dev(self):
+        """2026-12-17：未收录商品详情页存图（源码直跑=开发版），同名每局一次。"""
+        from unittest import mock
+        from src.tasks.training import config_spec
+        task = FakeTask([])
+        calls = []
+
+        class Ev:
+            round_id = "TEST"
+
+            def dump_unknown(self, texts, tag, frame=None, step=0, header=""):
+                calls.append((tag, header))
+                return "unknown/base"
+
+        task.evidence = Ev()
+        item = {"name": "未收录测试品", "price": 100, "quality": "金"}
+        task.note_unknown_shop_detail(item, "全属性+3", [])
+        task.note_unknown_shop_detail(item, "全属性+3", [])
+        self.assertEqual(len(calls), 1)
+        tag, header = calls[0]
+        self.assertEqual(tag, "codex_商品详情_未收录测试品")
+        self.assertIn("详情=全属性+3", header)
+        self.assertIn("初步分类=attribute", header)
+        # 图鉴已知商品不存详情样本
+        task.note_unknown_shop_detail(
+            {"name": "摇摆专属饮料", "price": 130, "quality": "金"},
+            "全属性+3", [])
+        self.assertEqual(len(calls), 1)
+        # 打包版不落盘（开发版判定 = 源码直跑）
+        with mock.patch.object(config_spec, "is_dev_build", return_value=False):
+            task.note_unknown_shop_detail(
+                {"name": "另一个未收录", "price": 60, "quality": "紫"},
+                "全属性+3", [])
+        self.assertEqual(len(calls), 1)
+
     def test_shop_details_skip_known_and_cache_unknown(self):
         """2026-12-17：catalog 已知商品不点详情；未收录的点一次并存缓存。"""
         task = FakeTask([])

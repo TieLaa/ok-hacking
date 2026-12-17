@@ -249,6 +249,11 @@ def _packaged():
         return False
 
 
+def is_dev_build():
+    """源码直跑 = 开发版（2026-12-17 用户口径）；安装包为 False。"""
+    return not _packaged()
+
+
 def build_default_config():
     """生成 `default_config` 的内容（键 → 默认值）。
 

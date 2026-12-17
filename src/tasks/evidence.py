@@ -241,7 +241,7 @@ class EvidenceSink:
         except Exception as e:                       # noqa: BLE001
             return self._fail(e, "存证")
 
-    def dump_unknown(self, texts, tag, frame=None, step=0):
+    def dump_unknown(self, texts, tag, frame=None, step=0, header=""):
         """完全认不出来的界面：jpg + OCR 文本（文本才是排查时真正读的东西）。"""
         if not self.save:
             return None
@@ -250,6 +250,8 @@ class EvidenceSink:
             if frame is not None:
                 write_jpg(base + ".jpg", frame)
             with open(base + ".txt", "w", encoding="utf-8") as f:
+                if header:
+                    f.write(header.rstrip("\n") + "\n")
                 f.write(_texts_block(texts))
             return base
         except Exception as e:                       # noqa: BLE001

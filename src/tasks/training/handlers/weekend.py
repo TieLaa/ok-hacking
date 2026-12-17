@@ -11,7 +11,7 @@ import re
 import time
 
 from src.tasks.ui import labels
-from src.tasks.training import attributes, codex, params, roster
+from src.tasks.training import attributes, codex, config_spec, params, roster
 from src.tasks.training.constants import SHOP_SEASON_WEEKS
 from src.tasks.training.places import activities
 from src.tasks.training.places import shop
@@ -425,7 +425,40 @@ class WeekendHandlers:
                 w in detail for w in ("商店", "上新时间", "剩余", "出行")):
             self.log_debug(f"商店：详情文本不像效果文案 → 不采信：{detail[:60]}")
             return None
+        self.note_unknown_shop_detail(item, detail, texts)
         return detail
+
+    def note_unknown_shop_detail(self, item, detail, texts):
+        """开发版（源码直跑）：未收录商品的详情页存图，供跑完后人工识别补录。
+
+        复用 `note_unknown_codex` 的存证通道（`unknown/` 目录、jpg+txt、按名字每局
+        一次）；打包版不落盘（源码直跑 = 开发版，2026-12-17 用户口径）。
+        """
+        if not config_spec.is_dev_build():
+            return
+        name = (item.get("name") or "").strip()
+        if not name or codex.known(name):
+            return
+        seen = getattr(self, "_codex_shop_detail_seen", None)
+        if seen is None:
+            seen = self._codex_shop_detail_seen = set()
+        if name in seen:
+            return
+        seen.add(name)
+        safe = re.sub(r'[\\/:*?"<>|\s]+', "_", name)[:24] or "item"
+        header = (
+            f"round={getattr(self.evidence, 'round_id', '')}\t"
+            f"商品={name}\t价格={item.get('price')}\t品质={item.get('quality')}\n"
+            f"详情={detail}\t初步分类={self.parse_shop_detail(detail) or '认不出'}")
+        try:
+            base = self.evidence.dump_unknown(
+                texts or [], f"codex_商品详情_{safe}",
+                frame=getattr(self, "frame", None),
+                step=getattr(self, "_steps", 0), header=header)
+            if base:
+                self.log_info(f"未收录商品详情存证 {base}.jpg")
+        except Exception as e:                       # noqa: BLE001
+            self.log_debug(f"未收录商品详情存证失败：{type(e).__name__}: {e}")
 
     def finish_shop(self, texts=None):
         """关店。一天只真进一次由 `_shop_day`（handle_shop 确认商店页后记账）负责。"""

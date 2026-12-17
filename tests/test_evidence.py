@@ -72,6 +72,11 @@ class RoundDirs(unittest.TestCase):
         self.assertTrue(base.startswith(self.sink.round_dir))
         self.assertTrue(os.path.isfile(base + ".jpg"))
         self.assertTrue(os.path.isfile(base + ".txt"))
+        # 可选 header（未收录商品详情上下文）写在 OCR 文本最前
+        base2 = self.sink.dump_unknown(
+            [], "detail", self.frame, step=8, header="商品=测试品")
+        with open(base2 + ".txt", encoding="utf-8") as f:
+            self.assertTrue(f.read().startswith("商品=测试品"))
         folder = self.sink.dump_debug([], "stuck", self.frame, summary="step=1")
         for name in ("frame.jpg", "ocr.txt", "actions.txt", "threads.txt"):
             self.assertTrue(os.path.isfile(os.path.join(folder, name)), name)
