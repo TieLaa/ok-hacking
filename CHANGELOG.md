@@ -7,6 +7,14 @@ here, it falls back to that version's commit messages.
 Format: `## <version>` starts a version, `- ` starts one change. The About page
 lists the entries of **every** version between the installed one and the target.
 
+## v0.3.11
+
+- Two-choice and three-choice events now detect long-choice bars by image shape, so numbered options or changed spacing no longer stall the event page; option text is still used for the choice rules.
+- The shop keeps a whole-shelf shopping list from restock day and decides each day whether to visit based on money, stamina and training day; timed training buffs are skipped on match days and weekends.
+- Shop parsing now handles 4/5/6-card layouts, sold-out items, 0-coin top-ups and same-name tiers; the training style buys confirmed attributes early with the Friday post-training stamina gate, and "寺调" is corrected to "特调".
+- Base "怪味饮料" now records its 30 stamina recovery, so it is not bought at high stamina; stamina items with unknown recovery use a conservative 45 estimate.
+- Subject selection no longer reuses the previous subject's manager/teammate count; the roster name 「洺瑶」 is corrected with alias normalization for OCR misreads.
+
 ## v0.3.10
 
 - Fixed packaged-build detection: source runs checked out on a release tag are treated as dev builds again, so dev-only unknown-item detail screenshots keep working; installed builds are unchanged.
