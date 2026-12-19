@@ -451,6 +451,23 @@ class ShopDecisionBaseline(unittest.TestCase):
             [item("投射教科书", 100)], 500, POLICY)
         self.assertEqual(pick["name"], "投射教科书")
 
+    def test_guaiwei_base_recorded_and_missing_stamina_is_conservative(self):
+        # 2026-12-20：怪味饮料基础款漏登记恢复量，导致 120/130 又买一瓶。
+        from src.tasks.training.constants import SHOP_STAMINA_ITEMS
+        self.assertEqual(SHOP_STAMINA_ITEMS["怪味饮料"], ("immediate", 30))
+        task = ShopTask(style="训练流", day=(6, "一"))
+        # 基础款 30：120/130 再喝会溢出，必须拦
+        self.assertIn("溢出", task.shop_stamina_gate(
+            {"name": "怪味饮料"}, 120, 130) or "")
+        # 已归 stamina 但表里漏登恢复量的：按保守估值 45 拦，不再放行
+        why = task.shop_stamina_gate(
+            {"name": "神秘补给剂", "price": 50, "detail_category": "stamina"},
+            100, 130)
+        self.assertIn("溢出", why or "")
+        # 非精力商品不在恢复表里，照常不拦
+        self.assertIsNone(task.shop_stamina_gate(
+            {"name": "投射教科书", "price": 100}, 100, 130))
+
     # ---------- 总开关 ----------
     def test_policy_buy_nothing(self):
         self.assertIsNone(self.pick(

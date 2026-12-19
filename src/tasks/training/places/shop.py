@@ -265,8 +265,16 @@ class ShopPlace:
                 if word in name and (hit is None or len(word) > len(hit[0])):
                     hit = (word, effect)
             if hit is None:
-                return None
-            kind, amount = hit[1]
+                # 表外非精力商品不拦；但已确认 stamina 类却没登记恢复量
+                # （2026-12-20 怪味饮料基础款漏登就导致 120/130 又买一瓶），
+                # 按保守估值走溢出/门槛。
+                if (item.get("detail_category") == "stamina"
+                        or self.shop_category(name) == "stamina"):
+                    kind, amount = "immediate", None
+                else:
+                    return None
+            else:
+                kind, amount = hit[1]
         if stamina is None or stamina_max is None or stamina_max <= 0:
             return None
         room = max(stamina_max - stamina, 0)

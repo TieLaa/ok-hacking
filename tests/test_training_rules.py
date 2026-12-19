@@ -10048,11 +10048,11 @@ class PurchaseRules(unittest.TestCase):
 
         精力 <30 时买；满精力时立刻量溢出 → 不买。负面效果照旧（苦味 -10 属性）。
         """
-        for name in ("苦味饮料+", "苦味饮料", "怪味饮料+", "怪味饮料++"):
+        for name in ("苦味饮料+", "苦味饮料", "怪味饮料", "怪味饮料+", "怪味饮料++"):
             task, texts = self._shop([(name, 100)], money=500, stamina="5/130")
             self.assertTrue(task.handle_shop(texts))
             self.assertIn(f"买「{name}」", "".join(task.logs))
-        for name in ("苦味饮料+", "苦味饮料", "怪味饮料+", "怪味饮料++"):
+        for name in ("苦味饮料+", "苦味饮料", "怪味饮料", "怪味饮料+", "怪味饮料++"):
             task, texts = self._shop([(name, 100)], money=500, stamina="130/130")
             self.assertTrue(task.handle_shop(texts))
             self.assertNotIn(f"买「{name}」", "".join(task.logs))
