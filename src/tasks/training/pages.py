@@ -761,7 +761,8 @@ def _is_event_choice(task, texts):
     """
     if not (_has_yellow_choices(task, texts)
             or _has_centered_choices(task, texts)
-            or len(task.options_not_paragraph(texts)) >= 2):
+            or len(task.options_not_paragraph(texts)) >= 2
+            or len(task.choice_bars()) >= 2):
         return False
     if task.match_text(texts, "失败率") is not None:
         return False

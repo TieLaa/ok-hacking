@@ -3539,6 +3539,93 @@ class TrainingParsersMixin:
         self.log_debug(f"技能卡{idx + 1} 暖色 {ratio:.2f} G均值 {mean_g:.0f}")
         return 3 if mean_g < 185 else 2
 
+    # 事件选项的「水平长条」形态（图像检测，不读文字）。
+    # 2026-12-19 实拍 1600x900（logs/1219-094356_接手/debug/1219-094715_noresp3s）：
+    # 三条白底圆角长条 宽≈0.54w / 高≈0.085h / cx=0.50、cy=0.34/0.47/0.60；
+    # docs/shots 的 event-item3 / event-vertical3 / story-choice / sim-software /
+    # izumi-question / event-choice-agree（彩底+左侧头像）/ pay-to-play 同形态。
+    # 阈值全按画幅比例，不写死像素，换分辨率不用重调。
+    CHOICE_BAR_BRIGHT = 210          # 灰度亮度：白底≈245，彩底/渐变条也 >210
+    CHOICE_BAR_W = (0.35, 0.70)      # 长条宽 / 屏宽
+    CHOICE_BAR_H = (0.04, 0.12)      # 长条高 / 屏高
+    CHOICE_BAR_CX = (0.40, 0.60)
+    CHOICE_BAR_CY = (0.18, 0.78)
+    CHOICE_BAR_MIN_ASPECT = 3.0
+
+    def choice_bars(self, frame=None):
+        """事件页 2/3 选 1 的「水平圆角长条」选项框（只看图像形态，不读文字）。
+
+        用户 2026-12-19 口径：选项内容改了不该再补判据，认「长条」这个形态本身。
+        做法：亮填充连通域 + 闭合文字/头像缺口 → 按宽高比/居中/长宽比筛。
+        白底和彩底都命中；结果页/报告页由 `choice_bar_options` 的页面闸门挡掉。
+        返回按 y 从上到下的 Box 列表（name="选项长条"）。
+        """
+        image = self.frame if frame is None else frame
+        if image is None:
+            return []
+        h, w = image.shape[:2]
+        gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) if image.ndim == 3 else image
+        mask = (gray > self.CHOICE_BAR_BRIGHT).astype(np.uint8) * 255
+        # 闭合条内文字/头像留下的暗洞；3%w × 1.5%h 只补洞，不会把相邻长条连起来
+        # （实测条间距≈0.13h，远大于 0.015h）。
+        mask = cv2.morphologyEx(
+            mask, cv2.MORPH_CLOSE,
+            cv2.getStructuringElement(cv2.MORPH_RECT,
+                                      (max(3, int(w * 0.03)),
+                                       max(3, int(h * 0.015)))))
+        n, _lab, stats, _cent = cv2.connectedComponentsWithStats(mask, 8)
+        boxes = []
+        for i in range(1, n):
+            x, y, bw, bh, _area = stats[i]
+            if not (self.CHOICE_BAR_W[0] * w <= bw <= self.CHOICE_BAR_W[1] * w):
+                continue
+            if not (self.CHOICE_BAR_H[0] * h <= bh <= self.CHOICE_BAR_H[1] * h):
+                continue
+            cx = (x + bw / 2) / w
+            cy = (y + bh / 2) / h
+            if not (self.CHOICE_BAR_CX[0] <= cx <= self.CHOICE_BAR_CX[1]):
+                continue
+            if not (self.CHOICE_BAR_CY[0] <= cy <= self.CHOICE_BAR_CY[1]):
+                continue
+            if bw / max(bh, 1) < self.CHOICE_BAR_MIN_ASPECT:
+                continue
+            boxes.append(Box(name="选项长条", x=int(x), y=int(y),
+                             width=int(bw), height=int(bh)))
+        boxes.sort(key=lambda b: b.y)
+        return boxes
+
+    def choice_bar_options(self, texts):
+        """长条选项 + 条内 OCR 文本；带页面闸门，返回空 = 本页不能按长条选。
+
+        闸门：有「下一步」= 结算/报告页（park-result 的「工资/获得」两条不是选项）；
+        命中别的页面签名 = 让位（和 handle_event_choice 同一口径）。
+        文字只用来「选哪条」，认形完全靠 `choice_bars`。
+        """
+        bars = self.choice_bars()
+        if len(bars) < 2:
+            return []
+        if self.match_text(texts, "下一步") is not None:
+            return []
+        from src.tasks.training import page_signatures
+        if page_signatures.page_is_other(self, texts, "event_choice"):
+            return []
+        opts = []
+        for bar in bars:
+            inside = [t for t in texts
+                      if bar.x <= t.x + t.width / 2 <= bar.x + bar.width
+                      and bar.y <= t.y + t.height / 2 <= bar.y + bar.height]
+            names = [t for t in inside
+                     if 2 <= len(t.name.strip()) <= 30
+                     and not t.name.strip().isdigit()]
+            name_box = max(names, key=lambda t: t.height) if names else None
+            opts.append({
+                "bar": bar,
+                "name_box": name_box,
+                "name": name_box.name.strip() if name_box else "?",
+                "effects": [t for t in inside if any(ch.isdigit() for ch in t.name)],
+            })
+        return opts
+
     # 选项文字里括号包的附加信息（「(消耗10零用钱)」/「（消耗20精力）」）。
     # 价格/消耗写在括号里，不算选项正文 —— 判数字之前先剥掉。
     _OPTION_PAREN_RE = re.compile(r"[（(【\[][^）)】\]]*[）)】\]]")

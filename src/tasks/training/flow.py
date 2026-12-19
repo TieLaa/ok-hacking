@@ -934,6 +934,13 @@ class TrainingFlowMixin:
         都没有就**不点**：下一拍重读，同一天 3 次接管会停任务 —— 盲点正中只会
         再制造一次误选。
         """
+        bars = self.choice_bar_options(texts)
+        if bars:
+            pick = bars[0]
+            self.click_box(pick["name_box"] or pick["bar"], after_sleep=0.3)
+            self.log_warning(
+                f"卡住接管：点第一个长条选项「{pick['name']}」（不再点中央）")
+            return True
         opts = self.choice_candidates(texts)
         if opts:
             pick = min(opts, key=lambda t: t.y)

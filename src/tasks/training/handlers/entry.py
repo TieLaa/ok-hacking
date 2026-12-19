@@ -45,7 +45,8 @@ class EntryHandlers:
         handle_story_arrow（它连点 ▼ 推进），本 handler 只处理「没有 ▼ 的真对话框」。
         """
         if (len(self.choice_candidates(texts)) >= 2
-                or len(self.options_not_paragraph(texts)) >= 2):
+                or len(self.options_not_paragraph(texts)) >= 2
+                or len(self.choice_bar_options(texts)) >= 2):
             return False
         if self.has_story_arrow():
             return False

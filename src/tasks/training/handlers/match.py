@@ -1221,6 +1221,33 @@ class MatchHandlers:
             self.click_box(pick["name_box"], after_sleep=0.45)
             return True
 
+        # 竖向 2/3 选 1 的「水平圆角长条」：认形只看图像（choice_bars），
+        # 文字只用来挑哪条（属性上限/精力恢复/资金援助按既有口径，其余默认最上面）。
+        # 2026-12-19 礼物三选一「数位板和手绘笔 / 8090显卡 / 冬季大促」就是这里
+        # 以前被数字过滤+间距阈值漏掉、连点灰「跳过」停任务的。
+        bars = self.choice_bar_options(texts)
+        if len(bars) >= 2:
+            limit_opt = next((o for o in bars if "属性上限" in o["name"]), None)
+            stamina_opt = next((o for o in bars if "精力恢复" in o["name"]), None)
+            money_opt = next((o for o in bars if "资金援助" in o["name"]), None)
+            if limit_opt is not None and (stamina_opt is not None or money_opt is not None):
+                pick, why = limit_opt, "属性上限优先"
+            elif stamina_opt is not None and money_opt is not None:
+                bar = self.top_bar(texts) or {}
+                cur, mx = bar.get("stamina"), bar.get("stamina_max")
+                low = bool(cur is not None and mx and cur / float(mx) < 0.5)
+                pick = stamina_opt if low else money_opt
+                why = "精力不足一半 → 回精力" if low else "精力够用 → 资金援助"
+            else:
+                non_stamina = [o for o in bars
+                               if "精力恢复" not in o["name"] and "回复精力" not in o["name"]]
+                pick = (non_stamina or bars)[0]       # choice_bars 已按 y 从上到下
+                why = ""
+            self.log_info("事件选项（长条）：" + "、".join(o["name"] for o in bars)
+                          + f" → 选「{pick['name']}」" + (f"（{why}）" if why else ""))
+            self.click_box(pick["name_box"] or pick["bar"], after_sleep=0.45)
+            return True
+
         # 2026-10-29 新事件（docs/shots/2026-10-29-event-sim-software.png）：
         # 「只是模拟软件而已，让她们试试 / 不许她们乱来」是各自居中的整句，
         # choice_candidates 的「短名词、无句读」判据会把它们全筛掉，

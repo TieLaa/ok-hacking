@@ -3213,6 +3213,137 @@ class StuckTakeoverClick(unittest.TestCase):
         self.assertEqual(task.actions, [])
 
 
+class ChoiceBarForm(unittest.TestCase):
+    """事件选项「水平长条」形态识别（2026-12-19）。
+
+    认形只看图像（choice_bars），文字只用来决定点哪条。复现的卡死：
+    礼物三选一「数位板和手绘笔 / 8090显卡 / 冬季大促」——
+    旧文本判据被「8090显卡」数字过滤 + 剩余两条间距 0.26h > 0.25 双双漏掉。
+    """
+
+    W, H = 1920, 1080
+
+    GIFT_BARS = [
+        (0.50, 0.34, 0.54, 0.075, (245, 245, 245)),
+        (0.50, 0.47, 0.54, 0.075, (245, 245, 245)),
+        (0.50, 0.60, 0.54, 0.075, (245, 245, 245)),
+    ]
+
+    def _fill_frame(self, task, bars):
+        if cv2 is None:
+            self.skipTest("没有 cv2")
+        frame = task.frame
+        for cx, cy, wr, hr, color in bars:
+            bw, bh = int(self.W * wr), int(self.H * hr)
+            x1 = int(self.W * cx - bw / 2)
+            y1 = int(self.H * cy - bh / 2)
+            cv2.rectangle(frame, (x1, y1), (x1 + bw, y1 + bh), color, -1)
+
+    def _gift_texts(self):
+        def t(cx, cy, name, wr):
+            hh = int(self.H * 0.045)
+            ww = int(self.W * wr)
+            return box(int(self.W * cx - ww / 2), int(self.H * cy - hh / 2),
+                       name, ww, hh)
+        return [
+            t(0.50, 0.34, "数位板和手绘笔", 0.20),
+            t(0.50, 0.47, "8090显卡", 0.12),
+            t(0.50, 0.60, "冬季大促", 0.11),
+            box(int(self.W * 0.88), int(self.H * 0.12), "跳过", 90, 40),
+        ]
+
+    def test_gift_three_choice_bars(self):
+        texts = self._gift_texts()
+        task = FakeTask(texts)
+        self._fill_frame(task, self.GIFT_BARS)
+        # 旧文本判据确实两个都返回空（这就是卡死根因）
+        self.assertEqual(task.choice_candidates(texts), [])
+        self.assertEqual(task.options_not_paragraph(texts), [])
+        self.assertEqual(len(task.choice_bars()), 3)
+        self.assertTrue(task.handle_event_choice(texts))
+        self.assertEqual(task.actions[-1][1], "数位板和手绘笔")
+
+    def test_colored_bar_with_avatar_two_choice(self):
+        if cv2 is None:
+            self.skipTest("没有 cv2")
+        texts = [
+            box(int(self.W * 0.50 - 160), int(self.H * 0.39 - 28),
+                "答应她们", 320, 56),
+            box(int(self.W * 0.50 - 180), int(self.H * 0.53 - 24),
+                "拒绝她们", 360, 48),
+            box(int(self.W * 0.88), int(self.H * 0.12), "跳过", 90, 40),
+        ]
+        task = FakeTask(texts)
+        self._fill_frame(task, [
+            (0.50, 0.39, 0.53, 0.09, (130, 220, 250)),   # 黄底（BGR）
+            (0.50, 0.53, 0.54, 0.085, (245, 245, 245)),  # 白底
+        ])
+        # 彩条左侧的圆形头像只挖掉一块，不应破坏长条连通
+        cv2.circle(task.frame, (int(self.W * 0.26), int(self.H * 0.39)),
+                   int(self.H * 0.05), (60, 60, 60), -1)
+        self.assertEqual(len(task.choice_bars()), 2)
+        self.assertTrue(task.handle_event_choice(texts))
+        self.assertEqual(task.actions[-1][1], "答应她们")
+
+    def test_report_page_bars_rejected(self):
+        texts = [
+            box(500, 180, "成功！", 200, 50),
+            box(420, 330, "工资", 100, 40),
+            box(1200, 360, "精力+30", 200, 40),
+            box(420, 440, "获得", 100, 40),
+            box(1150, 470, "投射+10", 200, 40),
+            box(860, 880, "下一步", 200, 60),
+        ]
+        task = FakeTask(texts)
+        self._fill_frame(task, [
+            (0.50, 0.34, 0.52, 0.07, (245, 245, 245)),
+            (0.50, 0.46, 0.52, 0.07, (180, 220, 250)),
+        ])
+        self.assertGreaterEqual(len(task.choice_bars()), 2)   # 形态确实像长条
+        self.assertEqual(task.choice_bar_options(texts), [])  # 但报告页被闸门挡掉
+        self.assertFalse(task.handle_event_choice(texts))
+        self.assertEqual(task.actions, [])
+
+    def test_dialog_continue_yields_to_bars(self):
+        texts = self._gift_texts()
+        task = FakeTask(texts)
+        self._fill_frame(task, self.GIFT_BARS)
+        self.assertFalse(task.handle_dialog_continue(texts))
+        self.assertEqual(task.actions, [])
+
+    def test_stuck_takeover_clicks_first_bar(self):
+        texts = self._gift_texts()
+        task = FakeTask(texts)
+        self._fill_frame(task, self.GIFT_BARS)
+        self.assertTrue(task._stuck_first_button(texts))
+        self.assertEqual(task.actions[-1][1], "数位板和手绘笔")
+
+    def test_real_shots_bar_shapes(self):
+        if cv2 is None:
+            self.skipTest("没有 cv2")
+        shots = os.path.join(ROOT, "docs", "shots")
+        positives = [
+            "2026-10-26-event-item3.png",
+            "2026-10-26-event-vertical3.png",
+            "2026-10-26-story-choice.png",
+            "2026-10-29-event-sim-software.png",
+            "2026-11-07-izumi-question.png",
+            "2026-12-10-event-choice-agree.png",
+            "2026-12-10-event-choice-pay-to-play.png",
+        ]
+        for name in positives:
+            path = os.path.join(shots, name)
+            self.assertTrue(os.path.exists(path), path)
+            frame = cv2.imdecode(np.fromfile(path, dtype=np.uint8),
+                                 cv2.IMREAD_COLOR)
+            task = DryRunTask(frame, [])
+            self.assertGreaterEqual(len(task.choice_bars()), 2, name)
+        path = os.path.join(shots, "2026-10-26-park-result.png")
+        frame = cv2.imdecode(np.fromfile(path, dtype=np.uint8),
+                             cv2.IMREAD_COLOR)
+        self.assertEqual(DryRunTask(frame, []).choice_bars(), [])
+
+
 class ConstructionNoMaterial(unittest.TestCase):
     """工地页钢材不足（2026-11-15）：点「进行施工」只弹提示，要关弹窗。"""
 
