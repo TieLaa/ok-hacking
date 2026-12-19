@@ -382,9 +382,9 @@ class ShopDecisionBaseline(unittest.TestCase):
             [item("精力饮料++", 50)], week=3, style="扭蛋流",
             stamina=50, stamina_max=130), "精力饮料++")
 
-    def test_attribute_banned_before_last_day_all_styles(self):
-        # 秘籍/属性饮料最后一天之前所有流派都不买（含商店流、日期读不到）。
-        for style in ("训练流", "扭蛋流", "小游戏流", "商店流"):
+    def test_attribute_banned_before_last_day_non_shop_styles(self):
+        # 秘籍/属性饮料最后一天之前只有商店流能买（2026-12-19）。
+        for style in ("训练流", "扭蛋流", "小游戏流"):
             self.assertIsNone(self.pick(
                 [item("全能饮料+", 100)], week=3, style=style), style)
             self.assertEqual(self.pick(
@@ -392,7 +392,27 @@ class ShopDecisionBaseline(unittest.TestCase):
                 "全能饮料+")
         task = ShopTask(style="训练流", day=(None, None))
         pick, _reason = task.pick_shop_item([item("投射秘籍", 60)], 300, POLICY)
-        self.assertIsNone(pick)          # 日期读不到：保守不买属性
+        self.assertIsNone(pick)          # 日期读不到：非商店流保守不买属性
+
+    def test_shop_style_buys_confirmed_attribute_before_last_day(self):
+        # 商店流最后一天前可以买属性（2026-12-19）：已登记的秘籍算已确认。
+        self.assertEqual(self.pick(
+            [item("投射秘籍", 60)], week=3, style="商店流"), "投射秘籍")
+        # 详情读出 attribute 的未登记商品也算已确认。
+        unknown = item("未登记属性饮料", 80)
+        unknown["detail_category"] = "attribute"
+        self.assertEqual(self.pick(
+            [unknown], week=3, style="商店流"), "未登记属性饮料")
+        # 只是名字兜底成属性、没详情也没登记的 → 仍不提前买（防误买新商品）。
+        self.assertIsNone(self.pick(
+            [item("赠品X", 50)], week=3, style="商店流"))
+        # 蓝卡属性仍不买（最后一天才放开蓝色）。
+        self.assertIsNone(self.pick(
+            [item("投射秘籍", 60, "蓝")], week=3, style="商店流"))
+        # 最后一天（第 7 周周日）：蓝也买，属性照旧。
+        self.assertEqual(self.pick(
+            [item("投射秘籍", 60, "蓝")], week=7, day="日", style="商店流"),
+            "投射秘籍")
 
     def test_never_buy_items(self):
         for name in ("神之庇佑", "神之庇佑+", "神之庇佑++"):
@@ -401,7 +421,7 @@ class ShopDecisionBaseline(unittest.TestCase):
                     [item(name, 100)], week=3, style=style))
 
     def test_store_style_before_last_day(self):
-        # 商店流不套白名单，但受通用/exclusive/never 过滤：只剩精力。
+        # 商店流不套白名单：训练专属仍被 exclusive 过滤，只买精力/已确认属性。
         self.assertIsNone(self.pick(
             [item("投射教科书", 100)], week=3, style="商店流"))
         self.assertIsNone(self.pick(
@@ -409,6 +429,27 @@ class ShopDecisionBaseline(unittest.TestCase):
         self.assertEqual(self.pick(
             [item("精力饮料++", 50)], week=3, style="商店流",
             stamina=50, stamina_max=130), "精力饮料++")
+
+    def test_non_training_day_skips_timed_training_gains(self):
+        # 2026-12-20：比赛日 / 周末不出训练 → 牛奶、同心护符、教程、教科书不买；
+        # 精力仍按门槛买；训练日照旧。
+        for kind in ("match", "weekend"):
+            task = ShopTask(style="训练流", day=(6, "六"))
+            task._shop_day_kind = {"date": (6, "六"), "kind": kind}
+            for name, price in (("特训牛奶+", 60), ("同心护符", 100),
+                                ("器材指导书", 100), ("投射教科书", 100)):
+                pick, _reason = task.pick_shop_item(
+                    [item(name, price)], 500, POLICY)
+                self.assertIsNone(pick, (kind, name))
+            pick, _reason = task.pick_shop_item(
+                [item("精力饮料++", 50)], 500, POLICY,
+                stamina=40, stamina_max=130)
+            self.assertEqual(pick["name"], "精力饮料++", kind)
+        task = ShopTask(style="训练流", day=(6, "六"))
+        task._shop_day_kind = {"date": (6, "六"), "kind": "training"}
+        pick, _reason = task.pick_shop_item(
+            [item("投射教科书", 100)], 500, POLICY)
+        self.assertEqual(pick["name"], "投射教科书")
 
     # ---------- 总开关 ----------
     def test_policy_buy_nothing(self):

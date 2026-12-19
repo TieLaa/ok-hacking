@@ -38,6 +38,12 @@ class StyleTable(unittest.TestCase):
         self.assertFalse(style_spec("训练流").teammate_first)
         self.assertTrue(style_spec("扭蛋流").ends_day_after_venue)
         self.assertFalse(style_spec("小游戏流").ends_day_after_venue)
+        # 2026-12-19 商店流：周五训练后精力门槛 + 最后一天前已确认属性
+        self.assertTrue(style_spec("商店流").friday_after_gate)
+        self.assertTrue(style_spec("商店流").early_attribute)
+        for name in ("训练流", "扭蛋流", "小游戏流"):
+            self.assertFalse(style_spec(name).friday_after_gate, name)
+            self.assertFalse(style_spec(name).early_attribute, name)
 
 
 if __name__ == "__main__":

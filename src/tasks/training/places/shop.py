@@ -17,19 +17,22 @@
 
 2026-11-05 用户口径：进了店就按「商店购买策略」正常顺序买，**不清空**。
 
-2026-12-17 用户口径（**取代** 11-11/11-13 的「全流派同一顺序」）：
+2026-12-17 用户口径（**取代** 11-11/11-13 的「全流派同一顺序」）+ 2026-12-19 商店流：
 - 现金类（老板的馈赠 / 大乐透）永远最先；
-- 通用：**神之庇佑、器材手册系列永不买**；**秘籍/属性饮料（attribute 类）
-  最后一天（第 7 周周日）之前不买**（所有流派，含商店流；日期读不到按保守）；
+- 通用：**神之庇佑永不买**（`SHOP_NEVER_BUY`）；训练专属商品（牛奶/同心护符/
+  教程·指导书·手册/教科书）只有训练流买（catalog exclusive 过滤）；
+- **秘籍/属性饮料（attribute 类）最后一天（第 7 周周日）之前只有商店流能买**
+  （`Style.early_attribute`），且只买已确认属性的（详情读出 attribute 或图鉴已登记）；
+  其余流派禁到第 7 周周日，日期读不到按保守；
 - 第 1–6 周（及日期读不到）：
   - **训练流**：精力 → 训练专属档（**牛奶 → 同心护符 → 器材指导教程/指导书
     （同级）→ 各科教科书**，均为 catalog 训练流 exclusive）；
   - **扭蛋流 / 小游戏流 / 未知**：只买 精力；
-  - **商店流**：不套白名单（方案待后续按角色天赋定），仍受通用/专属过滤；
+  - **商店流**：现金 → 精力 → 已确认属性（沿用现有排序），仍受专属/永不买过滤；
 - 第 7 周：原 `final_week` 过滤保留（牛奶/精力/训练/器材/教科书已无价值）；
-  周一到周六属性留到最后一天 → 实际只剩现金；周日 `final_match` 只买
-  0 元 + 属性（蓝也买、白不买）清余额；
-- 牛奶/精力不按颜色筛；训练专属档里的教程/指导书/教科书蓝/白不买；
+  非商店流周一到周六属性仍禁 → 实际只剩现金；商店流可买属性（周一到周五留 120，
+  周六起不留）；周日 `final_match` 所有流派只买 0 元 + 属性（蓝也买、白不买）清余额；
+- 牛奶/精力不按颜色筛；其余（含属性）蓝/白不买，最后一天蓝买白不买；
 - 精力过三类门槛（`shop_stamina_gate`）；买完仍须遵守 120 预留（目标卡未齐时）。
 """
 
@@ -37,14 +40,14 @@ from src.tasks.ui import labels
 from src.tasks.training import attributes
 from src.tasks.training import codex
 from src.tasks.training import params
+from src.tasks.training import roster
 from src.tasks.training.constants import (LATE_SHOP_FROM_WEEK,
                                           SHOP_BASE_CATEGORY, SHOP_ITEMS,
                                           SHOP_ITEM_PREFIX,
                                           SHOP_NEVER_BUY,
                                           SHOP_SEASON_WEEKS,
                                           SHOP_STAMINA_ITEMS,
-                                          SHOP_STAMINA_UNKNOWN_ASSUME,
-                                          SHOP_TRAINING_WEEKDAYS)
+                                          SHOP_STAMINA_UNKNOWN_ASSUME)
 from src.tasks.training.strategy import styles
 from typing import NamedTuple
 
@@ -73,6 +76,9 @@ WEEKDAY_INDEX = {"一": 1, "二": 2, "三": 3, "四": 4, "五": 5,
 
 # 时限商品至少还要有这么多训练日才值得买（兑现不了就不买）
 SHOP_MIN_DAYS_LEFT = {"milk": 3, "textbook": 2, "equipment_boost": 2}
+
+# 2026-12-20 用户口径：比赛日/周末不买「当天训练才能兑现」的限时增益
+SHOP_TRAINING_TIMED_CATS = ("milk", "equipment_boost", "textbook", "training")
 
 # 地点名（地图上的按钮文字 / 状态里的键）
 PLACE = "商店"
@@ -441,15 +447,109 @@ class ShopPlace:
             week, day = getattr(getattr(self, "_day", None), "date", None) or (None, None)
         return week, day
 
+    SHOP_DAY_MATCH = "match"
+    SHOP_DAY_TRAINING = "training"
+    SHOP_DAY_WEEKEND = "weekend"
+
+    def shop_day_kind(self, texts=None):
+        """今天是比赛日 / 训练日 / 周末出行页？现场读主界面按钮，不按星期几。
+
+        2026-12-20 用户口径：周六是否训练日看百目鬼天赋、周五额外出行看野上泷，
+        不能按「星期X」硬算：
+          - main_action 读到「比赛 / VS」→ 比赛日；
+          - main_action 或 extra_train 读到「训练 / 休息」→ 训练日
+            （百目鬼周六的「训练」在上一格 extra_train，main_action 被「出行」占了）；
+          - 两者都没有、但有「出行」→ 周末出行页（非训练日）。
+        读不到返回 None（调用方按训练日放行，不因 OCR 抖动拦购买）。
+        按当天日期键缓存，商店内页没有大按钮也能沿用。
+        """
+        key = self.current_day(texts) if texts is not None else self.shop_date()
+        if texts is not None and not self.shop_page(texts):
+            action = self.texts_in_region(texts, "main_action")
+            extra = self.texts_in_region(texts, "extra_train")
+            kind = None
+            if self.match_text(action, ("比赛", "VS")) is not None:
+                kind = self.SHOP_DAY_MATCH
+            elif (self.match_text(action, ("训练", "休息")) is not None
+                    or self.match_text(extra, ("训练", "休息")) is not None):
+                kind = self.SHOP_DAY_TRAINING
+            elif self.match_text(texts, "出行") is not None:
+                kind = self.SHOP_DAY_WEEKEND
+            if kind is not None and key != (None, None):
+                self._shop_day_kind = {"date": key, "kind": kind}
+                return kind
+        saved = getattr(self, "_shop_day_kind", None)
+        if not saved:
+            return None
+        today = self.shop_date()
+        if today != (None, None) and saved.get("date") != today:
+            return None
+        return saved.get("kind")
+
+    def shop_pick_kwargs(self):
+        """pick_shop_item 的流派/属性参数：进店判断和店内购买共用这一份。"""
+        info = roster.lookup(self.effective_captain()) or {}
+        return {
+            "priority": attributes.priority_attrs(info.get("position")),
+            "attrs": dict((getattr(self, "info", None) or {}).get("attrs") or {}),
+            "caps": getattr(self, "_attr_caps", None) or {},
+            "soft_cap": int(params.attributes.soft_cap),
+            "gap_limit": int(params.attributes.gap_limit),
+        }
+
+    # ---------- 待买清单（货架快照，2026-12-20） ----------
+    # 每次在店里读到有效商品列表就整批覆盖；空列表不覆盖（防页面没渲染完）。
+    # 只决定「非新品日今天要不要进店」；真买时仍以进店后的实时 OCR 为准。
+
+    @staticmethod
+    def _shop_stock_item(i):
+        out = {}
+        for field in ("name", "price", "quality", "stock", "y",
+                      "detail_category", "stamina_amount"):
+            if field in i:
+                out[field] = i[field]
+        out.setdefault("y", 0)
+        return out
+
+    def shop_stock_save(self, items):
+        """记住货架：非空列表整批覆盖；只由下次上新/新局重置。"""
+        items = [i for i in (items or []) if not i.get("sold_out")]
+        if not items:
+            return
+        self._shop_stock = {
+            "items": [self._shop_stock_item(i) for i in items],
+        }
+
+    def shop_stock_items(self):
+        """当前待买清单（拷贝）；空返回 []。"""
+        stock = getattr(self, "_shop_stock", None) or {}
+        items = stock.get("items") or []
+        return [dict(i) for i in items]
+
+    def shop_stock_pick(self, money, stamina, stamina_max, policy):
+        """按今天的钱/精力/日期，从待买清单里走同一套 pick_shop_item。"""
+        items = self.shop_stock_items()
+        if not items:
+            return None, "没有新品上市，待买清单为空"
+        pick, reason = self.pick_shop_item(
+            [dict(i) for i in items], money, policy,
+            stamina=stamina, stamina_max=stamina_max,
+            **self.shop_pick_kwargs())
+        return pick, reason
+
     def training_days_left(self):
-        """本局剩余训练日（周一~周五）；读不到日期返回 None（不拦）。"""
+        """赛季剩余自然日（含今天），用于限时商品能否完整兑现。
+
+        2026-12-20 用户口径：不再按「周一~周五」硬算——周六是否训练看百目鬼
+        天赋、周五额外出行看野上泷，星期几不等于训练日。今天是不是训练日由
+        shop_day_kind() 现场读；之后的日子猜不了，按剩余赛季天数上界算。
+        读不到日期返回 None（不拦）。
+        """
         week, day = self.shop_date()
         idx = WEEKDAY_INDEX.get(day or "")
         if week is None or idx is None:
             return None
-        this_week = max(0, SHOP_TRAINING_WEEKDAYS - idx + 1) if idx <= 5 else 0
-        full_weeks = max(0, SHOP_SEASON_WEEKS - week)
-        return this_week + full_weeks * SHOP_TRAINING_WEEKDAYS
+        return max(0, (SHOP_SEASON_WEEKS - week) * 7 + (7 - idx) + 1)
 
     def pick_shop_item(self, items, money, policy, stamina=None, stamina_max=None,
                        priority=None, attrs=None, caps=None,
@@ -457,15 +557,17 @@ class ShopPlace:
         """选哪件商品？返回 (商品, 原因) 或 (None, 原因)。
 
         2026-11-11 重构（用户口径）：**一条管道** admit → tier → rank，
-        2026-12-17 起按流派/日期口径重排：
-          1. `SHOP_NEVER_BUY`（神之庇佑 / 器材手册）永不买；策略「不买」总否决；
+        2026-12-17 起按流派/日期口径重排，2026-12-19 商店流开放属性：
+          1. `SHOP_NEVER_BUY`（神之庇佑）永不买；策略「不买」总否决；
           2. 现金类（老板的馈赠 / 乐透）最先返回；
-          3. 最后一天前全局禁 attribute（日期读不到同样禁）；
+          3. 最后一天前非商店流全局禁 attribute（日期读不到同样禁）；商店流
+             （`Style.early_attribute`）只认已确认属性（详情读出 attribute 或
+             图鉴已登记），未登记的兜底属性继续禁；
           4. 第 7 周整周过滤（牛奶/精力/训练/器材/教科书已无价值）；
           5. 第 7 周周日只买 0 元 + 属性（蓝也买、白不买）；
           6. 最后一天前白名单（非商店流且非最后一天）：
              训练流 = 精力 + 器材增益 + 训练专属（catalog exclusive 命中）；
-             扭蛋 / 小游戏 / 未知 = 只精力；商店流不套白名单；
+             扭蛋 / 小游戏 / 未知 = 只精力；商店流不套白名单（现金→精力→属性）；
           7. 精力门槛；120 预留（目标卡未齐）；时限商品训练日要求；
           8. 颜色：牛奶/精力不筛；其余蓝/白不买（final_match 蓝买、白不买）；
           9. 排序档位：精力 0 → 牛奶 1 → 同心护符 2 → 教程/指导书 3 →
@@ -505,11 +607,22 @@ class ShopPlace:
         final_week = week is not None and week >= LATE_SHOP_FROM_WEEK
         final_match = week == SHOP_SEASON_WEEKS and day == "日"
 
-        # 通用（2026-12-17 用户口径）：秘籍/属性饮料（attribute 类）最后一天
-        # （第 7 周周日）之前所有流派都不买；日期读不到按保守处理（同样不买）。
+        # 通用（2026-12-19 用户口径）：秘籍/属性饮料（attribute 类）最后一天
+        # （第 7 周周日）之前只有商店流能买（`Style.early_attribute`），且只认
+        # 已确认属性（详情读出 attribute 或图鉴已登记）；其余流派全禁（日期读不到
+        # 同样禁）。认不出、按 `shop_category` 兜底成 attribute 的未登记新商品
+        # 不跟着提前买（详情也没认出 attribute、图鉴也没登记 → 留到最后一天）。
+        early_attr = styles.style_spec(self.style).early_attribute
         if not final_match:
-            items = [i for i in items
-                     if self.item_category(i) != "attribute"]
+            if early_attr:
+                items = [
+                    i for i in items
+                    if self.item_category(i) != "attribute"
+                    or i.get("detail_category") == "attribute"
+                    or self.shop_known(i["name"])]
+            else:
+                items = [i for i in items
+                         if self.item_category(i) != "attribute"]
         # 2026-11-17 用户口径：第 7 周**周六起**不再留 120 —— 最后一次出行就在周六，
         # 留着也买不到下一张「笔记继承/球员位置」，反而挡住当天的金/彩卡。
         late_no_reserve = week == SHOP_SEASON_WEEKS and day in ("六", "日")
@@ -529,13 +642,23 @@ class ShopPlace:
             if not items:
                 return None, "最后一场比赛：店里没有属性商品，关店"
 
+        # 2026-12-20 用户口径：比赛日 / 周末不出训练 → 限时训练增益
+        # （牛奶 / 同心护符 / 教程·指导书·手册 / 教科书）当天兑现不了，不买。
+        # 精力、现金、属性仍按各自规则走。
+        if not final_match and self.shop_day_kind() in (
+                self.SHOP_DAY_MATCH, self.SHOP_DAY_WEEKEND):
+            items = [i for i in items
+                     if self.item_category(i) not in SHOP_TRAINING_TIMED_CATS]
+            if not items:
+                return None, "今天不是训练日：不买训练限时增益，关店"
+
         # 2026-12-17 用户口径：最后一天（第 7 周周日）之前——
         #   训练流：只买 精力 + 器材增益（教程/指导书/器材手册）+ 训练流专属
         #           （牛奶/同心护符/教科书）；
         #   扭蛋流 / 小游戏流 / 未知流派：只买 精力（现金类已在上面返回）；
-        #   商店流：不套白名单（方案待按天赋再定，但仍受通用/专属过滤）。
+        #   商店流：不套白名单（现金 → 精力 → 已确认属性，仍受通用/专属过滤）。
         # 日期读不到按保守处理（走白名单、不买属性）。
-        if self.style != "商店流" and not final_match:
+        if not early_attr and not final_match:
             if self.style == "训练流":
                 items = [i for i in items
                          if self.item_category(i) in ("stamina",

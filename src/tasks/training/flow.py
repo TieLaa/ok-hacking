@@ -492,6 +492,11 @@ class TrainingFlowMixin:
         self._shop_try_count = 0
         self._shop_seen = False
         self._shop_unmark_seen = set()      # 未登记商品一局只存一次样本
+        self._shop_stock = None             # 待买清单（货架快照，跨天留到下次上新）
+        self._shop_day_kind = None          # 今天训练日/比赛日/周末（现场读，按日期键）
+        self._shop_parse = None             # 最近一次商店卡片解析信息（完整性门禁）
+        self._shop_incomplete_ticks = 0     # 商店卡片连续不完整拍数
+        self._shop_detail_cache = None      # 未登记商品详情缓存（跨局清）
         self._gacha_refresh_pending = False  # 扭蛋转运刷新：上一局刷过后是否还没重判
         self._last_scene_names = None        # 上一科读到的场上名字（名字牌不可见时沿用）
         self._arcade_wait_since = 0.0
@@ -1288,7 +1293,8 @@ class TrainingFlowMixin:
         （`daycycle.training_day_action`）；本函数的门槛还剩两处：
           1. **周四硬阈值**：扭蛋流 / 小游戏流 50 —— 低精力休息是为了保证
              周五能进出行地图（`training_day_action` 的例外分支）；
-          2. **第4周周三挑科目**：要求「训练后精力 ≥ 这个值」（`stamina_gate_day`）。
+          2. **第4周周三挑科目**：要求「训练后精力 ≥ 这个值」（`stamina_gate_day`）；
+          3. **商店流周五**：同样要求训练后精力 ≥ 阈值（`Style.friday_after_gate`）。
 
         2026-11-17 用户口径：周四硬阈值 60 → 50（与基础阈值相同，等于周四
         不再比平时早休息 10 点）。
@@ -1307,13 +1313,18 @@ class TrainingFlowMixin:
     def stamina_gate_day(self, texts=None):
         """今天选科目要不要保证「训练后精力 ≥ 休息阈值」。
 
-        用户 2026-11-15 口径：**第4周周三**。第4周是海边合宿，周四那天是
-        全队友参与的训练（收益最高），周三练完精力掉到 50 以下就只能休息，
-        那天就白丢了（1115 实跑：周三 73 → 练完 33 → 周四休息）。
-        别把这条推广到每一天：「换下一个科目」只在日程价值最高的那一天划算。
+        两种日子启用：
+          - **第4周周三**（所有流派，用户 2026-11-15）：第4周是海边合宿，周四那天
+            是全队友参与的训练（收益最高），周三练完精力掉到 50 以下就只能休息
+            （1115 实跑：周三 73 → 练完 33 → 周四休息）；
+          - **商店流每周五**（`Style.friday_after_gate`，2026-12-19）：保住周末
+            探卡池 + 餐厅打工的精力。
 
-        只在**候选**里挑（2026-11-17 用户口径）：没探测的科目没有「训练后精力」，
-        不参与改选，也不为这一天额外全探六个科目。
+        只看排第一的科目（2026-11-17 用户口径：不换第二名凑数，也不为这一天
+        额外全探六个科目）；调用方判「训练后精力 < 阈值或读不到 → 休息」。
         """
         week, day = self.current_day(texts)
-        return week == 4 and day == "三"
+        if week == 4 and day == "三":
+            return True
+        return bool(day == "五"
+                    and styles.style_spec(self.style).friday_after_gate)

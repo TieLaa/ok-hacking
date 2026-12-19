@@ -117,6 +117,13 @@ class CodexCatalogGate(unittest.TestCase):
             self.assertTrue(place.shop_known(bad), bad)
         self.assertIsNone(codex.lookup("持调不存在"))
 
+    def test_ocr_typo_sidiao_to_tetiao(self):
+        """2026-12-20 第7周实拍：长名两端截断成「寺调专属饮料+」，寺调也要纠正。"""
+        from src.tasks.training import codex
+        self.assertTrue(codex.known("寺调专属饮料+"))
+        self.assertEqual(codex.lookup("寺调专属饮料+")["name"], "特调专属饮料+")
+        self.assertIsNone(codex.lookup("寺调不存在"))
+
 
 if __name__ == "__main__":
     unittest.main()

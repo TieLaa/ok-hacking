@@ -46,6 +46,10 @@ class WeekendHandlers:
     # 现在放宽到 4 拍（≈3.2 秒），末尾还有「再等一拍 1.2 秒」的兜底。
     GACHA_EMPTY_LIMIT = 4
 
+    # 2026-12-20：商店卡片连续几拍不完整就先等下一拍（不买/不关店/不写待买清单），
+    # 超限后按已解析出的完整卡继续，避免和歌长动画把流程卡死。
+    SHOP_INCOMPLETE_WAIT_TICKS = 3
+
     # 地点详情弹窗的「前往XXX」：公园点「划船」只是打开详情，还要再点这个。
     # 2026-11-01：原来是一个正则塞了 9 个地点名（住在通用层里 → 新增地点就要改
     # 通用层，而且「前往游戏厅」这种从没见过的组合也会被匹配）。
@@ -241,12 +245,31 @@ class WeekendHandlers:
         # 点在顶栏「新品上市」上），那样当天该允许再试一次。
         # 手动在店里起任务时 `_shop_try_key` 还是 None → 用当前日期兜底，
         # 否则关店后这一页还会再判一次「有标签 → 进店」。
-        self._shop_day = (getattr(self, "_shop_try_key", None)
-                          or self.current_day(texts))
+        entry_key = (getattr(self, "_shop_try_key", None)
+                     or self.current_day(texts))
+        if getattr(self, "_shop_day", None) != entry_key:
+            self._shop_incomplete_ticks = 0
+        self._shop_day = entry_key
 
         policy = self.config.get("商店购买策略")
         money = self.read_money(texts)
         items = self.shop_items(texts)
+        info = getattr(self, "_shop_parse", None) or {}
+        ready = bool(info.get("complete"))
+        if ready:
+            self._shop_incomplete_ticks = 0
+        else:
+            # 卡片不完整（淡入/动画/OCR 漏读）：先用主循环本来每拍就有的 OCR
+            # 等下一拍，不额外抓帧；不完整帧不买、不关店、不写待买清单。
+            ticks = getattr(self, "_shop_incomplete_ticks", 0) + 1
+            self._shop_incomplete_ticks = ticks
+            if ticks <= self.SHOP_INCOMPLETE_WAIT_TICKS:
+                if ticks == 1:
+                    self.log_info("商店：卡片未完整（动画/漏读）→ 等下一拍再处理")
+                return True
+            self.log_warning(
+                f"商店：连续 {ticks} 拍卡片仍不完整 → 按已解析商品继续"
+                "（不更新待买清单）")
         # catalog 未收录的商品：监控「图鉴」事件 + 存证（在识别出商品列表之后，
         # 不在 read_shop_items 的逐帧解析里触发）。
         for i in items:
@@ -255,6 +278,9 @@ class WeekendHandlers:
         # 商品卡不显示效果：逐张点选读右侧详情（只选中、不花钱），
         # 把「类别」从图鉴表换成游戏自己给的效果文案（2026-11-12）。
         self.read_shop_details(items, money)
+        # 2026-12-20：完整帧才整批记待买清单；不完整帧不覆盖。
+        if ready:
+            self.shop_stock_save(items)
         bar = self.top_bar(texts)
         self.log_info("商店：" + "、".join(
             f"{i['name']}({i['price']}/{i['quality']})" for i in items)
@@ -280,15 +306,10 @@ class WeekendHandlers:
                             "detail": i.get("detail")} for i in fresh],
                     note="商店未登记商品")
 
-        info = roster.lookup(self.effective_captain())
         pick, reason = self.pick_shop_item(
             items, money, policy, stamina=bar.get("stamina"),
             stamina_max=bar.get("stamina_max"),
-            priority=attributes.priority_attrs(info.get("position")),
-            attrs=dict(self.info.get("attrs") or {}),
-            caps=getattr(self, "_attr_caps", None) or {},
-            soft_cap=int(params.attributes.soft_cap),
-            gap_limit=int(params.attributes.gap_limit))
+            **self.shop_pick_kwargs())
         if pick is None:
             self.log_info(f"商店：{reason}，关店")
             self.finish_shop(texts)

@@ -712,9 +712,11 @@ class TrainingHandlers:
         pool = [n for n in candidates if n in results]
         if not pool:
             if self.stamina_gate_day(texts):
+                gate_day = ("周五" if self.day_name(texts) == "五"
+                            else "第4周周三")
                 self._force_rest = True
-                self._force_reason = "第4周周三：没有探测到任何候选"
-                self.log_warning("第4周周三：没有探测到任何候选 → 当天休息")
+                self._force_reason = f"{gate_day}：没有探测到任何候选"
+                self.log_warning(f"{gate_day}：没有探测到任何候选 → 当天休息")
                 self.exit_page(after_sleep=0.15)
                 return True
             pool = [current] if current in boxes else list(boxes)
@@ -776,15 +778,16 @@ class TrainingHandlers:
                 # 右上角返回箭头回训练日主界面；下一拍 handle_training_day 强制休息
                 self.exit_page(after_sleep=0.15)
                 return True
-        # 第4周周三（精力阈值保周四那一练）：第一名还要满足「训练后精力 ≥ 阈值」，
+        # 第4周周三 / 商店流周五（`stamina_gate_day`）：第一名还要满足「训练后精力 ≥ 阈值」，
         # 不满足就休息，**不换第二名**（换人就是凑数）。
         if self.stamina_gate_day(texts):
-            limit = self.rest_threshold("三")
+            gate_day = "周五" if self.day_name(texts) == "五" else "第4周周三"
+            limit = self.rest_threshold(self.day_name(texts))
             after = (results.get(name) or {}).get("after")
             if after is None or after < limit:
                 shown = after if after is not None else "?"
                 self._force_rest = True
-                self._force_reason = (f"第4周周三：「{name}」训练后精力 {shown}"
+                self._force_reason = (f"{gate_day}：「{name}」训练后精力 {shown}"
                                       f" < {limit}")
                 self.log_warning(f"{self._force_reason} → 退出去休息")
                 self.exit_page(after_sleep=0.15)

@@ -6038,10 +6038,13 @@ class WeekendMapRules(unittest.TestCase):
     #   标签中心 ≈(0.920,0.156)、按钮中心 ≈(0.920,0.230)，Δcy ≈ 0.07 屏高/75px@1080）。
     SHOP_BADGE = box(1702, 142, "新品上市", 120, 36)
 
-    def _late_hub(self, week, day="星期三", with_shop=True, badge=None, extra=()):
+    def _late_hub(self, week, day="星期三", with_shop=True, badge=None, extra=(),
+                  money=None, stamina="100/130"):
         texts = [box(30, 20, f"第{week}周", 120, 40), box(200, 20, day, 130, 40),
-                 box(380, 16, "100/130", 210, 53),
+                 box(380, 16, stamina, 210, 53),
                  box(1450, 900, "训练", 120, 60), box(1600, 900, "休息", 120, 60)]
+        if money is not None:
+            texts.append(box(1100, 20, str(money), 80, 40))
         if with_shop:
             texts.append(self.SHOP_BTN)
         if badge is not None:
@@ -6145,6 +6148,79 @@ class WeekendMapRules(unittest.TestCase):
         task = self.styled("扭蛋流", texts)
         self.assertFalse(task.late_shop_step(texts))
         self.assertEqual(task.actions, [])
+
+    # ---------- 待买清单：非上新日按当天状态进店（2026-12-20） ----------
+
+    @staticmethod
+    def _stock_item(name, price, quality="金"):
+        return {"name": name, "price": price, "quality": quality,
+                "stock": 1, "y": 300}
+
+    def _late_page(self, week, day, kind="training", money=500,
+                   stamina="100/130"):
+        texts = self._late_hub(week, day=day, money=money, stamina=stamina)
+        texts = [t for t in texts if t.name not in ("训练", "休息")]
+        if kind == "training":
+            texts += [box(1450, 900, "训练", 120, 60),
+                      box(1600, 900, "休息", 120, 60)]
+        elif kind == "match":
+            texts += [box(1450, 900, "比赛", 120, 60),
+                      box(1600, 900, "VS", 80, 60)]
+        else:
+            texts += [box(1450, 900, "出行", 120, 60)]
+        return texts
+
+    def test_wait_list_enters_without_badge_when_item_ready(self):
+        """没有新品标签也能进店：清单里的精力饮料过了门槛且买得起。"""
+        texts = self._late_page(6, "星期六", "training", money=500,
+                                stamina="40/130")
+        task = self.styled("训练流", texts)
+        task._shop_stock = {"from": (6, "六"), "items": [
+            self._stock_item("精力饮料++", 50, "紫")]}
+        self.assertTrue(task.late_shop_step(task._texts))
+        self.assertEqual(task.actions[-1][1], "商店")
+        # 满精力会溢出 → 今天不可买，不进店
+        texts = self._late_page(6, "星期六", "training", money=500,
+                                stamina="130/130")
+        task2 = self.styled("训练流", texts)
+        task2._shop_stock = {"from": (6, "六"), "items": [
+            self._stock_item("精力饮料++", 50, "紫")]}
+        self.assertFalse(task2.late_shop_step(task2._texts))
+        self.assertEqual(task2.actions, [])
+
+    def test_wait_list_training_buff_skips_match_and_weekend(self):
+        """比赛日 / 周末不买限时训练增益，训练日同件清单可进店。"""
+        for kind, day, date in (("match", "星期一", "一"),
+                                ("weekend", "星期日", "日")):
+            texts = self._late_page(6, day, kind, money=500)
+            task = self.styled("训练流", texts)
+            task._shop_stock = {"from": (6, date), "items": [
+                self._stock_item("特训牛奶+", 60)]}
+            self.assertFalse(task.late_shop_step(task._texts), kind)
+            self.assertEqual(task.actions, [], kind)
+        texts = self._late_page(6, "星期六", "training", money=500)
+        task = self.styled("训练流", texts)
+        task._shop_stock = {"from": (6, "六"), "items": [
+            self._stock_item("特训牛奶+", 60)]}
+        self.assertTrue(task.late_shop_step(task._texts))
+        self.assertEqual(task.actions[-1][1], "商店")
+
+    def test_shop_day_kind_reads_buttons_not_weekday(self):
+        """百目鬼周六「训练」在 extra_train；野上泷页有出行仍是训练日。"""
+        # 百目鬼周六：main_action 被「出行」占了，训练在上一格 extra_train
+        texts = self._late_page(6, "星期六", "weekend", money=500)
+        texts.append(box(1450, 700, "训练", 120, 60))
+        task = self.styled("训练流", texts)
+        self.assertEqual(task.shop_day_kind(task._texts), "training")
+        # 野上泷周五：训练/休息 + 出行，仍是训练日
+        texts = self._late_page(6, "星期五", "training", money=500)
+        texts.append(box(1450, 700, "出行", 120, 60))
+        task = self.styled("训练流", texts)
+        self.assertEqual(task.shop_day_kind(task._texts), "training")
+        for kind in ("match", "weekend"):
+            task = self.styled(
+                "训练流", self._late_page(6, "星期六", kind, money=500))
+            self.assertEqual(task.shop_day_kind(task._texts), kind)
 
     def test_last_week_saturday_goto_venue_without_money_check(self):
         """第7周周六是最后一次出行：不看零花钱，直接去步行街。"""
@@ -7361,14 +7437,25 @@ class StylePlanRules(unittest.TestCase):
 
     # ---------- 第4周周三：选科目要保证训练后精力（用户 2026-11-15） ----------
 
-    def test_stamina_gate_day_is_week4_wednesday_only(self):
-        """只有第4周周三要「按训练后精力挑科目」，别推广到别的日子。"""
+    def test_stamina_gate_day_week4_wednesday_or_shop_friday(self):
+        """第4周周三所有流派；周五只有商店流（2026-12-19）；别推广到别的日子。"""
         cases = ((4, "三", True), (4, "二", False), (4, "四", False),
                  (3, "三", False), (5, "三", False))
         for week, day, want in cases:
             task = FakeTask([box(30, 20, "第%d周" % week, 120, 40),
                              box(200, 20, "星期" + day, 130, 40)])
             self.assertEqual(task.stamina_gate_day(task._texts), want, (week, day))
+        for style, day, want in (("商店流", "五", True),
+                                 ("商店流", "四", False),
+                                 ("商店流", "六", False),
+                                 ("训练流", "五", False),
+                                 ("扭蛋流", "五", False),
+                                 ("小游戏流", "五", False)):
+            task = FakeTask([box(30, 20, "第3周", 120, 40),
+                             box(200, 20, "星期" + day, 130, 40)])
+            task._style = style
+            self.assertEqual(task.stamina_gate_day(task._texts), want,
+                             (style, day))
 
     def test_preview_stamina_reads_subject_page_number(self):
         """科目页药丸的数字是**训练后**精力（实测 130/130 选投射 → 107/130）。"""
@@ -7690,6 +7777,25 @@ class StylePlanRules(unittest.TestCase):
         self.assertTrue(task.handle_subject_select(task._texts))
         self.assertTrue(task._force_rest)
         self.assertIn("训练后精力", task._force_reason)
+
+    def test_shop_style_friday_rests_when_after_training_below_50(self):
+        """商店流周五：科目页训练后精力 < 50（或读不到）→ 休息；≥ 50 照常训练。"""
+        base = {"names": [], "mates": 1, "manager": 0, "equip": 0, "full": 0,
+                "gold": 0, "crit": False, "color": 0, "manager_crit": 0}
+        for after, want_rest in ((49, True), (None, True), (50, False)):
+            task = self._subject_page_task({"投射": 0, "意识": 0})
+            del task.stamina_gate_day          # 用真实门槛（夹具默认钉成 False）
+            task._style = "商店流"
+            task._texts.extend([box(30, 20, "第3周", 120, 40),
+                                box(200, 20, "星期五", 130, 40)])
+            task.probe_subject = lambda name, _a=after: dict(
+                base, mates=1, after=_a, fail=0)
+            self.assertTrue(task.handle_subject_select(task._texts))
+            self.assertEqual(getattr(task, "_force_rest", False), want_rest,
+                             after)
+            if want_rest:
+                self.assertIn("周五", task._force_reason)
+                self.assertIn("训练后精力", task._force_reason)
 
     def test_unlocatable_subject_is_skipped_with_warning(self):
         """2026-12-03：probe_subject 在新帧里读不出这一行 → 跳过 + 告警。
@@ -9467,6 +9573,20 @@ class PurchaseRules(unittest.TestCase):
         self.assertTrue(task.handle_shop(texts))
         self.assertIn("买「精力饮料」", "".join(task.logs))
 
+    def test_handle_shop_saves_shelf_stock(self):
+        """2026-12-20：进店读到有效商品列表就记成待买清单（跨天/跨局前保留）。"""
+        task, texts = self._shop([("投射教科书", 100), ("精力饮料", 30)],
+                                 money=500, style="训练流")
+        self.assertTrue(task.handle_shop(texts))
+        names = {i["name"] for i in task._shop_stock["items"]}
+        self.assertIn("投射教科书", names)
+        self.assertIn("精力饮料", names)
+        # 空列表不覆盖（页面未渲染完的一帧不能清掉清单）
+        task.shop_stock_save([])
+        self.assertEqual(
+            {i["name"] for i in task._shop_stock["items"]},
+            {"投射教科书", "精力饮料"})
+
     def test_shop_select_rejects_stale_detail_title(self):
         """购买前标题校验：右侧还是上一件时返回 None。"""
         task = FakeTask([
@@ -9732,10 +9852,10 @@ class PurchaseRules(unittest.TestCase):
         self.assertIn("买「弹跳秘籍+」", log)
 
     def test_shop_week7_skips_paid_drink(self):
-        """2026-12-17：最后一天前属性不买；第 7 周整周牛奶/精力也被滤掉 →
-        周一到周六只剩现金可买。"""
+        """2026-12-17：最后一天前属性不买（非商店流）；第 7 周整周牛奶/精力也被滤掉 →
+        周一到周六只剩现金可买。2026-12-19 起商店流可以买属性，这里用训练流测。"""
         task, texts = self._shop([("精力饮料", 30), ("弹跳秘籍++", 100)],
-                                 money=300, week=7)
+                                 money=300, week=7, style="训练流")
         self.assertTrue(task.handle_shop(texts))
         log = "".join(task.logs)
         self.assertNotIn("买「精力饮料」", log)

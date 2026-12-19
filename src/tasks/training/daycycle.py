@@ -231,13 +231,14 @@ class DayCycleMixin:
     # ---------- 一天的入口 ③：看到「新品上市」才进店（2026-11-08 起不分周数） ----------
 
     def late_shop_step(self, texts):
-        """看到「新品上市」提示就进店（**不再分周数**）。返回 True = 这一拍已经点过入口。
+        """看到「新品上市」提示进店；没上新时待买清单今天有可买的也进店。
 
-        用户 2026-11-08 口径（**取代** 2026-11-05 的「第 7 周以后才进」）：
-        **只要有「新品上市」的标签就进商店** —— 标签挂在右上角「商店」按钮
-        **正上方**（2026-11-05 截图：第 3 周 星期一 比赛日主界面）。进去以后
-        第 7 周之前只买 0 元商品，第 7 周以后按 红包 → 彩 → 金 → 紫 买
-        （购买口径在 `places/shop.py: pick_shop_item`）。
+        用户 2026-11-08 口径：看到「新品上市」（商店按钮正上方）就进商店。
+        2026-12-20 补充：上新日把货架记成待买清单（`places/shop.py:
+        shop_stock_save`），之后一周的任意一天先用同一套 `pick_shop_item`
+        按当天钱/精力/日期算一次，有可买的才进店（一天最多一次）；真正买
+        仍以进店后的实时 OCR 为准。今天是不是训练日现场读按钮
+        （比赛日/周末不买限时训练增益，`shop_day_kind`）。
 
         它和上面「训练/休息」「出行」是**同级的一天入口**，判断就写在这里
         （本模块管「一天」，不要在每个 handler 里各判一次）。调用点在 `flow.run`
@@ -265,19 +266,33 @@ class DayCycleMixin:
         # 没提示 = 没上新 = 今天不进店。
         key = (week, day)
         final_match = (week == SHOP_SEASON_WEEKS and day == "日")
-        # 判据：商店按钮**正上方**有「新品上市」提示（`places/shop.py: shop_fresh_badge`）。
-        # 没提示 = 没上新 = 今天不进店；**第 7 周周日例外**：游戏设置规定
-        # 最后一场比赛前不能出行，只能进商店清空零花钱（2026-11-14 用户口径）。
-        badge, why = self.shop_fresh_badge(texts, box)
-        if badge is None and not final_match:
-            # 一天只打一行 INFO（DEBUG 没人翻；每拍打一条又会把日志刷满）
-            if key != getattr(self, "_shop_nobadge_key", None):
-                self._shop_nobadge_key = key
-                self.log_info(f"{week_tag} 星期{day or '?'}：商店上方没有「新品上市」提示"
-                              f"（{why}）→ 今天不进店")
-            return False
         if key == getattr(self, "_shop_day", None):
             return False                       # 今天已经真进过店（handle_shop 记的账）
+        # 2026-12-20：今天是不是训练日现场读主界面按钮（比赛日 / 训练日 / 周末），
+        # 不按星期几硬算（周六训练看百目鬼天赋、周五出行看野上泷）。
+        self.shop_day_kind(texts)
+        # 判据：商店按钮**正上方**有「新品上市」提示（`places/shop.py: shop_fresh_badge`）。
+        # 没提示时看「待买清单」今天有没有符合时机/门槛的商品；第 7 周周日例外照旧。
+        badge, why = self.shop_fresh_badge(texts, box)
+        pick = None
+        policy = self.config.get("商店购买策略")
+        if badge is None and not final_match:
+            stock = self.shop_stock_items()
+            if not stock:
+                stock_why = "没有新品上市，待买清单为空"
+            else:
+                money = self.read_money(texts)
+                bar = self.top_bar(texts)
+                pick, stock_why = self.shop_stock_pick(
+                    money, bar.get("stamina"), bar.get("stamina_max"), policy)
+            if pick is None:
+                # 一天只打一行 INFO（DEBUG 没人翻；每拍打一条又会把日志刷满）
+                if key != getattr(self, "_shop_nobadge_key", None):
+                    self._shop_nobadge_key = key
+                    self.log_info(
+                        f"{week_tag} 星期{day or '?'}：商店上方没有「新品上市」提示"
+                        f"（{why}）；待买清单今天没有可买的（{stock_why}）→ 不进店")
+                return False
         if day is None:
             # 星期读不到：退化成「至少隔 60 秒再进一次」，别整天反复点
             if time.monotonic() - getattr(self, "_shop_at", 0.0) < 60:
@@ -294,11 +309,15 @@ class DayCycleMixin:
         self.click_box(box, after_sleep=0.9)
         if badge is not None:
             self.log_info(f"{week_tag}：看到「{badge.name.strip()}」→ 进店"
-                          f"（按「{self.config.get('商店购买策略')}」买｜星期{day or '?'}"
+                          f"（按「{policy}」买｜星期{day or '?'}"
                           f"｜第 {tries}/{SHOP_ENTRY_TRIES} 次点）")
-        else:
+        elif final_match:
             self.log_info(f"{week_tag} 星期日：最后一场比赛 → 无条件进店"
                           f"（只买属性商品｜第 {tries}/{SHOP_ENTRY_TRIES} 次点）")
+        else:
+            self.log_info(f"{week_tag} 星期{day or '?'}：待买清单有可买"
+                          f"「{pick['name']}」→ 进店（按「{policy}」买"
+                          f"｜第 {tries}/{SHOP_ENTRY_TRIES} 次点）")
         return True
 
     # ---------- 队长 / 流派：监控页/配置解析 ----------
