@@ -2632,19 +2632,35 @@ class TrainingParsersMixin:
         2026-12-03 用户口径：名字就是用来数队友、算分权重的，必须尽量读全。
         窄窗 OCR 会读出「羽濑」「川」这类碎片，这里用角色表把碎片归到全名，
         再去重，避免同一人被数两次。
+        2026-12-20：错字别名（STYLE_ALIASES）也参与匹配；全名比较走
+        `labels.name_matches`，带稀有度前缀/间隔点被吃掉也能认回同一个角色。
         """
         s = (s or "").strip().translate(self.SCENE_ALIAS)
+        for wrong, right in STYLE_ALIASES.items():
+            if wrong in s:
+                s = s.replace(wrong, right)
         if any(m in s for m in labels.MANAGER_TEXTS):
             return "球队经理"
         if s in {"失败率", "决定", "训练", "休息", "比赛", "商店", "出行", "跳过"}:
             return None
         if s in labels.TRAINING_SUBJECTS:
             return None
-        hits = [n for n in roster.all_rows() if n.startswith(s) or n.endswith(s)]
+        norm_s = labels.norm_name(s)
+        hits = []
+        for n in roster.all_rows():
+            if (n.startswith(s) or n.endswith(s)
+                    or (len(norm_s) >= 2 and labels.name_matches(n, norm_s))):
+                hits.append(n)
         return hits[0] if len(hits) == 1 else None
 
     def read_scene(self, texts):
-        """场上角色：队友数（扣掉队长和经理）+ 经理在不在。"""
+        """场上角色：队友数（扣掉队长和经理）+ 经理在不在。
+
+        2026-12-20：不再沿用上一科/上一天的 `_last_scene_names`；那一帧没读到
+        名字就按 0 算，否则会把上一科的经理/队友带进本科评分。队长用
+        `effective_captain()` 归一后只扣一次；认不出队长时仍按旧口径扣掉
+        名单中的 1 人（假设队长总在场）。
+        """
         names = [n for n in (self.canon_scene_name(x) for x in self.scene_names(texts)) if n]
         # 2026-12-03 标注训练：整帧 OCR 会漏小字名字（千圣/野上/羽濑川）。
         # 全队友帧漏 1 个时名字数仍 ≥3，所以不能只在「少于 3 个」时重读；
@@ -2652,19 +2668,20 @@ class TrainingParsersMixin:
         extra = self.reread_scene_names()
         if extra:
             names = list(dict.fromkeys(names + extra))
-        # 名字牌在部分帧根本不在画面里（训练动画/遮挡），OCR 再读也读不到。
-        # 这时沿用本局上一次读到的名字，避免把队友数误记成 0。
-        if not names:
-            names = list(getattr(self, "_last_scene_names", None) or [])
-        if names:
-            self._last_scene_names = names
         manager = 1 if any(any(m in n for m in labels.MANAGER_TEXTS) for n in names) else 0
         mates = [n for n in names if not any(m in n for m in labels.MANAGER_TEXTS)]
+        captain_raw = (getattr(self, "effective_captain", lambda: "")() or "").strip()
+        captain = self.canon_scene_name(captain_raw) if captain_raw else None
+        if captain:
+            mates = [n for n in mates if n != captain]
+            mates_count = len(mates)
+        else:
+            # 队长总在场，所以队友数 = 场上名字 - 队长（- 经理已经被扣掉）
+            mates_count = max(0, len(mates) - 1)
         return {
             "names": names,
             "manager": manager,
-            # 队长总在场，所以队友数 = 场上名字 - 队长（- 经理已经被扣掉）
-            "mates": max(0, len(mates) - 1),
+            "mates": mates_count,
         }
 
     # 六维面板的行列（与 `Defs.region("attr_panel")` 内的实际版式一致，

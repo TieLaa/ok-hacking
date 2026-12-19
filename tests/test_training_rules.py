@@ -1930,6 +1930,59 @@ class SceneNameReread(unittest.TestCase):
         self.assertEqual(names, ["球队经理", "和歌初咲"])
 
 
+class SceneManagerCount(unittest.TestCase):
+    """2026-12-20：识别经理/队友数不能用上一科/上一天的旧名字。"""
+
+    @staticmethod
+    def _task(captain=""):
+        task = FakeTask([])
+        task.config["指定队长"] = captain
+        task.reread_scene_names = lambda: []
+        return task
+
+    def test_roster_name_is_mingyao_and_ocr_typo_aliases(self):
+        task = self._task()
+        self.assertEqual(task.canon_scene_name("洺瑶"), "洺瑶")
+        self.assertEqual(task.canon_scene_name("洛瑶"), "洺瑶")
+        self.assertEqual(task.canon_scene_name("SSR洺瑶"), "洺瑶")
+
+    def test_manager_not_carried_from_previous_scene(self):
+        """上一科/上一天留下的经理不能带进这一帧（空帧就是 0）。"""
+        task = self._task()
+        task._last_scene_names = ["球队经理", "真崎辉世", "洺瑶"]
+        self.assertEqual(task.read_scene([]),
+                         {"names": [], "manager": 0, "mates": 0})
+
+    def test_captain_not_counted_as_mate_even_when_alone(self):
+        task = self._task(captain="洺瑶")
+        r = task.read_scene([box(700, 400, "洺瑶", 100, 40)])
+        self.assertEqual(r["names"], ["洺瑶"])
+        self.assertEqual(r["manager"], 0)
+        self.assertEqual(r["mates"], 0)
+
+    def test_missing_captain_does_not_subtract_a_real_mate(self):
+        """洺瑶漏读时画面里有 2 个队友就该是 2，不能再盲减 1。"""
+        task = self._task(captain="洺瑶")
+        r = task.read_scene([
+            box(500, 400, "希雅", 100, 40),
+            box(700, 400, "真崎", 100, 40),
+        ])
+        self.assertEqual(r["names"], ["希雅·奥黛拉", "真崎辉世"])
+        self.assertEqual(r["mates"], 2)
+
+    def test_body_manager_and_three_mates(self):
+        task = self._task(captain="洺瑶")
+        r = task.read_scene([
+            box(300, 400, "球队经理", 100, 40),
+            box(450, 400, "真崎", 100, 40),
+            box(600, 400, "闪堂", 100, 40),
+            box(750, 400, "百目鬼", 100, 40),
+            box(900, 400, "洺瑶", 100, 40),
+        ])
+        self.assertEqual(r["manager"], 1)
+        self.assertEqual(r["mates"], 3)
+
+
 class PanelGainImage(unittest.TestCase):
     """六维面板暴击 +45：红/金分色，不能被金色图标粘成 +458。"""
 
