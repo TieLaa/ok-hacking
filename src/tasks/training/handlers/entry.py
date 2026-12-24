@@ -33,7 +33,18 @@ class EntryHandlers:
         return True
 
     def handle_winter_static(self, texts):
-        """雪原越冬纯展示页：天气、营地说明、功能建筑详情（各有唯一出口）。"""
+        """雪原越冬纯展示页：天气、营地说明、功能建筑详情、越冬合训导览（各有唯一出口）。"""
+        # 「雪原越冬合训」导览页：右下角黄色「下一步」；剧情页 handler 会点空白卡死
+        if (self.match_text(texts, ("雪原越冬合训", "越终合训", "越冬合训")) is not None
+                and self.match_text(texts, "下一步") is not None):
+            btn = self.exact_text(texts, ("下一步",)) or self.match_text(texts, "下一步")
+            if btn is not None:
+                self.click_box(btn, after_sleep=0.6)
+            else:
+                self.click(int(self.width * 0.772), int(self.height * 0.905),
+                           after_sleep=0.6)
+            self.log_info("雪原越冬合训：点「下一步」")
+            return True
         # 天气展示页（第 2 条实拍）：当前目标/当前温度/目标达成奖励，只有右上角 X
         if (self.match_text(texts, "目标达成奖励") is not None
                 or (self.match_text(texts, "当前目标") is not None

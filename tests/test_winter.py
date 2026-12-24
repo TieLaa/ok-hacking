@@ -280,6 +280,15 @@ class WinterHandlerBranchTest(unittest.TestCase):
         self.assertTrue(task.handle_winter_static(task.texts))
         self.assertEqual(task.box_clicks, ["X"])
 
+    def test_winter_start_guide_clicks_next(self):
+        task = self._entry_task([
+            Box(31, 40, 205, 41, name="雪原越冬合训"),
+            Box(918, 429, 360, 35, name="提升营地温度，迎接暴风雪"),
+            Box(1178, 791, 114, 48, name="下一步"),
+        ])
+        self.assertTrue(task.handle_winter_static(task.texts))
+        self.assertEqual(task.box_clicks, ["下一步"])
+
     def test_weather_and_camp_use_own_close_points(self):
         task = self._entry_task([Box(605, 367, 189, 56, name="当前温度"),
                                  Box(76, 81, 141, 43, name="当前目标"),
