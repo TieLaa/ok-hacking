@@ -909,6 +909,11 @@ def _is_story_arrow(task, texts):
         return False
     if task.match_text(texts, "训练剧本") is not None:
         return False
+    # 雪原越冬合训导览页：底部也有长说明文字，「下一步」的白字还会落进
+    # story_arrow 采样区，误判成剧情页后会连点空白。交给 handle_winter_static。
+    if (task.match_text(texts, ("雪原越冬合训", "越终合训", "越冬合训")) is not None
+            and task.match_text(texts, labels.BUTTONS["next"]) is not None):
+        return False
     # 2026-12-08 实拍：剧本事件「球星卡生效 / 训练等级提升 /
     # 运控训练的等级增加至2」——台词带数字且不足 12 字，下面的长台词判据
     # 会漏掉；「球星卡生效」是这页独有的标签，直接认（右下 ▼ 有时发灰、

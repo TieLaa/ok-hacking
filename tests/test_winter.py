@@ -298,6 +298,23 @@ class WinterHandlerBranchTest(unittest.TestCase):
         self.assertTrue(task.handle_winter_static(task.texts))
         self.assertEqual(task.box_clicks, ["下一步"])
 
+    def test_winter_start_guide_not_story_arrow(self):
+        """导览页有长说明 + 「下一步」白字，不能被当成剧情页连点空白。"""
+        from src.tasks.training import pages
+        task = self._entry_task([
+            Box(73, 280, 417, 91, name="越终合训"),
+            Box(703, 799, 297, 27, name="只升级单一建筑，营地的升温会"),
+            Box(703, 831, 282, 27, name="变慢，请均衡地进行建筑升级。"),
+            Box(1177, 791, 115, 48, name="下一步"),
+        ])
+        task.has_story_arrow = lambda: True
+        task.texts_in_region = lambda texts, region_name: texts
+        self.assertFalse(pages._is_story_arrow(task, task.texts))
+        self.assertFalse(task.handle_story_arrow(task.texts))
+        self.assertTrue(task.handle_winter_static(task.texts))
+        self.assertEqual(task.box_clicks, ["下一步"])
+        self.assertEqual(task.clicks, [])
+
     def test_weather_and_camp_use_own_close_points(self):
         task = self._entry_task([Box(605, 367, 189, 56, name="当前温度"),
                                  Box(76, 81, 141, 43, name="当前目标"),

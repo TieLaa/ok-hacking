@@ -134,6 +134,11 @@ class EntryHandlers:
             return False
 
         # 建筑详情/天气展示页/营地说明已在更早的 handle_winter_static 处理。
+        # 雪原越冬合训导览页有「下一步」：让位给 handle_winter_static 直接点按钮，
+        # 不能按剧情页去点底部中间空白（2026-12-24 实跑连点 10 次）。
+        if (self.match_text(texts, ("雪原越冬合训", "越终合训", "越冬合训")) is not None
+                and self.match_text(texts, labels.BUTTONS["next"]) is not None):
+            return False
         if (self.match_text(texts, "暴风雪预警") is not None
                 and self.match_text(texts, "迎战") is not None):
             target = self.exact_text(texts, ("迎战",)) or self.match_text(texts, "迎战")
