@@ -741,10 +741,22 @@ class TrainingFlowMixin:
         顶栏的日期/专注/零用钱不是推进控件（2026-12-08 买扭蛋提示页
         把 `44/130` 当锚点连点了两下），按 y 坐标排除顶栏。
         """
+        def _panel_stat(t):
+            """雪原属性面板/建筑卡的数据文字不是推进控件。"""
+            s = t.name.strip()
+            cx = (t.x + t.width / 2) / max(self.width, 1)
+            cy = (t.y + t.height / 2) / max(self.height, 1)
+            if cy >= 0.68 and cx < 0.72 and any(ch.isdigit() for ch in s):
+                return True
+            if cx < 0.28 and 0.20 <= cy <= 0.72:
+                return True
+            return ("/" in s or "%" in s) and any(ch.isdigit() for ch in s)
+
         cands = [t for t in texts
                  if len(t.name.strip()) >= 2
                  and (t.y + t.height / 2) / self.height >= 0.12
-                 and not any(w in t.name for w in self.UNKNOWN_BUTTON_WORDS)]
+                 and not any(w in t.name for w in self.UNKNOWN_BUTTON_WORDS)
+                 and not _panel_stat(t)]
         if not cands:
             return None
         return max(cands, key=lambda t: len(t.name.strip()))

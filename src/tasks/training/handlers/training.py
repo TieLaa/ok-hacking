@@ -550,6 +550,12 @@ class TrainingHandlers:
         subjects = self.texts_in_region(texts, "subject_list")
         if self.match_text(subjects, labels.TRAINING_SUBJECTS) is None:
             return False
+        # 已经点过「决定」：等过场/结算，不点属性文本、也不让未知兜底乱点。
+        if time.monotonic() - getattr(self, "_subject_confirmed_at", 0) < 2.5:
+            if self.click_button("decide", after_sleep=0.6, must=False):
+                return True
+            self.sleep(0.2)
+            return True
         # 训练科目页铁定有「失败率」；商店右栏也有「防守秘籍+/防守+40」，
         # 只按科目名匹配会把商店当成科目页（实训 2026-10-26，400 步全耗在商店里）。
         if self.match_text(texts, "失败率") is None:
@@ -562,11 +568,6 @@ class TrainingHandlers:
             return False
         if page_signatures.page_has(self, texts, "gacha_page"):
             return False
-
-        # 已经点过「决定」但界面还没切走：补点决定，别重新探测一遍
-        if time.monotonic() - getattr(self, "_subject_confirmed_at", 0) < 2.0:
-            if self.click_button("decide", after_sleep=0.6, must=False):
-                return True
 
         fail = self.read_fail_rate(texts, subject=self.current_subject(texts))
         if fail is None:
