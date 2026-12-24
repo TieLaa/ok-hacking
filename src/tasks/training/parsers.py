@@ -1025,8 +1025,9 @@ class TrainingParsersMixin:
                     out.append(cand)
         return out
 
-    def _shop_banner_over(self, texts):
-        """活动横幅是否盖住左侧货架区（被盖住的卡名 OCR 会只剩残字）。"""
+    def _shop_banners(self, texts):
+        """左侧货架区上盖住卡片的活动横幅文字（丰收盛典等）。"""
+        out = []
         for t in texts or []:
             s = (t.name or "").strip()
             if not s or not any(w in s for w in labels.SHOP_BANNER_TEXTS):
@@ -1034,8 +1035,12 @@ class TrainingParsersMixin:
             cx = (t.x + t.width / 2) / self.width
             cy = (t.y + t.height / 2) / self.height
             if 0.11 <= cx <= 0.62 and 0.18 <= cy <= 0.86:
-                return True
-        return False
+                out.append(s)
+        return tuple(sorted(out))
+
+    def _shop_banner_over(self, texts):
+        """活动横幅是否盖住左侧货架区（被盖住的卡名 OCR 会只剩残字）。"""
+        return bool(self._shop_banners(texts))
 
     def shop_cards_parse(self, texts):
         """整帧 OCR → 卡片归属结果（items 给购买，complete 给完整性门禁）。"""
@@ -1052,6 +1057,7 @@ class TrainingParsersMixin:
                 "legacy": True,
                 "complete": not has_frame,
                 "banner_over": self._shop_banner_over(texts),
+                "banners": self._shop_banners(texts),
                 "cards": [],
                 "items": [],
                 "clipped": [],
@@ -1119,6 +1125,7 @@ class TrainingParsersMixin:
             "legacy": False,
             "complete": bool(complete),
             "banner_over": self._shop_banner_over(texts),
+            "banners": self._shop_banners(texts),
             "cards": cards,
             "items": items,
             "clipped": clipped,

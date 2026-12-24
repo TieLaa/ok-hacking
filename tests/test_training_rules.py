@@ -9622,12 +9622,14 @@ class PurchaseRules(unittest.TestCase):
         self.assertIn("买「精力饮料」", "".join(task.logs))
 
     def test_shop_waits_when_banner_covers_shelf(self):
-        """丰收盛典横幅盖住左上卡片时先等横幅消失，不按残缺列表买错顺序。"""
+        """丰收盛典横幅盖住左上卡片时先等 0.3 秒，不按残缺列表买错顺序。"""
         task, texts = self._shop([("弹跳秘籍++", 120)], money=500)
         texts.append(box(186, 215, "丰收盛典", 209, 64))
         self.assertTrue(task.handle_shop(texts))
-        self.assertIn("活动横幅遮挡货架", "".join(task.logs))
-        self.assertNotIn("买「", "".join(task.logs))
+        logs = "".join(task.logs)
+        self.assertIn("活动横幅「丰收盛典」出现", logs)
+        self.assertIn("0.3 秒", logs)
+        self.assertNotIn("买「", logs)
 
     def test_handle_shop_saves_shelf_stock(self):
         """2026-12-20：进店读到有效商品列表就记成待买清单（跨天/跨局前保留）。"""
