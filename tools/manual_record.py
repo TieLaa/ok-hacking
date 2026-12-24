@@ -36,6 +36,7 @@ from PySide6 import QtCore, QtGui, QtWidgets  # noqa: E402
 
 from src.tasks import diagnosis_shots  # noqa: E402
 from tools import _ocr  # noqa: E402
+from tools.manual_review_page import render_session  # noqa: E402
 from tools.wgc_capture import imwrite_auto  # noqa: E402
 
 BASE = os.path.join(ROOT, "logs", "manual_review")
@@ -100,6 +101,10 @@ def append_record(session_dir, note, frame, extra=None):
         rec.update(extra)
     with open(rec_path, "a", encoding="utf-8", newline="\n") as fh:
         fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    try:
+        render_session(session_dir)
+    except Exception:                                  # noqa: BLE001
+        pass
     return rec
 
 
@@ -722,6 +727,8 @@ def _run_check():
             rows = [json.loads(line) for line in fh if line.strip()]
         assert len(rows) == 2 and rows[0]["note"] == "测试页面：旧逻辑误点"
         assert rows[1]["decision"]["rule"] == "x"
+        index = os.path.join(tmp, "index.html")
+        assert os.path.isfile(index) and "#2" in open(index, encoding="utf-8").read()
 
         boxes = [SimpleNamespace(x=4, y=5, width=30, height=12, name="第6周"),
                  SimpleNamespace(x=50, y=40, width=40, height=12, name="牧场牛奶")]
