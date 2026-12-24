@@ -430,6 +430,23 @@ class WinterSubjectParserTest(unittest.TestCase):
         self.assertEqual(panel["投射"]["net"], 8)
         self.assertEqual(panel["体能"]["net"], 0)   # 无 + 的行不猜
 
+    def test_panel_crop_misread_keeps_smaller_full_frame_gain(self):
+        """行裁图把 +9-3 读成 +96-3 时，不能覆盖整帧读到的 +9。"""
+        task = self._task()
+        task.ocr = lambda frame=None, **kw: [Box(10, 10, 20, 20, name="S 1033/+96-3")]
+        from src.tasks.training.parsers import TrainingParsersMixin
+        task.panel_attr_of = TrainingParsersMixin.panel_attr_of.__get__(task)
+        task.panel_cell = TrainingParsersMixin.panel_cell.__get__(task)
+        texts = [
+            Box(183, 694, 74, 43, name="投射"),
+            Box(326, 694, 174, 46, name="1033/+9"),
+            Box(516, 695, 41, 40, name="-3"),
+        ]
+        panel = task.read_winter_panel(texts)
+        self.assertEqual(panel["投射"]["plus"], 9)
+        self.assertEqual(panel["投射"]["minus"], 3)
+        self.assertEqual(panel["投射"]["net"], 6)
+
 
 if __name__ == "__main__":
     unittest.main()

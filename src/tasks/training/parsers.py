@@ -201,8 +201,9 @@ class TrainingParsersMixin:
     # 实拍（logs/events/1101-122241_handle_street.jpg，1549x871）OCR：
     #   卡名「投射增加++/体能增加+/全属性增加」cy=0.407，
     #   品质横带铺在 cy 0.25~0.43（饱和像素占比 >0.5 的行）。
-    # 所以标题条取 0.36~0.43 落在横带上、又不吃卡名那一行。
-    GACHA_TITLE_BAND = (0.36, 0.43)
+    # 2026-12-24 雪原实拍：彩色「笔记继承」标题条绿色区在 0.34~0.36，旧 0.36~0.43
+    # 只取到蓝/紫两档，被误判成紫卡 → 探卡池不买；扩到 0.34~0.44 纳入绿档。
+    GACHA_TITLE_BAND = (0.34, 0.44)
     # 卡名行所在的纵向范围（比例）：卡名文字本身。
     GACHA_NAME_ROW = (0.28, 0.44)
     # 卡片说明文字（卡名下方那段）在 0.44~0.58。
@@ -3550,10 +3551,12 @@ class TrainingParsersMixin:
                 yc = (nb.y + nb.height / 2) if nb is not None \
                     else rows_y[attr] * h
                 plus, minus = self._read_winter_row_gains(attr, yc)
+                # 整帧 OCR 已读到 +N/-N 时，行裁图只补缺，不拿更大的误读覆盖：
+                # 实拍 `+9-3` 被裁图读成 `+96-3`，覆盖后净收益 6 变 93。
                 if plus:
-                    row["plus"] = plus
+                    row["plus"] = min(row["plus"], plus) if row["plus"] else plus
                 if minus:
-                    row["minus"] = minus
+                    row["minus"] = min(row["minus"], minus) if row["minus"] else minus
             row["net"] = row["plus"] - row["minus"]
         return out
 

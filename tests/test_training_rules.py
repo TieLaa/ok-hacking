@@ -2622,6 +2622,19 @@ class RainbowGachaBand(unittest.TestCase):
         task = DryRunTask(self._frame([22, 130]), [])
         self.assertNotEqual(task.card_band_quality(0.5)[0], "彩")
 
+    def test_rainbow_in_extended_title_band(self):
+        """2026-12-24：彩色「笔记继承」绿档在 0.34~0.36，旧 0.36~0.43 会误判成紫卡。"""
+        hsv = np.zeros((1080, 1920, 3), dtype=np.uint8)
+        h, w = hsv.shape[:2]
+        y1, y2 = int(h * 0.34), int(h * 0.36)
+        x1, x2 = int(w * 0.45), int(w * 0.55)
+        step = (x2 - x1) // 3
+        for i, hue in enumerate((75, 105, 135)):
+            hsv[y1:y2, x1 + i * step:x1 + (i + 1) * step] = (hue, 255, 255)
+        frame = cv2.cvtColor(hsv, cv2.COLOR_HSV2BGR)
+        task = DryRunTask(frame, [])
+        self.assertEqual(task.card_band_quality(0.5)[0], "彩")
+
     def test_arcade_card_band_skips_rainbow(self):
         """游戏厅卡面不判彩色（`card_quality_at` 默认 rainbow=False），
         免得卡面高光/渐变被误判成彩色。"""
