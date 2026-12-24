@@ -100,10 +100,10 @@ class ShopDecisionBaseline(unittest.TestCase):
         self.assertIsNone(self.pick([item("大乐透", 60)], money=50))
 
     # ---------- 第 7 周前后 ----------
-    def test_gacha_style_before_week7_only_takes_cash_and_stamina(self):
-        # 2026-12-17：扭蛋/小游戏最后一天前只买现金+精力；手册/0元非功能不买。
+    def test_gacha_style_before_week7_only_takes_paid_cash_and_stamina(self):
+        # 2026-12-17：扭蛋/小游戏最后一天前只买现金+精力；付费手册/非功能不买。
         self.assertIsNone(self.pick(
-            [item("器材手册+", 100), item("赠品", 0, "蓝")],
+            [item("器材手册+", 100), item("赠品", 10, "蓝")],
             week=3, style="扭蛋流"))
 
     def test_gacha_minigame_no_attribute_through_week7_saturday(self):
@@ -289,7 +289,9 @@ class ShopDecisionBaseline(unittest.TestCase):
                  item(base + "++", 130)], week=7, day="日"), base + "++")
 
     def test_blue_never_bought(self):
-        self.assertIsNone(self.pick([item("投射教科书", 100, "蓝")]))
+        # 非流派专属的蓝卡不买；流派专属已放开颜色限制
+        self.assertIsNone(self.pick(
+            [item("投射秘籍", 100, "蓝")], week=4, style="商店流"))
 
     def test_unknown_money_does_not_buy_paid(self):
         self.assertIsNone(self.pick([item("投射教科书", 100)], money=None))
@@ -304,11 +306,24 @@ class ShopDecisionBaseline(unittest.TestCase):
             [item("专属饮料+", 90, "紫"), item("神秘补给箱", 0, "蓝")],
             money=192, week=4, style="商店流"), "神秘补给箱")
 
-    def test_other_style_free_gift_still_filtered(self):
-        """其他流派专属的 0 元商品不能借免费优先绕过流派过滤。"""
+    def test_style_exclusive_ignores_color(self):
+        """本流派专属商品蓝/白也买；其他流派的付费专属仍不买。"""
+        for quality in ("蓝", "白"):
+            self.assertEqual(self.pick(
+                [item("器材手册+", 100, quality)],
+                money=300, week=4, style="训练流"), "器材手册+")
+        self.assertIsNone(self.pick(
+            [item("器材手册+", 100, "蓝")],
+            money=300, week=4, style="商店流"))
+
+    def test_other_style_free_gift_now_buyable(self):
+        """0 元商品不是负收益：其他流派的专属免费商品也能买，且排在付费前。"""
         self.assertEqual(self.pick(
             [item("神秘补给箱", 0, "蓝"), item("精力饮料", 30, "紫")],
-            money=300, week=4, style="训练流"), "精力饮料")
+            money=300, week=4, style="训练流"), "神秘补给箱")
+        self.assertEqual(self.pick(
+            [item("神秘补给箱", 0, "蓝"), item("精力饮料", 30, "紫")],
+            money=300, week=3, style="扭蛋流"), "神秘补给箱")
 
     def test_free_negative_drink_now_buyable(self):
         # 2026-11-24：苦味/怪味不再在永不买名单；0 元免费照拿（不触发精力门槛）

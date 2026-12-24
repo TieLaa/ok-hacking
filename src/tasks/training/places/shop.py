@@ -637,12 +637,14 @@ class ShopPlace:
             if early_attr:
                 items = [
                     i for i in items
-                    if self.item_category(i) != "attribute"
+                    if i["price"] == 0
+                    or self.item_category(i) != "attribute"
                     or i.get("detail_category") == "attribute"
                     or self.shop_known(i["name"])]
             else:
                 items = [i for i in items
-                         if self.item_category(i) != "attribute"]
+                         if i["price"] == 0
+                         or self.item_category(i) != "attribute"]
         # 2026-11-17 用户口径：第 7 周**周六起**不再留 120 —— 最后一次出行就在周六，
         # 留着也买不到下一张「笔记继承/球员位置」，反而挡住当天的金/彩卡。
         late_no_reserve = week == SHOP_SEASON_WEEKS and day in ("六", "日")
@@ -668,7 +670,8 @@ class ShopPlace:
         if not final_match and self.shop_day_kind() in (
                 self.SHOP_DAY_MATCH, self.SHOP_DAY_WEEKEND):
             items = [i for i in items
-                     if self.item_category(i) not in SHOP_TRAINING_TIMED_CATS]
+                     if i["price"] == 0
+                     or self.item_category(i) not in SHOP_TRAINING_TIMED_CATS]
             if not items:
                 return None, "今天不是训练日：不买训练限时增益，关店"
 
@@ -681,11 +684,14 @@ class ShopPlace:
         if not early_attr and not final_match:
             if self.style == "训练流":
                 items = [i for i in items
-                         if self.item_category(i) in ("stamina",
+                         if i["price"] == 0
+                         or self.item_category(i) in ("stamina",
                                                       "equipment_boost")
                          or self._is_style_exclusive(i["name"])]
             else:
-                items = [i for i in items if self.item_category(i) == "stamina"]
+                items = [i for i in items
+                         if i["price"] == 0
+                         or self.item_category(i) == "stamina"]
             if not items:
                 return None, "最后一天前只买现金/精力/训练专属，关店"
 
@@ -724,19 +730,20 @@ class ShopPlace:
                               f"要留 {floor} 给扭蛋）")
             return None, "没有买得起的商品了"
 
-        # 时限商品：剩余训练日不够就不买
+        # 时限商品：剩余训练日不够就不买（0 元免费商品除外）
         days_left = self.training_days_left()
         if days_left is not None:
             affordable = [
                 i for i in affordable
-                if days_left >= SHOP_MIN_DAYS_LEFT.get(
+                if i["price"] == 0
+                or days_left >= SHOP_MIN_DAYS_LEFT.get(
                     self.item_category(i), 0)]
 
-        # 颜色：牛奶/精力不筛；其余（含训练专属教程/指导书/教科书）蓝/白不买，
-        # 最后一天蓝买白不买；取色失败（其他）照买 —— **不要求名字已登记**。
+        # 颜色：牛奶/精力/本流派专属商品不筛；其余（含属性、教程/指导书/教科书）
+        # 蓝/白不买，最后一天蓝买白不买；取色失败（其他）照买 —— **不要求名字已登记**。
         #
         # 2026-11-12 用户口径（品质没认出来时）：**只挡明确的蓝/白**。
-        #   - 牛奶/精力不按颜色筛（功能性商品，优先级本来就在品质之前）；
+        #   - 牛奶/精力/本流派专属不按颜色筛（2026-12-24：流派专属不限颜色）；
         #   - 其余只要不是明确读到「蓝/白」就参与购买 —— **不再要求名字已登记**。
         #     未登记的新商品、彩卡本来就可能取色失败（实跑「器材指导教程+」
         #     一帧判其他、一帧判金；选中的黄框会污染采样，见
@@ -746,7 +753,8 @@ class ShopPlace:
         for i in affordable:
             cat = self.item_category(i)
             quality = i.get("quality")
-            if i["price"] == 0 or cat in ("milk", "stamina"):
+            if (i["price"] == 0 or cat in ("milk", "stamina")
+                    or self._is_style_exclusive(i["name"])):
                 premium.append(i)
             elif final_match and quality != "白":
                 premium.append(i)
@@ -756,18 +764,19 @@ class ShopPlace:
             return None, "只剩蓝/白商品了（默认不买蓝色）"
         affordable = premium
 
-        # 流派独占商品：只看 catalog exclusive（非本流派跳过）。
-        # 先过滤再挑免费，避免 0 元的其他流派专属绕过流派限制。
+        # 流派独占商品：价格 > 0 才看 catalog exclusive（非本流派跳过）；
+        # 0 元商品不是负收益，其他流派的专属免费商品也照买。
         eligible = []
         for i in affordable:
-            cat = self.item_category(i)
-            item = codex.lookup(i["name"])
-            if item is not None and item.get("source") == "shop":
-                if (item.get("exclusive")
-                        and self.style not in (item.get("styles") or [])):
+            if i["price"] != 0:
+                cat = self.item_category(i)
+                item = codex.lookup(i["name"])
+                if item is not None and item.get("source") == "shop":
+                    if (item.get("exclusive")
+                            and self.style not in (item.get("styles") or [])):
+                        continue
+                elif cat == "training" and self.style != "训练流":
                     continue
-            elif cat == "training" and self.style != "训练流":
-                continue
             eligible.append(i)
         affordable = eligible
         if not affordable:
@@ -832,7 +841,8 @@ class ShopPlace:
                 else:
                     attr_sub = 3
                 cur, cap = attrs.get(target), caps.get(target)
-                if (target and target not in ("ALL", "PREFERRED")
+                if (i["price"] != 0
+                        and target and target not in ("ALL", "PREFERRED")
                         and cur is not None and cap is not None):
                     if cap - cur < gap_limit:
                         continue
