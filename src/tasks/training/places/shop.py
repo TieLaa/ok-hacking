@@ -756,6 +756,28 @@ class ShopPlace:
             return None, "只剩蓝/白商品了（默认不买蓝色）"
         affordable = premium
 
+        # 流派独占商品：只看 catalog exclusive（非本流派跳过）。
+        # 先过滤再挑免费，避免 0 元的其他流派专属绕过流派限制。
+        eligible = []
+        for i in affordable:
+            cat = self.item_category(i)
+            item = codex.lookup(i["name"])
+            if item is not None and item.get("source") == "shop":
+                if (item.get("exclusive")
+                        and self.style not in (item.get("styles") or [])):
+                    continue
+            elif cat == "training" and self.style != "训练流":
+                continue
+            eligible.append(i)
+        affordable = eligible
+        if not affordable:
+            return None, "当前流派不买这些商品"
+        # 0 元免费商品（非现金）不花零用钱，优先于付费商品拿；
+        # 常客福利的「神秘补给箱」靠这里排到最前。
+        free_items = [i for i in affordable if i["price"] == 0]
+        if free_items:
+            affordable = free_items
+
         # 2026-12-17 排序档位：
         #   精力 0 → 牛奶 1 → 同心护符 2 → 教程/指导书 3 → 教科书 4 →
         #   器材手册 5（训练流专属档最后）→ 其他 6
@@ -767,14 +789,6 @@ class ShopPlace:
         caps = caps or {}
         for i in affordable:
             cat = self.item_category(i)
-            # 流派独占商品：catalog exclusive 为准（非本流派跳过）。
-            item = codex.lookup(i["name"])
-            if item is not None and item.get("source") == "shop":
-                if (item.get("exclusive")
-                        and self.style not in (item.get("styles") or [])):
-                    continue
-            elif cat == "training" and self.style != "训练流":
-                continue
             slot = self.shop_slot(i["name"], cat)
             exclusive = self._is_style_exclusive(i["name"])
             if cat == "stamina":

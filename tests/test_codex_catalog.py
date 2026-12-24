@@ -124,6 +124,11 @@ class CodexCatalogGate(unittest.TestCase):
         self.assertEqual(codex.lookup("寺调专属饮料+")["name"], "特调专属饮料+")
         self.assertIsNone(codex.lookup("寺调不存在"))
 
+    def test_winter_free_gift_catalog_flag(self):
+        from src.tasks.training import codex
+        self.assertTrue(codex.is_free("神秘补给箱"))
+        self.assertFalse(codex.is_free("专属饮料+"))
+
     def test_shop_long_name_windows_and_half_char(self):
         """7/8 字长名滚动截断：6 字窗口命中，边缘半边字允许 1 字差。"""
         from src.tasks.training import codex

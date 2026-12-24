@@ -298,6 +298,18 @@ class ShopDecisionBaseline(unittest.TestCase):
         self.assertEqual(self.pick([item("精力饮料", 0)], money=0),
                          "精力饮料")
 
+    def test_free_style_gift_beats_paid_item(self):
+        """常客福利 0 元神秘补给箱：不花零用钱，排在同屏付费商品前。"""
+        self.assertEqual(self.pick(
+            [item("专属饮料+", 90, "紫"), item("神秘补给箱", 0, "蓝")],
+            money=192, week=4, style="商店流"), "神秘补给箱")
+
+    def test_other_style_free_gift_still_filtered(self):
+        """其他流派专属的 0 元商品不能借免费优先绕过流派过滤。"""
+        self.assertEqual(self.pick(
+            [item("神秘补给箱", 0, "蓝"), item("精力饮料", 30, "紫")],
+            money=300, week=4, style="训练流"), "精力饮料")
+
     def test_free_negative_drink_now_buyable(self):
         # 2026-11-24：苦味/怪味不再在永不买名单；0 元免费照拿（不触发精力门槛）
         self.assertEqual(self.pick([item("苦味饮料", 0)]), "苦味饮料")

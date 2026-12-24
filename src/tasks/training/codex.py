@@ -147,6 +147,12 @@ def known(name):
     return lookup(name) is not None
 
 
+def is_free(name):
+    """图鉴登记为常客福利 0 元免费赠品的商品（卡片可能不显示价格）。"""
+    item = lookup(name)
+    return bool(item and item.get("free"))
+
+
 def layer(name):
     item = lookup(name)
     return (item or {}).get("layer") or ""

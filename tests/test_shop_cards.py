@@ -89,6 +89,33 @@ class ShopCardsTest(unittest.TestCase):
         self.assertEqual([(i["name"], i["price"]) for i in items],
                          [("投射教科书", 100)])
 
+    def test_free_gift_card_not_filtered_as_badge(self):
+        """常客福利「神秘补给箱」（名字含补给、0 元、卡面缺价格）要能补格并解析。"""
+        class Task(ShopCardTask):
+            def card_quality(self, name_box, price_box):
+                return ("紫", 30, 150)
+
+        task = Task.__new__(Task)
+        task.width, task.height = 1600, 900
+        rects = [(470, 236, 206, 243), (684, 236, 202, 243),
+                 (256, 487, 202, 243), (470, 487, 202, 243),
+                 (684, 487, 206, 243)]
+        texts = [
+            Box(x=288, y=244, width=136, height=31, name="神秘补给箱"),
+            Box(x=311, y=397, width=89, height=33, name="剩余：1"),
+            Box(x=608, y=363, width=61, height=35, name="补给"),
+        ]
+        filled = task._shop_fill_grid_rects(rects, texts)
+        self.assertEqual(len(filled), 6)
+        self.assertTrue(any(r[0] == 256 and r[1] == 236 for r in filled))
+        card = task._shop_assign_card(
+            (256, 236, 202, 243), texts, 900)
+        self.assertEqual(card["name"], "神秘补给箱")
+        self.assertFalse(card["restocked"])
+        self.assertEqual(card["price"], 0)
+        self.assertTrue(card["price_backfilled"])
+        self.assertTrue(card["complete"])
+
 
 if __name__ == "__main__":
     unittest.main()

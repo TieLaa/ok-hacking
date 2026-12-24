@@ -16,6 +16,7 @@ from src.tasks.ui import Defs
 from src.tasks.ui import labels
 from src.tasks.ui import zoom_reread
 from src.ocr_tuning import DET_LIMIT_SIDE_LEN
+from src.tasks.training import codex
 from src.tasks.training import roster
 from src.tasks.training.constants import SHOP_ITEMS, STYLE_ALIASES
 
@@ -836,8 +837,9 @@ class TrainingParsersMixin:
                     other_boxes.append(t)
             else:
                 s = (t.name or "").strip()
-                if "补给" in s:
-                    # 丰收盛典补货：卡名后面冒出「补给」两字，不能当商品名
+                if s == "补给":
+                    # 丰收盛典补货：卡片旁冒出独立「补给」徽标，不能当商品名；
+                    # 商品名本身可以含「补给」（神秘补给箱）不能整串拦掉
                     restocked = True
                     other_boxes.append(t)
                 elif (rel_y <= 0.45 and 2 <= len(s) <= 12
@@ -867,9 +869,11 @@ class TrainingParsersMixin:
             other_boxes.extend(t for t in name_candidates if t is not name_box)
 
         name = name_box.name.strip() if name_box is not None else None
-        if name is not None and "补给" in name:
+        if (name is not None and len(name) > 2
+                and (name.startswith("补给") or name.endswith("补给"))):
             restocked = True
-            name = name.replace("补给", "").strip()
+            name = (name[2:].strip() if name.startswith("补给")
+                    else name[:-2].strip())
         if name_box is not None and suffix_boxes:
             same_line = [
                 t for t in suffix_boxes
@@ -896,6 +900,9 @@ class TrainingParsersMixin:
             cash = SHOP_ITEMS.get(name) or SHOP_ITEMS.get(base)
             if cash is not None and cash[0] == "cash":
                 price = cash[1]
+                price_backfilled = True
+            elif codex.is_free(name):
+                price = 0
                 price_backfilled = True
 
         stock = None
@@ -948,8 +955,9 @@ class TrainingParsersMixin:
         }
 
     # 不属于商品名的界面/活动文字（网格补洞时不能当成卡片名依据）
-    SHOP_NON_ITEM_WORDS = ("时间", "商店", "补给", "剩余", "售罄", "售磬", "折扣",
-                           "欢迎", "赠品", "福利", "神秘", "补货", "能力详情")
+    # 不能写「神秘 / 补给」这种子串：会误伤商品名「神秘补给箱」；徽标只认整词。
+    SHOP_NON_ITEM_WORDS = ("时间", "商店", "剩余", "售罄", "售磬", "折扣",
+                           "欢迎", "赠品", "福利", "补货", "能力详情")
 
     def _shop_fill_grid_rects(self, rects, texts):
         """新版商店（2026-12-24）：高亮/遮挡卡片可能检不出外框，按网格+OCR 名字补回。"""
@@ -991,6 +999,10 @@ class TrainingParsersMixin:
         for t in texts:
             s = (t.name or "").strip()
             if not (2 <= len(s) <= 12 and self._shop_has_cjk(s)):
+                continue
+            if s in ("补给", "神秘"):
+                continue
+            if s.startswith("补给") or s.endswith("补给"):
                 continue
             if any(w0 in s for w0 in self.SHOP_NON_ITEM_WORDS):
                 continue
