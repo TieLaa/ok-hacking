@@ -124,6 +124,26 @@ class CodexCatalogGate(unittest.TestCase):
         self.assertEqual(codex.lookup("寺调专属饮料+")["name"], "特调专属饮料+")
         self.assertIsNone(codex.lookup("寺调不存在"))
 
+    def test_shop_long_name_windows_and_half_char(self):
+        """7/8 字长名滚动截断：6 字窗口命中，边缘半边字允许 1 字差。"""
+        from src.tasks.training import codex
+        # 7 字头/尾 6 字；8 字头/中/尾 6 字（撞窗返回同族候选）
+        self.assertEqual(
+            [c["name"] for c in codex.shop_candidates("妙防守秘籍+")],
+            ["奇妙防守秘籍+", "奇妙防守秘籍++"])
+        self.assertIn(codex.lookup("导妙防守秘籍+")["name"],
+                      ("奇妙防守秘籍+", "奇妙防守秘籍++"))
+        # 弹→单（左右结构被吃掉半边）→ 1 字容错命中唯一候选
+        self.assertEqual(codex.lookup("单跳秘籍++")["name"],
+                         "奇妙弹跳秘籍++")
+        # 精确全名优先于窗口：基础款/已有短名不能被长名窗口抢走
+        self.assertEqual(codex.lookup("奇妙防守秘籍")["name"], "奇妙防守秘籍")
+        self.assertEqual(codex.lookup("器材指导教程")["name"], "器材指导教程")
+        self.assertEqual(codex.lookup("专属饮料++")["name"], "专属饮料++")
+        # 扭蛋长名不进商店窗口索引；过短片段不瞎匹配
+        self.assertIsNone(codex.lookup("能升级包++"))
+        self.assertIsNone(codex.lookup("必籍"))
+
 
 if __name__ == "__main__":
     unittest.main()

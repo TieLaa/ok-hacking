@@ -9643,6 +9643,16 @@ class PurchaseRules(unittest.TestCase):
         title, _ = task.shop_select({"name": "老板的馈赠+", "x": 400, "y": 300})
         self.assertIsNone(title)
 
+    def test_shop_select_accepts_window_resolved_long_name(self):
+        """长名截成「导妙防守秘籍+」时，右侧完整标题应通过候选校验。"""
+        task = FakeTask([
+            box(int(1920 * 0.80) - 100, int(1080 * 0.26) - 20,
+                "奇妙防守秘籍++", 200, 40),
+        ])
+        title, _ = task.shop_select(
+            {"name": "导妙防守秘籍+", "x": 400, "y": 300})
+        self.assertEqual(title, "奇妙防守秘籍++")
+
     def test_unknown_shop_detail_saved_once_in_dev(self):
         """2026-12-17：未收录商品详情页存图（源码直跑=开发版），同名每局一次。"""
         from unittest import mock

@@ -10,11 +10,14 @@
 import json
 import os
 
+from src.tasks.ui import labels
+
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _PATH = os.path.join(_HERE, "strategy", "codex_catalog.json")
 
 _data = None
 _by_name = None
+_shop_windows = None
 
 # 商品名 OCR 纠错：PP-OCRv6 把「特调」读成「持调」（logs/1216-134747、1216-200222），
 # 以及长名「特调专属饮料++」两端截断时读成「寺调专属饮料+」（2026-12-20 第7周实拍）。
@@ -45,8 +48,14 @@ def load_file(path):
     return _read(path)
 
 
+def _fix_name(s):
+    for wrong, right in _OCR_NAME_FIXES:
+        s = s.replace(wrong, right)
+    return s
+
+
 def _load():
-    global _data, _by_name
+    global _data, _by_name, _shop_windows
     if _by_name is None:
         items = []
         # 新赛季清单优先，旧清单退为只读兜底（2026-12-24）。
@@ -58,31 +67,80 @@ def _load():
             name = item.get("name")
             if name and name not in _by_name:
                 _by_name[name] = item
+        # 商店滚动/裁切会把 7~8 字商品名截成 6 字片段，或把边缘左右结构字
+        # 吃掉半边（弹→单、特→寺）：长名先建 6 字窗口索引，查询时滑窗 +
+        # 1 字容错。只收 source=shop，避免扭蛋长名混入。
+        _shop_windows = {}
+        for item in _by_name.values():
+            name = item.get("name") or ""
+            if item.get("source") != "shop" or len(name) not in (7, 8):
+                continue
+            for i in range(len(name) - 5):
+                window = name[i:i + 6]
+                bucket = _shop_windows.setdefault(window, [])
+                if item not in bucket:
+                    bucket.append(item)
 
 
 def reload():
     """测试/调试用：丢掉缓存，下次读取重新加载。"""
-    global _data, _by_name
+    global _data, _by_name, _shop_windows
     _data = None
     _by_name = None
+    _shop_windows = None
+
+
+def _shop_fragment_candidates(s):
+    """把滚动截断/半边字的商店名片段匹配到图鉴条目（精确窗口优先，再 1 字容错）。"""
+    _load()
+    if len(s) < 6 or not _shop_windows:
+        return []
+    subs = [s[i:i + 6] for i in range(len(s) - 5)]
+    hits = []
+    for sub in subs:
+        hits.extend(_shop_windows.get(sub, ()))
+    if not hits:
+        for sub in subs:
+            for window, bucket in _shop_windows.items():
+                if labels.name_matches_loose(sub, window):
+                    hits.extend(bucket)
+    by_name = {}
+    for item in hits:
+        name = item.get("name")
+        if name:
+            by_name[name] = item
+    return [by_name[name] for name in sorted(by_name)]
+
+
+def shop_candidates(name):
+    """返回该名字可能对应的商店图鉴条目（精确/OCR 纠错优先，其次窗口片段）。"""
+    _load()
+    s = (name or "").strip()
+    fixed = _fix_name(s)
+    for key in (s, fixed):
+        item = _by_name.get(key)
+        if item is not None:
+            return [item]
+    return _shop_fragment_candidates(fixed)
 
 
 def lookup(name):
     """按卡名/商品名查一条；查不到返回 None。
 
-    精确查不到时按 `_OCR_NAME_FIXES` 纠正一次 OCR 误读再查。
+    精确查不到时按 `_OCR_NAME_FIXES` 纠正一次 OCR 误读再查；仍查不到再按
+    商店 7/8 字长名的 6 字窗口匹配（允许 1 个半边字差异）。
     """
     _load()
     s = (name or "").strip()
     item = _by_name.get(s)
     if item is not None:
         return item
-    fixed = s
-    for wrong, right in _OCR_NAME_FIXES:
-        fixed = fixed.replace(wrong, right)
-    if fixed == s:
-        return None
-    return _by_name.get(fixed)
+    fixed = _fix_name(s)
+    item = _by_name.get(fixed)
+    if item is not None:
+        return item
+    hits = _shop_fragment_candidates(fixed)
+    return hits[0] if hits else None
 
 
 def known(name):

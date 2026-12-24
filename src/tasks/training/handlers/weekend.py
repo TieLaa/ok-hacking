@@ -414,6 +414,11 @@ class WeekendHandlers:
                 "→ 不买，关店", notify=True)
             self.finish_shop(texts)
             return True
+        # 卡名是滚动截断/半边字片段时，以右侧详情标题的完整图鉴名为准。
+        title_name = (title or "").replace("补给", "").strip()
+        matched = codex.lookup(title_name) if title_name else None
+        if matched and matched.get("name"):
+            pick["name"] = matched["name"]
         # 右侧黄色购买条（实机相对位置 0.79, 0.84）
         self.click(int(self.width * 0.79), int(self.height * 0.84), after_sleep=0.8)
         self.log_info(f"商店：买「{pick['name']}」{pick['price']}（{pick['quality']}｜零用钱 {money}）")
@@ -525,6 +530,19 @@ class WeekendHandlers:
             for t in title_row:
                 s = (t.name or "").strip()
                 if s and labels.name_matches_loose(name, s):
+                    title = s
+                    break
+        if title is None:
+            # 长名滚动截断成 6 字窗口（如 导妙防守秘籍+）：以右侧详情全名
+            # 匹配该片段解析出的图鉴候选，+/++ 撞窗时任一候选都认。
+            cand_names = [c.get("name") for c in codex.shop_candidates(name)
+                          if c.get("name")]
+            for t in title_row:
+                s = (t.name or "").strip()
+                s_clean = s.replace("补给", "").strip()
+                if s_clean and any(
+                        s_clean == cand or labels.name_matches_loose(cand, s_clean)
+                        for cand in cand_names):
                     title = s
                     break
         if title is None:
