@@ -143,9 +143,9 @@
       "week_min": 0,
       "base_value": 40,
       "origin": "observed",
-      "inferred_from": "日志详情：随机一个属性+40+6",
+      "inferred_from": "日志详情：随机一个属性+40+6（+40 基础收益，+6 温度收益）",
       "confidence": "high",
-      "note": "随机一个属性+40+6",
+      "note": "随机一个属性+40+6；40 为基础收益，6 为温度收益",
       "slot": 3,
       "review": "confirmed"
     }
