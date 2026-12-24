@@ -81,21 +81,29 @@ class ResultsTest(unittest.TestCase):
         self.assertIn("达标", text)
 
     def test_finish_writes_files_and_alerts_once(self):
-        task = FakeTask()
-        results.begin_run(task)
-        results.record(task, 9100, "SS", persist=False)
-        with tempfile.TemporaryDirectory() as folder:
-            paths = results.finish_run(task, folder=folder)
-            self.assertEqual(len(task.alerts), 1)
-            self.assertTrue(os.path.exists(paths[0]))
-            self.assertTrue(os.path.exists(paths[1]))
-            with open(paths[0], encoding="utf-8") as f:
-                data = json.load(f)
-            self.assertEqual(data["results"][0]["score"], 9100)
-            self.assertEqual(data["results"][0]["rating"], "SS")
-            # 第二次收尾不再弹
-            results.finish_run(task, folder=folder)
-            self.assertEqual(len(task.alerts), 1)
+        """收尾弹一次常驻提示（不自动关闭）；第二次收尾不再弹。"""
+        sent = []
+        from src.ui import toast_center
+        from ok.core.events import communicate
+        with communicate.notification.subscribed(lambda *a: sent.append(a)):
+            task = FakeTask()
+            results.begin_run(task)
+            results.record(task, 9100, "SS", persist=False)
+            with tempfile.TemporaryDirectory() as folder:
+                paths = results.finish_run(task, folder=folder)
+                self.assertEqual(len(sent), 1)
+                self.assertTrue(toast_center.is_sticky(sent[0][1]),
+                                "训练结果提示必须常驻")
+                self.assertIn("训练结果", sent[0][1])
+                self.assertIn(folder, sent[0][0])
+                self.assertTrue(os.path.exists(paths[0]))
+                self.assertTrue(os.path.exists(paths[1]))
+                with open(paths[0], encoding="utf-8") as f:
+                    data = json.load(f)
+                self.assertEqual(data["results"][0]["score"], 9100)
+                self.assertEqual(data["results"][0]["rating"], "SS")
+                results.finish_run(task, folder=folder)
+                self.assertEqual(len(sent), 1)
 
     def test_mcp_no_alert(self):
         task = FakeTask(mcp=True)
@@ -111,6 +119,47 @@ class ResultsTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             self.assertIsNone(results.finish_run(task, folder=folder))
         self.assertEqual(task.alerts, [])
+
+    def test_toasts_are_centered(self):
+        """2026-12-24：提示整体垂直居中，不再从标题栏下方往下排。"""
+        from src.ui import toast_center
+
+        class Toast:
+            def __init__(self, h):
+                self.h = h
+
+            def isVisible(self):
+                return True
+
+            def height(self):
+                return self.h
+
+            def width(self):
+                return 100
+
+            pos = None
+
+            def move(self, x, y):
+                self.pos = (x, y)
+
+        class Host:
+            SPACING = 8
+            top_margin = 16
+            toasts = [Toast(50), Toast(30)]
+
+            class window:
+                width = staticmethod(lambda: 800)
+                height = staticmethod(lambda: 600)
+
+        host = Host()
+        toast_center._center_layout(host)
+        # 总高 50+8+30=88 → 起点 (600-88)//2=256
+        self.assertEqual(host.toasts[0].pos, (350, 256))
+        self.assertEqual(host.toasts[1].pos, (350, 314))
+        # 窗口太矮时贴顶
+        Host.window.height = staticmethod(lambda: 40)
+        toast_center._center_layout(host)
+        self.assertEqual(host.toasts[0].pos[1], 16)
 
     def test_recent_returns_newest_first_across_runs(self):
         """「最近训练」卡的数据：跨 run 读文件，最新的局排最前。"""

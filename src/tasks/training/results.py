@@ -163,6 +163,9 @@ def finish_run(task, folder=None):
     if getattr(task, "mcp_driven", False):
         task.log_info(text)
     else:
+        # 2026-12-24 用户口径：不再弹系统对话框，改成窗口正中的提示标签，
+        # **不自动关闭**（点 X 关）；明细文件路径也放进标签里。
+        from src.ui.toast_center import sticky_notification
         detail = f"\n\n明细：{json_path}" if json_path else ""
-        task.alert("训练结果", text + detail)
+        sticky_notification(text + detail, title="训练结果")
     return json_path, txt_path

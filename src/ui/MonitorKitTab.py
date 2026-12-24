@@ -9,6 +9,7 @@
 from src.tasks.training.strategy import styles
 from src.ui.MonitorTab import MonitorTab, _Actions
 from src.ui.monitor_kit_view import MonitorKitView
+from src.ui import toast_center
 
 
 class MonitorKitTab(MonitorTab):
@@ -16,6 +17,8 @@ class MonitorKitTab(MonitorTab):
 
     def __init__(self):
         super().__init__()
+        # ok-hacking 的提示一律在窗口正中（2026-12-24 用户口径）。
+        toast_center.install()
         # 基类 objectName 叫 "MonitorTabView"；保留独立名字，导航 key 不与其它页冲突。
         self.setObjectName("MonitorKitTabView")
 
