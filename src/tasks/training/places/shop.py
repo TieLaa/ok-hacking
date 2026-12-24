@@ -243,6 +243,11 @@ class ShopPlace:
         """读出商品列表（`read_shop_items` 的封装）。"""
         return self.read_shop_items(texts)
 
+    # 2026-12-24 用户口径：商店买恢复精力商品不只看能不能装下（溢出），
+    # 缺口必须 >60，且当前精力绝对值要 <60（不买小缺口/还很高的精力）。
+    SHOP_STAMINA_GAP_MIN = 60
+    SHOP_STAMINA_ABS_MAX = 60
+
     def shop_stamina_gate(self, item, stamina, stamina_max):
         """这件恢复精力商品过不过三类门槛？返回拒因字符串，None = 能买。
 
@@ -291,6 +296,12 @@ class ShopPlace:
                 note = "，恢复量未登记按 %d 估" % amount if assumed else ""
                 return (f"立刻 {amount} 会溢出"
                         f"（{stamina}+{amount}>{stamina_max}{note}）")
+            if room <= self.SHOP_STAMINA_GAP_MIN:
+                return (f"精力缺口 {room} ≤ {self.SHOP_STAMINA_GAP_MIN}"
+                        f"（{stamina}/{stamina_max}）")
+            if stamina >= self.SHOP_STAMINA_ABS_MAX:
+                return (f"当前精力 {stamina} ≥ {self.SHOP_STAMINA_ABS_MAX}"
+                        f"（{stamina}/{stamina_max}）")
             return None
         if kind == "daily":
             if stamina / stamina_max >= 0.5:

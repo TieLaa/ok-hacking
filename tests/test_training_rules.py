@@ -10236,7 +10236,8 @@ class PurchaseRules(unittest.TestCase):
             task, texts = self._shop([("测试精力饮料", 50)], money=200, stamina="130/130")
             self.assertTrue(task.handle_shop(texts))
             self.assertIn("恢复量未登记按 45 估", "".join(task.logs))
-            task, texts = self._shop([("测试精力饮料", 50)], money=200, stamina="70/130")
+            # 2026-12-24：缺口>60 且绝对值<60 才买（59/130 满足）
+            task, texts = self._shop([("测试精力饮料", 50)], money=200, stamina="59/130")
             self.assertTrue(task.handle_shop(texts))
             self.assertIn("买「测试精力饮料」", "".join(task.logs))
         finally:

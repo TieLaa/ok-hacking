@@ -325,6 +325,18 @@ class ShopDecisionBaseline(unittest.TestCase):
             [item("精力饮料++", 50)], stamina=50, stamina_max=130),
             "精力饮料++")
 
+    def test_stamina_gap_and_abs_thresholds(self):
+        # 2026-12-24：缺口≤60 不买（76/130 缺口54，+45 虽不溢出也拒）
+        self.assertIsNone(self.pick(
+            [item("精力饮料+", 40)], stamina=76, stamina_max=130))
+        # 缺口>60 但绝对值≥60 也不买
+        self.assertIsNone(self.pick(
+            [item("精力饮料+", 40)], stamina=65, stamina_max=130))
+        # 绝对值<60 且缺口>60 才买
+        self.assertEqual(self.pick(
+            [item("精力饮料+", 40)], stamina=59, stamina_max=130),
+            "精力饮料+")
+
     def test_stamina_group_before_other_goods(self):
         """2026-12-17：精力第一档，早于训练专属（教科书等）。"""
         self.assertEqual(self.pick(
