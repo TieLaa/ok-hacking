@@ -145,6 +145,9 @@ ATTR_CAP_ONLY_RE = re.compile(r"^/\s*(\d{3,4})$")
 PANEL_GAIN_RE = re.compile(r"(?<![A-Za-z±土])\+\s*(\d{1,3})")
 PANEL_GAIN_MAX = 200        # OCR 黏连时「S+30」读成 303，超 200 直接丢弃
 PANEL_GAIN_MIN = 4          # 游戏训练增量最低 +4；+1~+3 是装饰/评级噪声（2026-12-09 人工复核）
+# 雪原面板实拍（2026-12-24）：橙金 +N 最高 +36（暴击带雪花图标），
+# 上限 `/1872` 被 +9 压住后露出的残字会被 OCR 粘成 `+91`/`+81`/`+181`。
+WINTER_GAIN_MAX = 45
 # 面板名字框的横向边界（中心点，占整帧宽的比例）：名字列在 0.41~0.52w；
 # 右侧科目按钮列从 0.68w 起，同名文字在 0.73w 以上（2026-11-19 实测）。
 # `attr_panel` 区域横向到 0.80w，不排掉的话 `exact_text` 会先命中科目按钮上的
@@ -3480,8 +3483,25 @@ class TrainingParsersMixin:
                              "x": ix, "y": iy}
         return out
 
+    def _fold_winter_plus(self, value):
+        """整帧 OCR 把上限残字粘在 +N 末尾（`+91`/`+81`/`+181`）时折回真值。"""
+        if value <= WINTER_GAIN_MAX:
+            return value
+        s = str(value)
+        if len(s) >= 3:
+            two = int(s[:2])
+            if two <= WINTER_GAIN_MAX:
+                return two
+        return int(s[0])
+
     def _read_winter_row_gains(self, attr, ycenter):
-        """裁一行属性（数值 + 绿 +N + 红 -N）放大 OCR，返回 (plus, minus)。"""
+        """按颜色分别读一行属性的基础增益（橙金 `+N`）和温度修正（冰晶纯红 `N`）。
+
+        整行原彩 OCR 有两个顽疾（2026-12-24 实拍 504 帧复核）：
+        - 橙色 `+N` 右侧露出灰白上限残字，被粘成 `+91`/`+81`；
+        - 冰晶徽章里的红字负号常被读丢，整帧直接漏掉负分。
+        按颜色抠图后数字本身就是语义：橙金只可能是 up，纯红只可能是 down。
+        """
         frame = getattr(self, "frame", None)
         if frame is None or not getattr(frame, "any", lambda: True)():
             return 0, 0
@@ -3495,28 +3515,56 @@ class TrainingParsersMixin:
         crop = frame[ya:yb, int(w * x1):int(w * x2)]
         if crop.size == 0:
             return 0, 0
-        big = cv2.resize(crop, None, fx=3, fy=3, interpolation=cv2.INTER_CUBIC)
-        try:
-            boxes = self.ocr(frame=big) or []
-        except Exception:                                  # noqa: BLE001
-            return 0, 0
-        text = " ".join((b.name or "") for b in boxes)
-        plus = 0
-        for m in re.finditer(r"(?<![A-Za-z])\+\s*(\d{1,3})", text):
-            v = int(m.group(1))
-            if 1 <= v <= PANEL_GAIN_MAX:
-                plus = max(plus, v)
-        minus = 0
-        for m in re.finditer(r"[-−]\s*(\d{1,3})", text):
-            v = int(m.group(1))
-            if 1 <= v <= PANEL_GAIN_MAX:
-                minus = max(minus, v)
-        return plus, minus
+        ch, cw = crop.shape[:2]
+        b, g, r = cv2.split(crop.astype(np.int16))
+        masks = (
+            (r > 165) & (g > 90) & (b < 165) & ((r - b) > 55)
+            & ((g - b) > 18) & ((r - g) < 150),             # 橙金 +N
+            (r > 170) & ((r - g) > 170) & ((r - b) > 170),  # 冰晶纯红 -N
+        )
+        out = []
+        for idx, mask in enumerate(masks):
+            keep = np.zeros(mask.shape, np.uint8)
+            if mask.any():
+                n, lab, st, ce = cv2.connectedComponentsWithStats(
+                    mask.astype(np.uint8), 8)
+                for i in range(1, n):
+                    x, y, ww, hh, area = st[i]
+                    if area < max(12, ch * cw * 0.0015):
+                        continue
+                    if hh < ch * 0.12 or hh > ch * 0.98 or ww > cw * 0.22:
+                        continue
+                    if ce[i][0] < cw * 0.22:    # 左侧评级/图标
+                        continue
+                    keep[lab == i] = 255
+            if not keep.any():
+                out.append(0)
+                continue
+            keep = cv2.dilate(keep, np.ones((2, 2), np.uint8), 1)
+            big = cv2.resize(cv2.cvtColor(keep, cv2.COLOR_GRAY2BGR),
+                             None, fx=3, fy=3,
+                             interpolation=cv2.INTER_NEAREST)
+            try:
+                boxes = self.ocr(frame=big) or []
+            except Exception:                              # noqa: BLE001
+                boxes = []
+            boxes.sort(key=lambda bk: bk.x)
+            text = " ".join((bk.name or "") for bk in boxes)
+            if idx == 0:
+                cands = re.findall(r"\+\s*(\d{1,3})", text) \
+                    or re.findall(r"(\d{1,3})", text)
+            else:
+                # 橙字边缘偶尔漏进红掩码，OCR 会读成 `+26 12`；带 + 的不是负分
+                clean = re.sub(r"\+\s*\d{1,3}", " ", text)
+                cands = re.findall(r"(\d{1,3})", clean)
+            vals = [int(v) for v in cands if 1 <= int(v) <= WINTER_GAIN_MAX]
+            out.append(max(vals) if vals else 0)
+        return out[0], out[1]
 
     def read_winter_panel(self, texts):
         """雪原底部六维面板：`{属性: {plus, minus, net}}`。
 
-        绿色 `+N` 是基础增益，红色 `-N` 是温度修正；净收益 = plus - minus。
+        橙色 `+N` 是基础增益，冰晶红字 `-N` 是温度修正；净收益 = plus - minus。
         """
         h, w = self.height, self.width
         panel = [t for t in (texts or [])
@@ -3542,13 +3590,20 @@ class TrainingParsersMixin:
             if attr is None:
                 continue
             s = (t.name or "").replace(" ", "")
-            for m in re.finditer(r"(?<![A-Za-z])\+\s*(\d{1,3})", s):
-                v = int(m.group(1))
-                if 1 <= v <= PANEL_GAIN_MAX:
+            for m in re.finditer(r"\+\s*(\d{1,3})", s):
+                raw = int(m.group(1))
+                pre = s[m.start() - 1] if m.start() > 0 else ""
+                # 评级 `B+564/1875` 的 + 后是当前值；`A+34-15` 黏成一框时
+                # 没有斜杠、数字又 ≤45，才是暴击增益 +34。
+                if pre.isascii() and pre.isalpha() \
+                        and ("/" in s or raw > WINTER_GAIN_MAX):
+                    continue
+                v = self._fold_winter_plus(raw)
+                if 1 <= v <= WINTER_GAIN_MAX:
                     out[attr]["plus"] = max(out[attr]["plus"], v)
-            for m in re.finditer(r"-\s*(\d{1,3})", s):
+            for m in re.finditer(r"[-−－]\s*(\d{1,3})", s):
                 v = int(m.group(1))
-                if 1 <= v <= PANEL_GAIN_MAX:
+                if 1 <= v <= WINTER_GAIN_MAX:
                     out[attr]["minus"] = max(out[attr]["minus"], v)
         boxes_by_attr = {}
         for attr, t in name_boxes:
@@ -3556,17 +3611,16 @@ class TrainingParsersMixin:
         rows_y = {"投射": 0.795, "体能": 0.795, "弹跳": 0.872,
                   "防守": 0.872, "运控": 0.941, "意识": 0.941}
         for attr, row in out.items():
-            if row["plus"] or row["minus"]:
-                nb = boxes_by_attr.get(attr)
-                yc = (nb.y + nb.height / 2) if nb is not None \
-                    else rows_y[attr] * h
-                plus, minus = self._read_winter_row_gains(attr, yc)
-                # 整帧 OCR 已读到 +N/-N 时，行裁图只补缺，不拿更大的误读覆盖：
-                # 实拍 `+9-3` 被裁图读成 `+96-3`，覆盖后净收益 6 变 93。
-                if plus:
-                    row["plus"] = min(row["plus"], plus) if row["plus"] else plus
-                if minus:
-                    row["minus"] = min(row["minus"], minus) if row["minus"] else minus
+            nb = boxes_by_attr.get(attr)
+            yc = (nb.y + nb.height / 2) if nb is not None \
+                else rows_y[attr] * h
+            plus, minus = self._read_winter_row_gains(attr, yc)
+            # 两位整帧文本准确（暴击 +34 带雪花时颜色掩码反而会读残）；
+            # 颜色掩码只补整帧漏读的 +N，并用红色读数纠正漏读/丢号的负分。
+            if not row["plus"] and plus:
+                row["plus"] = plus
+            if minus:
+                row["minus"] = minus
             row["net"] = row["plus"] - row["minus"]
         return out
 

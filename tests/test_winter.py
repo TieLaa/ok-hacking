@@ -447,6 +447,59 @@ class WinterSubjectParserTest(unittest.TestCase):
         self.assertEqual(panel["投射"]["minus"], 3)
         self.assertEqual(panel["投射"]["net"], 6)
 
+    def test_full_frame_plus_collision_folds_upper_residue(self):
+        """整帧把上限残字粘进 +N（+91/+81）时折回真值，不把负分丢掉。"""
+        task = self._task()
+        from src.tasks.training.parsers import TrainingParsersMixin
+        task.panel_attr_of = TrainingParsersMixin.panel_attr_of.__get__(task)
+        task.panel_cell = TrainingParsersMixin.panel_cell.__get__(task)
+        texts = [
+            Box(184, 695, 82, 41, name="投射"),
+            Box(274, 693, 205, 46, name="A 600/+18"),
+            Box(480, 695, 42, 40, name="-9"),
+            Box(188, 824, 80, 38, name="运控"),
+            Box(271, 822, 189, 46, name="B 448/+91"),
+            Box(182, 756, 78, 47, name="弹跳"),
+            Box(271, 745, 388, 64, name="A+34-15"),      # 暴击增益与负分黏成一框
+            Box(655, 756, 73, 47, name="防守"),
+            Box(791, 764, 160, 59, name="B+564/1875"),   # 评级 B+ 的 564 不是增益
+        ]
+        panel = task.read_winter_panel(texts)
+        self.assertEqual(panel["投射"]["plus"], 18)
+        self.assertEqual(panel["投射"]["minus"], 9)
+        self.assertEqual(panel["投射"]["net"], 9)
+        self.assertEqual(panel["运控"]["plus"], 9)
+        self.assertEqual(panel["运控"]["minus"], 0)
+        self.assertEqual(panel["运控"]["net"], 9)
+        self.assertEqual(panel["弹跳"]["plus"], 34)
+        self.assertEqual(panel["弹跳"]["minus"], 15)
+        self.assertEqual(panel["弹跳"]["net"], 19)
+        self.assertEqual(panel["防守"]["plus"], 0)
+        self.assertEqual(panel["防守"]["minus"], 0)
+
+    def test_color_masks_split_up_and_red_penalty(self):
+        """橙金 +N 与冰晶纯红 -N 分开抠图：整帧漏负分时颜色补回。"""
+        task = self._task()
+        frame = np.full((900, 1600, 3), 20, dtype=np.uint8)
+        # 防守行右列（y≈780）画橙金色块与冰晶纯红色块
+        frame[750:790, 900:930] = (40, 150, 230)    # BGR 橙金
+        frame[750:790, 960:990] = (2, 2, 253)       # BGR 纯红
+        task.frame = frame
+        replies = iter([Box(10, 10, 20, 20, name="+8"),
+                        Box(10, 10, 20, 20, name="+26 4")])
+        task.ocr = lambda frame=None, **kw: [next(replies)]
+        from src.tasks.training.parsers import TrainingParsersMixin
+        task.panel_attr_of = TrainingParsersMixin.panel_attr_of.__get__(task)
+        task.panel_cell = TrainingParsersMixin.panel_cell.__get__(task)
+        texts = [
+            Box(654, 757, 74, 44, name="防守"),
+            Box(794, 758, 155, 46, name="1146/+81"),   # 上限残字粘连，整帧无负分
+        ]
+        panel = task.read_winter_panel(texts)
+        self.assertEqual(panel["防守"]["plus"], 8)
+        self.assertEqual(panel["防守"]["minus"], 4)   # 红掩码里的 +26 是橙字漏入，只认 4
+        self.assertEqual(panel["防守"]["net"], 4)
+
 
 if __name__ == "__main__":
     unittest.main()
