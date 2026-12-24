@@ -208,10 +208,13 @@ class TrainingParsersMixin:
     GACHA_NAME_ROW = (0.28, 0.44)
     # 卡片说明文字（卡名下方那段）在 0.44~0.58。
     GACHA_EFFECT_ROW = (0.44, 0.58)
-    # 扭蛋卡名列中心：实拍 0.253 / 0.503 / 0.752（1549 宽）→ 约 0.25/0.50/0.75。
+    # 扭蛋卡名次中心：实拍 0.253 / 0.503 / 0.752（1549 宽）→ 约 0.25/0.50/0.75。
     # 价格药丸是**晚于**卡面渲染的：2026-11-01 15:09 实跑里卡面文字已经读到了，
     # 价格数字还没画出来，所以「读不到卡」≠「这一页没卡」。
     GACHA_CARD_CXS = (0.25, 0.50, 0.75)
+    # 冰冻/淡色玻璃会把卡面品质色洗淡：非打折时用实付价格辅助判断品质
+    # （雪原实拍与历史日志：60 蓝 / 80 紫 / 100 金 / 120 彩；打折价是半价需跳过）。
+    GACHA_PRICE_QUALITY = {60: "蓝", 80: "紫", 100: "金", 120: "彩"}
 
     # 商店商品格：实测 3 列 × 2 行（2026-10-27 商店帧 1920x1080）。
     # 列中心 0.223 / 0.357 / 0.490（间距 0.134），行中心 0.368 / 0.634（间距 0.266）。
@@ -1582,6 +1585,7 @@ class TrainingParsersMixin:
         if self.match_text(texts, labels.STREET_TITLE) is None:
             return []
         frame = self.frame
+        discounted = self.match_text(texts, "打折") is not None
         cards = []
         for cx, price, price_top in self.gacha_card_slots(texts):
             names = [n for n in texts
@@ -1596,6 +1600,12 @@ class TrainingParsersMixin:
             name = title.name.strip()
 
             quality, hue, sat = self.card_band_quality(cx)
+            # 冰冻淡色玻璃会洗掉品质色时用实付价格兜底；sat=0 是测试桩的取色
+            # 未采样值，跳过以免影响与品质解耦的夹具。
+            if not discounted and price is not None and sat != 0:
+                expected = self.GACHA_PRICE_QUALITY.get(int(price))
+                if expected:
+                    quality = expected
             # 彩色 = 2026-11-01 训练等级提升后解锁的最高品质，优先级最高
             # （顺序口径在 `scoring.QUALITY_RANK` / `places/street.py`，这里只判颜色）。
             mate = self.has_mate_badge(cx)

@@ -2635,6 +2635,18 @@ class RainbowGachaBand(unittest.TestCase):
         task = DryRunTask(frame, [])
         self.assertEqual(task.card_band_quality(0.5)[0], "彩")
 
+    def test_frosted_card_quality_uses_price_as_auxiliary(self):
+        texts = gacha_texts([
+            ("笔记继承", "立刻触发1次笔记继承"),
+            ("推荐属性+", "主力两项推荐属性+24"),
+            ("体能专注", "消耗所有精力，训练主力"),
+        ], price=["120", "80", "60"])
+        task = FakeTask(texts, qualities=["紫", "紫", "蓝"])
+        real_q = task.card_band_quality
+        task.card_band_quality = lambda cx: (real_q(cx)[0], 120, 95)
+        cards = task.read_gacha_cards(texts)
+        self.assertEqual([c["quality"] for c in cards], ["彩", "紫", "蓝"])
+
     def test_arcade_card_band_skips_rainbow(self):
         """游戏厅卡面不判彩色（`card_quality_at` 默认 rainbow=False），
         免得卡面高光/渐变被误判成彩色。"""
