@@ -739,9 +739,6 @@ class ShopPlace:
                 premium.append(i)
             elif final_match and quality != "白":
                 premium.append(i)
-            elif self.style == "商店流" and quality != "白":
-                # 商店流不限制蓝色商品（2026-12-24 用户口径：钱花不完）
-                premium.append(i)
             elif quality not in ("蓝", "白"):
                 premium.append(i)
         if not premium:

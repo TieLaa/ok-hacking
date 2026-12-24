@@ -1,5 +1,32 @@
 {
   "season": "winter",
   "source": "shop",
-  "items": []
+  "items": [
+    {
+      "name": "神秘补给箱",
+      "source": "shop",
+      "season": "winter",
+      "category": "attribute",
+      "layer": "style",
+      "styles": [
+        "商店流"
+      ],
+      "exclusive": true,
+      "rank": 1,
+      "attr_kind": "",
+      "attr_target": "",
+      "late": false,
+      "target_rank": 0,
+      "config_gate": "",
+      "money": false,
+      "week_min": 0,
+      "base_value": null,
+      "origin": "inferred",
+      "inferred_from": "用户 2026-12-24 口径：视为商店流专属",
+      "confidence": "high",
+      "note": "类别/效果待补；先按商店流专属过滤",
+      "slot": 6,
+      "review": "confirmed"
+    }
+  ]
 }
