@@ -99,6 +99,30 @@
       "note": "精力+90，或是什么都没发生",
       "slot": 3,
       "review": "confirmed"
+    },
+    {
+      "name": "年货福袋",
+      "source": "shop",
+      "season": "winter",
+      "category": "cash",
+      "layer": "essential",
+      "styles": [],
+      "exclusive": false,
+      "rank": 0,
+      "attr_kind": "random",
+      "attr_target": "",
+      "late": false,
+      "target_rank": 0,
+      "config_gate": "",
+      "money": true,
+      "week_min": 0,
+      "base_value": 20,
+      "origin": "observed",
+      "inferred_from": "日志详情：福袋 随机一个属性+20 零用钱+20+2",
+      "confidence": "high",
+      "note": "福袋：随机一个属性+20，零用钱+20",
+      "slot": 3,
+      "review": "confirmed"
     }
   ]
 }
