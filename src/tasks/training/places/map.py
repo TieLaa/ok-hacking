@@ -378,12 +378,18 @@ class MapPlace:
     # ---------- 地点名的框 ----------
 
     def _venue_box(self, texts, place):
-        """地点名对应的文本框（整词优先，其次 ≤4 字的短框）。"""
-        box = self.exact_text(texts, (place,))
-        if box is not None:
-            return box
-        return next((t for t in texts
-                     if place in t.name and len(t.name.strip()) <= 4), None)
+        """地点名对应的文本框（整词优先，其次 ≤4 字的短框；兼容新版雪原地名）。"""
+        names = (place, labels.WEEKEND_PLACE_DISPLAY.get(place))
+        for name in [n for n in names if n]:
+            box = self.exact_text(texts, (name,))
+            if box is not None:
+                return box
+        for name in [n for n in names if n]:
+            hit = next((t for t in texts
+                        if name in t.name and len(t.name.strip()) <= 4), None)
+            if hit is not None:
+                return hit
+        return None
 
     def venue_has_urgent(self, texts, place="餐厅"):
         """地点名字左侧有没有橙色「急招！」标签。

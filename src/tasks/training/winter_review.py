@@ -15,7 +15,9 @@ import time
 from src.tasks.diagnosis_shots import copy_pair, save_shot
 from src.tasks.training import config_spec
 
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+# src/tasks/training/winter_review.py → 仓库根要上溯 4 层（2026-12-24 修正：之前落到 src/logs）
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(
+    os.path.dirname(os.path.abspath(__file__)))))
 REPORT_ROOT = os.path.join(ROOT, "logs", "reports", "winter_review")
 PENDING_PATH = os.path.join(ROOT, "logs", "winter_pending.json")
 RESUME_PATH = os.path.join(ROOT, "logs", "winter_resume.json")

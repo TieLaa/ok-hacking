@@ -249,6 +249,8 @@ class WeekendHandlers:
                      or self.current_day(texts))
         if getattr(self, "_shop_day", None) != entry_key:
             self._shop_incomplete_ticks = 0
+            self._shop_frozen_names = set()
+            self._winter_shop_scan_key = None
         self._shop_day = entry_key
 
         policy = self.config.get("商店购买策略")
@@ -270,6 +272,21 @@ class WeekendHandlers:
             self.log_warning(
                 f"商店：连续 {ticks} 拍卡片仍不完整 → 按已解析商品继续"
                 "（不更新待买清单）")
+        # 新版商店（2026-12-24）：一页 3x2 最多 6 件，第 7 件要上滑翻页；进店先扫全货架
+        # （回到顶部 → 逐页上滑合并 → 回顶部），上新只记录一次，不每拍重复扫。
+        shelf_items = items
+        guarded = winter_review.guard_active(self)
+        if ready and guarded and getattr(self, "_winter_shop_scan_key", None) != entry_key:
+            scan = self.scan_shop_shelf(texts)
+            if scan is not None:
+                texts, shelf_items, all_cards = scan
+                self._shop_parse = None
+                items = self.shop_items(texts)
+                info = getattr(self, "_shop_parse", None) or {}
+                ready = bool(info.get("complete"))
+                self._winter_shop_scan_key = entry_key
+                winter_review.record_shelf(
+                    self, texts, cards=all_cards, items=shelf_items)
         # catalog 未收录的商品：监控「图鉴」事件 + 存证（在识别出商品列表之后，
         # 不在 read_shop_items 的逐帧解析里触发）。
         guarded = winter_review.guard_active(self)
@@ -281,13 +298,10 @@ class WeekendHandlers:
         self.read_shop_details(items, money)
         # 2026-12-20：完整帧才整批记待买清单；不完整帧不覆盖。
         if ready:
-            self.shop_stock_save(items)
-        # winter 赛季（2026-12-24）：上新整架记录一次；未识别商品开发版停下等推理，
+            self.shop_stock_save(shelf_items)
+        # winter 赛季（2026-12-24）：未识别商品开发版停下等推理，
         # 安装版只弹常驻提示并跳过，不拿未知商品做买卖决策。
-        if ready and winter_review.guard_active(self):
-            winter_review.record_shelf(
-                self, texts, cards=info.get("cards"), items=items)
-        unknown = [i for i in items if not codex.known(i["name"])]
+        unknown = [i for i in shelf_items if not codex.known(i["name"])]
         if unknown and winter_review.guard_active(self):
             for i in unknown:
                 extra = {k: i.get(k) for k in
@@ -299,6 +313,11 @@ class WeekendHandlers:
                 return True
             names = {i["name"] for i in unknown}
             items = [i for i in items if i["name"] not in names]
+        frozen_names = getattr(self, "_shop_frozen_names", None)
+        if not isinstance(frozen_names, set):
+            frozen_names = self._shop_frozen_names = set()
+        if frozen_names:
+            items = [i for i in items if i["name"] not in frozen_names]
         bar = self.top_bar(texts)
         self.log_info("商店：" + "、".join(
             f"{i['name']}({i['price']}/{i['quality']})" for i in items)
@@ -349,6 +368,18 @@ class WeekendHandlers:
         # 买走的是右侧的大乐透，5 次共花 300）。
         title, _texts = self.shop_select(pick)
         if title is None:
+            # 新版冻卡：点击后右侧标题不变，屏幕中间出现「该商品已冻结，将温度提升至…」
+            # 提示。记入今日跳过名单，继续挑下一件（旧逻辑会误判售罄直接关店）。
+            now_texts = self._ocr_region() or []
+            frozen = self.shop_frozen_banner(now_texts)
+            if frozen:
+                frozen_names = getattr(self, "_shop_frozen_names", None)
+                if not isinstance(frozen_names, set):
+                    frozen_names = self._shop_frozen_names = set()
+                frozen_names.add(pick["name"])
+                self.log_info(f"商店：「{pick['name']}」已冻结（{frozen}）→ 跳过不买")
+                self.ui_note("商店", f"「{pick['name']}」已冻结，跳过", "冻结")
+                return True
             self.log_warning(
                 f"商店：点「{pick['name']}」后右侧详情对不上（可能已售罄）"
                 "→ 不买，关店", notify=True)
@@ -368,6 +399,80 @@ class WeekendHandlers:
     # 实测 1920x1080（docs/shots/2026-10-26-shop.png）：标题 y≈0.246、
     # 效果文本 y≈0.58；下界避开数量选择器/购买条（就算读到纯数字也会被滤掉）。
     SHOP_DETAIL_REGION = (0.55, 0.12, 0.90, 0.72)
+
+    # 新版商店货架翻页（2026-12-24）：一页 3x2 = 6 件，上滑可看到下一页（第7件起）。
+    SHOP_GRID_SWIPE = (0.375, 0.78, 0.375, 0.29)
+    SHOP_SCAN_MAX = 4
+
+    @staticmethod
+    def shop_frozen_banner(texts):
+        """冻卡提示文字 → 提示内容；不是冻卡提示返回 None。"""
+        for t in texts or []:
+            s = (t.name or "").strip()
+            if "已冻结" in s or ("温度" in s and "解锁" in s):
+                return s
+        return None
+
+    def _shop_page_sig(self, texts):
+        info = self.shop_cards_parse(texts)
+        sig = tuple(sorted(
+            (c.get("name"), c.get("price"))
+            for c in info.get("cards") or [] if c.get("name")))
+        return sig, info
+
+    def _shop_swipe(self, up=True):
+        x1, y1, x2, y2 = self.SHOP_GRID_SWIPE
+        if not up:
+            y1, y2 = y2, y1
+        self.swipe(int(self.width * x1), int(self.height * y1),
+                   int(self.width * x2), int(self.height * y2),
+                   duration=0.5, after_sleep=0.7, settle_time=0.1)
+        self.next_frame()
+        return self._ocr_region() or []
+
+    def scan_shop_shelf(self, texts):
+        """上滑翻页扫全货架并回到顶部。返回 (顶部ocr, 全部在售items, 全部cards)。"""
+        sig, info = self._shop_page_sig(texts)
+        if not sig:
+            return None
+        # 当前可能停在第二页：先往回滑到顶部（内容不变即到顶）
+        for _ in range(self.SHOP_SCAN_MAX):
+            t2 = self._shop_swipe(up=False)
+            s2, i2 = self._shop_page_sig(t2)
+            if not s2 or s2 == sig:
+                break
+            texts, sig, info = t2, s2, i2
+        top_sig = sig
+        all_cards, all_items = {}, {}
+
+        def collect(i):
+            for c in i.get("cards") or []:
+                if c.get("name") and c.get("complete"):
+                    all_cards[c["name"]] = c
+            for it in i.get("items") or []:
+                if it.get("name"):
+                    all_items[it["name"]] = it
+
+        collect(info)
+        visited = {sig}
+        for _ in range(self.SHOP_SCAN_MAX):
+            t2 = self._shop_swipe(up=True)
+            s2, i2 = self._shop_page_sig(t2)
+            if not s2 or s2 in visited:
+                break
+            visited.add(s2)
+            collect(i2)
+            texts, sig, info = t2, s2, i2
+        # 回到顶部（后续点击坐标按顶部页算）
+        for _ in range(self.SHOP_SCAN_MAX):
+            if sig == top_sig:
+                break
+            t2 = self._shop_swipe(up=False)
+            s2, i2 = self._shop_page_sig(t2)
+            if not s2:
+                break
+            texts, sig, info = t2, s2, i2
+        return texts, list(all_items.values()), list(all_cards.values())
 
     def read_shop_details(self, items, money):
         """只给**图鉴未收录**的商品点开右侧详情；catalog 已知商品直接当已缓存。
@@ -1107,10 +1212,17 @@ class WeekendHandlers:
             # 2026-10-27 事故：地图页有对白「告诉她公园的草坪是假的」「要去野餐」，
             # match_text 的包含匹配会命中长句，click_box 点到句子中间（图上什么都没发生），
             # 下一拍又判「都去过了」→ 返回死循环。
-            target = self.exact_text(texts, (place,))
-            if target is None:
+            display = labels.WEEKEND_PLACE_DISPLAY.get(place)
+            names = (place, display) if display else (place,)
+            target = None
+            for nm in names:
+                target = self.exact_text(texts, (nm,))
+                if target is not None:
+                    break
                 target = next((t for t in texts
-                               if place in t.name and len(t.name.strip()) <= 4), None)
+                               if nm in t.name and len(t.name.strip()) <= 4), None)
+                if target is not None:
+                    break
             if target:
                 # 不在这里记 visited：要等地点的内页 handler 真认到标题才登记，
                 # 否则「点了没打开」也会被当成去过（2026-10-26 公园没打开就被跳过）。

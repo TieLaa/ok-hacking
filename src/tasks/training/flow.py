@@ -544,6 +544,8 @@ class TrainingFlowMixin:
         self._shop_parse = None             # 最近一次商店卡片解析信息（完整性门禁）
         self._shop_incomplete_ticks = 0     # 商店卡片连续不完整拍数
         self._shop_detail_cache = None      # 未登记商品详情缓存（跨局清）
+        self._shop_frozen_names = set()     # 新版冻卡：今日跳过名单
+        self._winter_shop_scan_key = None   # 新版商店翻页扫描：按进店 key 只扫一次
         self._gacha_refresh_pending = False  # 扭蛋转运刷新：上一局刷过后是否还没重判
         self._arcade_wait_since = 0.0
         self._no_change = 0

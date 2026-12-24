@@ -208,5 +208,140 @@ class WinterReviewTest(unittest.TestCase):
         self.assertIsNone(winter_review.write_round_report(empty))
 
 
+class ShopNewUITest(unittest.TestCase):
+    """新版商店（2026-12-24）：原价+现价 + 冻卡提示 + 翻页扫描。"""
+
+    def test_price_pairs_split_original_and_current(self):
+        from src.tasks.training.parsers import TrainingParsersMixin
+        parse = TrainingParsersMixin._shop_parse_price
+        self.assertEqual(parse("3020"), 20)
+        self.assertEqual(parse("4030"), 30)
+        self.assertEqual(parse("6050"), 50)
+        self.assertEqual(parse("7060"), 60)
+        self.assertEqual(parse("60 50"), 50)
+        self.assertEqual(parse("10090"), 90)
+        self.assertEqual(parse("30"), 30)
+        self.assertEqual(parse("免费"), 0)
+        self.assertIsNone(parse("精力+60"))
+
+    def test_frozen_banner_detect(self):
+        from src.tasks.training.handlers.weekend import WeekendHandlers
+        texts = [Box(427, 428, 742, 41,
+                     name="该商品已冻结，将温度提升至-20°以上以解锁")]
+        self.assertIn("已冻结", WeekendHandlers.shop_frozen_banner(texts))
+        self.assertIsNone(WeekendHandlers.shop_frozen_banner(_boxs()))
+
+    def test_scan_shelf_pages_and_back_to_top(self):
+        from src.tasks.training.handlers.weekend import WeekendHandlers
+
+        class Fake(WeekendHandlers):
+            width, height = 1600, 900
+
+            def __init__(self):
+                self.state = 1            # 1=第一页 2=第二页
+
+            def _pages(self):
+                if self.state == 1:
+                    return {"cards": [{"name": "甲", "price": 30, "complete": True}],
+                            "items": [{"name": "甲", "price": 30}]}
+                return {"cards": [{"name": "乙", "price": 50, "complete": True}],
+                        "items": [{"name": "乙", "price": 50}]}
+
+            def shop_cards_parse(self, texts):
+                return self._pages()
+
+            def swipe(self, x1, y1, x2, y2, **kwargs):
+                self.state = 2 if y2 < y1 else 1      # 上滑→第二页 下滑→第一页
+
+            def next_frame(self):
+                pass
+
+            def _ocr_region(self, *a, **kw):
+                return [Box(0, 0, 10, 10, name="p2" if self.state == 2 else "p1")]
+
+        task = Fake()
+        top_texts, items, cards = task.scan_shop_shelf(
+            [Box(0, 0, 10, 10, name="p1")])
+        self.assertEqual([i["name"] for i in items], ["甲", "乙"])
+        self.assertEqual([c["name"] for c in cards], ["甲", "乙"])
+        self.assertEqual(top_texts[0].name, "p1")
+        self.assertEqual(task.state, 1)
+
+
+class WinterHandlerBranchTest(unittest.TestCase):
+    """雪原越冬新界面（2026-12-24 实拍）：迎战主按钮、建筑详情返回、赛事目标浮层。"""
+
+    class FakeEntry:
+        width, height = 1600, 900
+
+        def __init__(self, texts):
+            self.texts = texts
+            self.clicks, self.box_clicks, self.logs = [], [], []
+
+        def match_text(self, texts, names):
+            names = (names,) if isinstance(names, str) else tuple(names)
+            return next((t for t in texts
+                         if any(n in t.name for n in names)), None)
+
+        def exact_text(self, texts, names):
+            names = (names,) if isinstance(names, str) else tuple(names)
+            return next((t for t in texts if t.name.strip() in names), None)
+
+        def log_info(self, message, **kwargs):
+            self.logs.append(message)
+
+        def click(self, x, y, after_sleep=0):
+            self.clicks.append((x, y))
+
+        def click_box(self, box, after_sleep=0):
+            self.box_clicks.append(box.name.strip())
+
+    def _entry_task(self, texts):
+        from src.tasks.training.handlers.entry import EntryHandlers
+        task = self.FakeEntry(texts)
+        task.handle_story_arrow = EntryHandlers.handle_story_arrow.__get__(task)
+        return task
+
+    def test_building_detail_exits_top_left(self):
+        from unittest import mock
+        from src.tasks.training import page_signatures
+        task = self._entry_task([Box(128, 31, 143, 43, name="建筑详情"),
+                                 Box(1010, 727, 324, 28, name="更多能力将在大师模式解锁")])
+        with mock.patch.object(page_signatures, "page_is_other", return_value=False):
+            self.assertTrue(task.handle_story_arrow(task.texts))
+        self.assertEqual(task.clicks, [(int(1600 * 0.028), int(900 * 0.053))])
+        self.assertEqual(task.box_clicks, [])
+
+    def test_event_target_overlay_closes_x(self):
+        from unittest import mock
+        from src.tasks.training import page_signatures
+        task = self._entry_task([Box(76, 81, 141, 43, name="当前目标"),
+                                 Box(1465, 81, 49, 46, name="X"),
+                                 Box(1077, 302, 116, 36, name="对手情况")])
+        with mock.patch.object(page_signatures, "page_is_other", return_value=False):
+            self.assertTrue(task.handle_story_arrow(task.texts))
+        self.assertEqual(task.box_clicks, ["X"])
+
+    def test_hub_yingzhan_clicks_button_box(self):
+        from src.tasks.training.handlers.training import TrainingHandlers
+
+        class FakeHub(self.FakeEntry):
+            HUB_SETTLE_TICKS = 0
+
+            def __init__(self, texts):
+                super().__init__(texts)
+                self._training_hub_ticks = 0
+
+            def texts_in_region(self, texts, region_name):
+                return texts
+
+            def snapshot_lounge_once(self, texts, flag):
+                pass
+
+        task = FakeHub([Box(1321, 739, 180, 106, name="迎战")])
+        self.assertTrue(TrainingHandlers.handle_training_hub(task, task.texts))
+        self.assertEqual(task.box_clicks, ["迎战"])
+
+
 if __name__ == "__main__":
     unittest.main()

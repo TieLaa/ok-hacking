@@ -204,12 +204,19 @@ class TrainingHandlers:
         剩下 3 天没更新）。头一拍只等不拍不点，躲开整页淡入时的半截数字。
         """
         action = self.texts_in_region(texts, "main_action")
-        if self.match_text(action, ("VS", "比赛", "训练")) is None:
+        butt = self.match_text(action, ("VS", "比赛", "训练", "迎战"))
+        if butt is None:
             return False
         self._training_hub_ticks = getattr(self, "_training_hub_ticks", 0) + 1
         if self._training_hub_ticks <= self.HUB_SETTLE_TICKS:
             return True
         self.snapshot_lounge_once(texts, "_training_hub_snapshot_done")
+        # 雪原越冬（2026-12-24 实拍）：周日/暴风雪日右下角是黄色「迎战」按钮，
+        # 不是「训练/VS」；按文字框点，避免随机点主按钮区域落空。
+        if butt.name.strip() == "迎战":
+            self.click_box(butt, after_sleep=0.8)
+            self.log_info("雪原休息室：点「迎战」")
+            return True
         self.click_main_action(after_sleep=0.5)
         return True
 

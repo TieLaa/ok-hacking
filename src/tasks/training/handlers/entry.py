@@ -96,6 +96,29 @@ class EntryHandlers:
         if page_signatures.page_is_other(self, texts, "story_arrow"):
             return False
 
+        # 雪原休息室「建筑详情」页（2026-12-24 实拍：误点球场/餐车/营舍进去）：
+        # 底部长文会被当成台词连点，其实左上角返回；不要点底部的升级按钮。
+        if self.match_text(texts, "建筑详情") is not None:
+            self.click(int(self.width * 0.028), int(self.height * 0.053), after_sleep=0.6)
+            self.log_info("建筑详情页：点左上角返回")
+            return True
+
+        if (self.match_text(texts, "暴风雪预警") is not None
+                and self.match_text(texts, "迎战") is not None):
+            target = self.exact_text(texts, ("迎战",)) or self.match_text(texts, "迎战")
+            self.click_box(target, after_sleep=0.6)
+            self.log_info("暴风雪预警：点「迎战」")
+            return True
+
+        # 新版赛事目标浮层（2026-12-24 实拍：当前目标 / 对手情况 / 目标达成奖励）：
+        # 右上角 X 关闭即可，底层是结算/剧情页；不关会被误判成剧情页点空白。
+        if self.match_text(texts, "当前目标") is not None:
+            close = self.exact_text(texts, ("X", "×")) or self.match_text(texts, "对手情况")
+            if close is not None and close.name.strip() in ("X", "×"):
+                self.click_box(close, after_sleep=0.5)
+                self.log_info("赛事目标浮层：点 X 关闭")
+                return True
+
         # 训练事件 / 只有 ▼ 的剧情页（实机 2026-10-26）：右下角白色 ▼ 是最可靠的信号。
         # 这类页面没有长台词，旧判据认不出来，会一直卡在「没见过」。
         # 竖向三选一（如「更衣室加设空衣柜 / JellyRabbit毛绒玩具 / 了解千圣的想法」）
@@ -106,7 +129,7 @@ class EntryHandlers:
         # （用户看到「3选1选了第2个、恢复30精力」就是这个盲点，三局全中）。
         # 现在找到了选项组就直接点第一个，不再隔空点▼。
         vchoices = self._vertical_choice(texts)
-        if (self.match_text(texts, ("训练事件", "球星卡生效")) is not None
+        if (self.match_text(texts, ("训练事件", "球星卡生效", "度过暴风雪")) is not None
                 or self.has_story_arrow()
                 or vchoices is not None):
             if vchoices is not None and not self.has_story_arrow():

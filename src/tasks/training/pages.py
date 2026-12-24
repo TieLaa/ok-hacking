@@ -359,7 +359,7 @@ def _is_training_hub(task, texts):
     按钮上的彩框只是「里面有彩框科目」，不参与识别。
     """
     action = task.texts_in_region(texts, "main_action")
-    if task.match_text(action, ("VS", "比赛", "训练")) is not None:
+    if task.match_text(action, ("VS", "比赛", "训练", "迎战")) is not None:
         return True
     top = task.texts_in_region(texts, "extra_train")
     return task.exact_text(top, ("训练",)) is not None

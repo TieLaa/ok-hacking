@@ -14,7 +14,7 @@ import re
 PARK_GO = re.compile(r"^前往(划船|野餐|散步)")
 
 # 餐厅：当服务员 / 桌游GM
-RESTAURANT_GO = re.compile(r"^前往(当服务员|桌游GM)")
+RESTAURANT_GO = re.compile(r"^前往(当服务员|桌游GM|食堂帮厨|渔获搬运)")
 
 # 游戏厅 / 商店 / 步行街：直接进地点
 ARCADE_GO = re.compile(r"^前往游戏厅")

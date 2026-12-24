@@ -736,18 +736,49 @@ class TrainingParsersMixin:
         return out
 
     @staticmethod
-    def _shop_parse_price(text):
+    def _shop_split_price_digits(token):
+        """把卡面上的原价+现价拆开（2026-12-24 新版商店）。
+
+        新版卡面同时显示原价（划线）和现价，OCR 常粘成一个数字：
+        「3020」= 30/20、「6050」= 60/50、「10090」= 100/90。拆出来按
+        左→右顺序返回 [原价, 现价]；拆不成（单价格）返回 [价格]。
+        """
+        token = str(token or "").strip()
+        if not token or not token.isdecimal():
+            return []
+        n = len(token)
+        pairs = []
+        if n == 4:
+            pairs = [2]
+        elif n == 5:
+            pairs = [3, 2]
+        elif n == 6:
+            pairs = [3]
+        for cut in pairs:
+            a, b = int(token[:cut]), int(token[cut:])
+            if 1 <= a <= 999 and 1 <= b <= 999 and b <= a:
+                return [a, b]
+        value = int(token)
+        return [value] if 0 <= value <= 9999 else []
+
+    @classmethod
+    def _shop_price_values(cls, text):
+        """商品价格框文字 → 数字列表（多个 = 原价在前、现价在后）。"""
         s = (text or "").strip()
         if s in ("免费", "免费！", "免费!"):
-            return 0
-        cleaned = labels.norm_digits(s)
-        if cleaned is None:
-            return None
-        try:
-            value = int(cleaned)
-        except (TypeError, ValueError):
-            return None
-        return value if 0 <= value <= 9999 else None
+            return [0]
+        for circ, digit in labels.CIRCLED_DIGITS.items():
+            s = s.replace(circ, digit)
+        s = "".join(s.split())
+        if not s or not s.isdecimal():
+            return []
+        return cls._shop_split_price_digits(s)
+
+    @classmethod
+    def _shop_parse_price(cls, text):
+        """价格框 → 当前售价；多价格取最后一个（现价）。"""
+        values = cls._shop_price_values(text)
+        return values[-1] if values else None
 
     def _shop_box_role(self, text):
         s = (text or "").strip()
@@ -755,7 +786,7 @@ class TrainingParsersMixin:
             return "sold"
         if "剩余" in s:
             return "stock"
-        if self._shop_parse_price(s) is not None:
+        if self._shop_price_values(s):
             return "price"
         if s in ("+", "++", "＋", "＋＋"):
             return "suffix"
@@ -819,8 +850,13 @@ class TrainingParsersMixin:
             stock_box = min(stock_boxes, key=lambda t: t.y)
             other_boxes.extend(t for t in stock_boxes if t is not stock_box)
         if price_boxes:
+            # 新版卡面：原价（划线）+ 现价共两个价格框（如 40 / 30），或 OCR 粘成一个；
+            # 按 x 从左到右收集，取最后一个数字 = 现价。
+            ordered_prices = sorted(price_boxes, key=lambda t: (t.x + t.width / 2, t.y))
             price_box = max(price_boxes, key=lambda t: t.y)
             other_boxes.extend(t for t in price_boxes if t is not price_box)
+        else:
+            ordered_prices = []
         if name_candidates:
             name_box = min(name_candidates, key=lambda t: t.y)
             other_boxes.extend(t for t in name_candidates if t is not name_box)
@@ -841,7 +877,11 @@ class TrainingParsersMixin:
         elif suffix_boxes:
             other_boxes.extend(suffix_boxes)
 
-        price = self._shop_parse_price(price_box.name) if price_box is not None else None
+        price_values = []
+        for pb in ordered_prices:
+            price_values.extend(self._shop_price_values(pb.name))
+        price = price_values[-1] if price_values else None
+        orig_price = price_values[-2] if len(price_values) >= 2 else None
         price_backfilled = False
         if price is None and name and sold_box is None:
             base = name.rstrip("+＋ ")
@@ -881,6 +921,7 @@ class TrainingParsersMixin:
             "rect": [rx, ry, rw, rh],
             "name": name,
             "price": price,
+            "orig_price": orig_price,
             "quality": quality,
             "hue": hue,
             "sat": sat,
@@ -897,12 +938,80 @@ class TrainingParsersMixin:
             "other_boxes": other_boxes,
         }
 
+    # 不属于商品名的界面/活动文字（网格补洞时不能当成卡片名依据）
+    SHOP_NON_ITEM_WORDS = ("时间", "商店", "补给", "剩余", "售罄", "售磬", "折扣",
+                           "欢迎", "赠品", "福利", "神秘", "补货", "能力详情")
+
+    def _shop_fill_grid_rects(self, rects, texts):
+        """新版商店（2026-12-24）：高亮/遮挡卡片可能检不出外框，按网格+OCR 名字补回。"""
+        if not rects or not texts:
+            return rects
+        width, height = self.width, self.height
+        widths = sorted(r[2] for r in rects)
+        heights = sorted(r[3] for r in rects)
+        w = int(widths[len(widths) // 2])
+        h = int(heights[len(heights) // 2])
+        xs = sorted({r[0] for r in rects})
+        ys = sorted({r[1] for r in rects})
+        step_x = (int((xs[-1] - xs[0]) / max(1, len(xs) - 1))
+                  if len(xs) >= 2 else w + 20)
+        step_y = (int((ys[-1] - ys[0]) / max(1, len(ys) - 1))
+                  if len(ys) >= 2 else h + 8)
+        cand_x = list(xs)
+        x = xs[0] - step_x
+        while x >= int(width * 0.10) - 10:
+            cand_x.insert(0, x)
+            x -= step_x
+        x = xs[-1] + step_x
+        while x + w <= int(width * 0.62) + 10:
+            cand_x.append(x)
+            x += step_x
+        cand_y = list(ys)
+        y = ys[0] - step_y
+        if y >= int(height * 0.18) - 10:
+            cand_y.insert(0, y)
+        y = ys[-1] + step_y
+        if y + h <= int(height * 0.88):
+            cand_y.append(y)
+
+        def inside(t, rect):
+            cx, cy = t.x + t.width / 2, t.y + t.height / 2
+            return rect[0] <= cx <= rect[0] + rect[2] and rect[1] <= cy <= rect[1] + rect[3]
+
+        names = []
+        for t in texts:
+            s = (t.name or "").strip()
+            if not (2 <= len(s) <= 12 and self._shop_has_cjk(s)):
+                continue
+            if any(w0 in s for w0 in self.SHOP_NON_ITEM_WORDS):
+                continue
+            if any(w0 in s for w0 in labels.SHOP_BANNER_TEXTS):
+                continue
+            if any(inside(t, r) for r in rects):
+                continue
+            names.append(t)
+        out = list(rects)
+        for cy in cand_y:
+            for cx in cand_x:
+                if cy + h > int(height * 0.88) or cx + w > int(width * 0.66):
+                    continue
+                cand = (cx, cy, w, h)
+                if any(max(0, min(cx + w, r[0] + r[2]) - max(cx, r[0]))
+                       * max(0, min(cy + h, r[1] + r[3]) - max(cy, r[1]))
+                       / max(1, min(w * h, r[2] * r[3])) > 0.5 for r in out):
+                    continue
+                if any(inside(t, cand) for t in names):
+                    out.append(cand)
+        return out
+
     def shop_cards_parse(self, texts):
         """整帧 OCR → 卡片归属结果（items 给购买，complete 给完整性门禁）。"""
         frame = getattr(self, "frame", None)
         has_frame = bool(frame is not None and getattr(frame, "shape", None)
                          is not None and np.any(frame))
         rects = self.shop_card_rects() if has_frame else []
+        if rects:
+            rects = self._shop_fill_grid_rects(rects, texts)
         if not rects:
             # 无卡片（黑帧测试夹具 / 检测失败）：由 read_shop_items 走旧文本兜底。
             # 有真实画面但没找到卡片时标不完整，交给 handler 等下一拍。
