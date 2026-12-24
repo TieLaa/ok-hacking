@@ -7667,18 +7667,12 @@ class StylePlanRules(unittest.TestCase):
             base, mates=1, after=after, fail=fail)
         return task
 
-    def test_high_fail_high_after_continues(self):
-        """2026-12-12 用户口径：失败率超限/未知但训练后精力 >50 → 继续训练。
-
-        昨晚第7周星期二 129 精力、运控药丸读成 ? 就白休一天；高精力下失败率
-        超限多半是识别抖动，只要「剩余精力」这个条件不一起失效就继续。
-        """
+    def test_high_fail_high_after_still_rests(self):
+        """2026-12-24 用户口径：失败率仍超限休息（不再按训练后精力高放行）。"""
         task = self._fail_after_task(60)
         self.assertTrue(task.handle_subject_select(task._texts))
-        self.assertFalse(task._force_rest)
-        self.assertTrue(any("按高精力继续训练" in m for m in task.logs),
-                        task.logs)
-        self.assertEqual(task.actions[-1], ("button", "decide"))
+        self.assertTrue(task._force_rest)
+        self.assertTrue(any("超过上限 1%" in m for m in task.logs), task.logs)
 
     def test_high_fail_low_after_still_rests(self):
         """训练后精力 ≤50 时仍按老规则休息（两个条件不能只靠精力兜底）。"""

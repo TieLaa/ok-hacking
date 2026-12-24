@@ -817,6 +817,7 @@ class TrainingParsersMixin:
         stock_boxes = []
         sold_boxes = []
         name_candidates = []
+        restocked = False
 
         for t in inside:
             rel_y = ((t.y + t.height / 2) - ry) / max(rh, 1)
@@ -835,7 +836,11 @@ class TrainingParsersMixin:
                     other_boxes.append(t)
             else:
                 s = (t.name or "").strip()
-                if (rel_y <= 0.45 and 2 <= len(s) <= 12
+                if "补给" in s:
+                    # 丰收盛典补货：卡名后面冒出「补给」两字，不能当商品名
+                    restocked = True
+                    other_boxes.append(t)
+                elif (rel_y <= 0.45 and 2 <= len(s) <= 12
                         and self._shop_has_cjk(s)
                         and not any(k in s for k in labels.SHOP_BANNER_TEXTS)
                         and "时间" not in s and "商店" not in s):
@@ -862,6 +867,9 @@ class TrainingParsersMixin:
             other_boxes.extend(t for t in name_candidates if t is not name_box)
 
         name = name_box.name.strip() if name_box is not None else None
+        if name is not None and "补给" in name:
+            restocked = True
+            name = name.replace("补给", "").strip()
         if name_box is not None and suffix_boxes:
             same_line = [
                 t for t in suffix_boxes
@@ -931,6 +939,7 @@ class TrainingParsersMixin:
             "x": x,
             "y": y,
             "price_backfilled": price_backfilled,
+            "restocked": bool(restocked),
             "name_box": name_box,
             "price_box": price_box,
             "stock_box": stock_box,
@@ -1072,6 +1081,7 @@ class TrainingParsersMixin:
                     "y": c["y"],
                     "sold_out": False,
                     "stock": c["stock"],
+                    "restocked": c.get("restocked", False),
                 })
         return {
             "legacy": False,
@@ -1944,6 +1954,57 @@ class TrainingParsersMixin:
         有 `subject` 时只认手框药丸/数字缝，读不到返回 None（调用方按休息处理）；
         没传 `subject` 时才用整页找标签那套。
         """
+        # 雪原越冬（2026-12-24）：新 UI 的失败率药丸跟着选中科目走，
+        # 但整帧 OCR 常直接读到「失败率23%」或「失败率」+「0%」两个框，
+        # 不再依赖旧版 1463x823 的 fail_boxes 手框。
+        if self.is_winter_subject_page(texts):
+            for t in texts or []:
+                s = (t.name or "").replace(" ", "")
+                if "败率" not in s:
+                    continue
+                m = re.search(r"(\d{1,3})\s*[%％]", s)
+                if m and int(m.group(1)) <= 100:
+                    return int(m.group(1))
+                cy = t.y + t.height / 2
+                cands = []
+                for u in texts or []:
+                    if abs((u.y + u.height / 2) - cy) > self.height * 0.06:
+                        continue
+                    if u.x + u.width / 2 < t.x:
+                        continue
+                    m2 = re.search(r"(\d{1,3})\s*[%％]", (u.name or "").replace(" ", ""))
+                    if m2 and int(m2.group(1)) <= 100:
+                        cands.append((u.x, int(m2.group(1))))
+                if cands:
+                    return min(cands)[1]
+                # 数字被遮/漏读（#14 实拍只有「失败率」+「%」）：裁药丸放大重读
+                frame = getattr(self, "frame", None)
+                if frame is not None and getattr(frame, "any", lambda: True)():
+                    h, w = frame.shape[:2]
+                    cy = t.y + t.height / 2
+                    pct = next((u for u in texts or []
+                                if ("%" in (u.name or "") or "％" in (u.name or ""))
+                                and abs((u.y + u.height / 2) - cy)
+                                <= self.height * 0.06 and u.x >= t.x), None)
+                    x1 = max(0, int(t.x + t.width * 0.85))
+                    right = (pct.x + pct.width) if pct is not None \
+                        else (t.x + t.width + w * 0.08)
+                    x2 = min(w, int(right + w * 0.015))
+                    ya = max(0, int(cy - h * 0.045))
+                    yb = min(h, int(cy + h * 0.045))
+                    crop = frame[ya:yb, x1:x2]
+                    if crop.size:
+                        big = cv2.resize(crop, None, fx=4, fy=4,
+                                         interpolation=cv2.INTER_CUBIC)
+                        try:
+                            again = self.ocr(frame=big) or []
+                        except Exception:                  # noqa: BLE001
+                            again = []
+                        joined = "".join((b.name or "") for b in again).replace(" ", "")
+                        m3 = re.search(r"(\d{1,3})\s*[%％]", joined)
+                        if m3 and int(m3.group(1)) <= 100:
+                            return int(m3.group(1))
+            return None
         if subject:
             box = self.fail_boxes().get(subject)
             frame = self.frame
@@ -2581,6 +2642,15 @@ class TrainingParsersMixin:
         # 2026-12-10：徽章比横幅更慢，主 0 时由 `read_panel_gains_settled` 换帧重读。
         self.next_frame()
         texts = self._ocr_region()
+        if self.is_winter_subject_page(texts):
+            self.log_debug(f"场上角色名：{self.scene_names(texts)}")
+            self.dump_subject_frame(name, texts)
+            preview = self.analyze_preview(texts, subject=name)
+            preview["after"] = self.preview_stamina(texts)
+            preview["fail"] = self.read_fail_rate(texts, subject=name)
+            preview.update(self.analyze_winter_subject(texts, name))
+            self.dump_panel_crop(name)
+            return preview
         # 2026-12-12：六维文本从整帧 OCR 里取，不再单独裁一块 `attr_gains`
         # 重跑一次（省 1 次 OCR）；主增量为 0 时仍由 settled 换帧重读区域。
         gains = self.read_panel_gains_settled(name, texts=texts)
@@ -2748,6 +2818,9 @@ class TrainingParsersMixin:
         for wrong, right in STYLE_ALIASES.items():
             if wrong in s:
                 s = s.replace(wrong, right)
+        # 2026-12-24 雪原越冬：小灯是队友位（人数+1，无 +22，额外给建材）
+        if "小灯" in s:
+            return "小灯"
         if any(m in s for m in labels.MANAGER_TEXTS):
             return "球队经理"
         if s in {"失败率", "决定", "训练", "休息", "比赛", "商店", "出行", "跳过"}:
@@ -3259,6 +3332,227 @@ class TrainingParsersMixin:
         # 连续两拍一致」，见 `probe_subject`。
         return main, sub
 
+    # ---------- 雪原越冬（winter）选科页面 ----------
+    WINTER_BUILDINGS = ("球场", "餐车", "营舍")
+    WINTER_ICON_BUILDING = {"green": "球场", "yellow": "餐车", "purple": "营舍"}
+
+    def is_winter_subject_page(self, texts):
+        """雪原越冬科目页：左侧三座建筑（球场/餐车/营舍）+ 失败率。"""
+        joined = " ".join((t.name or "").replace(" ", "") for t in (texts or []))
+        return (all(b in joined for b in self.WINTER_BUILDINGS)
+                and "失败率" in joined and "Lv" in joined)
+
+    def read_winter_buildings(self, texts):
+        """读左侧三座建筑：`{建筑: {lv, cur, need, material}}`。
+
+        material = 本次选中科目给该建筑的全部 `+N` 之和（含小灯额外帮助）。
+        """
+        out = {b: {"lv": None, "cur": None, "need": None, "material": 0}
+               for b in self.WINTER_BUILDINGS}
+        h, w = self.height, self.width
+        left = [t for t in (texts or [])
+                if (t.x + t.width / 2) < w * 0.30
+                and h * 0.20 < (t.y + t.height / 2) < h * 0.72]
+        anchors = []
+        for b in self.WINTER_BUILDINGS:
+            cands = [t for t in left if b in (t.name or "").replace(" ", "")]
+            if not cands:
+                continue
+            box = min(cands, key=lambda t: (
+                0 if "Lv" in (t.name or "") else 1, t.x, t.y))
+            anchors.append((b, box))
+        anchors.sort(key=lambda p: p[1].y)
+        for i, (b, box) in enumerate(anchors):
+            yc = box.y + box.height / 2
+            y_next = anchors[i + 1][1].y if i + 1 < len(anchors) else yc + h * 0.12
+            band = [t for t in left
+                    if yc - h * 0.04 <= (t.y + t.height / 2) < y_next - h * 0.005]
+            joined = " ".join(t.name or "" for t in sorted(band, key=lambda t: (t.y, t.x)))
+            m = re.search(r"Lv\.?\s*(\d+)", joined, re.I)
+            if m:
+                out[b]["lv"] = int(m.group(1))
+            m = re.search(r"(\d+)\s*/\s*(\d+)", joined)
+            if m:
+                out[b]["cur"] = int(m.group(1))
+                out[b]["need"] = int(m.group(2))
+            out[b]["material"] = sum(
+                int(x) for x in re.findall(r"\+\s*(\d{1,3})", joined))
+        return out
+
+    def read_winter_icons(self, texts):
+        """科目卡右上角彩色小人：返回 `{科目: {color, building, x, y}}`。"""
+        frame = getattr(self, "frame", None)
+        if frame is None or not getattr(frame, "any", lambda: True)():
+            return {}
+        h, w = frame.shape[:2]
+        x0, x1 = int(w * 0.72), w
+        y0, y1 = int(h * 0.08), int(h * 0.90)
+        roi = frame[y0:y1, x0:x1]
+        if roi.size == 0:
+            return {}
+        hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
+        H, S, V = hsv[:, :, 0], hsv[:, :, 1], hsv[:, :, 2]
+        masks = {
+            "green": (H >= 35) & (H <= 90) & (S > 70) & (V > 80),
+            "yellow": (H >= 10) & (H < 35) & (S > 70) & (V > 80),
+            "purple": (H >= 122) & (H <= 170) & (S > 70) & (V > 80),
+        }
+        icons = []
+        lo, hi = int(30 * h / 900), int(50 * h / 900)
+        for color, mask in masks.items():
+            n, _lab, st, ce = cv2.connectedComponentsWithStats(
+                mask.astype(np.uint8), 8)
+            for i in range(1, n):
+                x, y, ww, hh, area = st[i]
+                if not (lo <= ww <= hi and lo <= hh <= hi and area >= 300):
+                    continue
+                icons.append((float(ce[i][0]) + x0, float(ce[i][1]) + y0, color))
+        if not icons:
+            return {}
+        out = {}
+        for name, box in self.subjects_from_texts(texts).items():
+            cy = box.y + box.height / 2
+            best = None
+            for ix, iy, color in icons:
+                dy = abs((cy - iy) - 40 * h / 900.0)
+                if dy > 26 * h / 900.0:
+                    continue
+                dx = abs(ix - (box.x + box.width / 2))
+                if best is None or (dx, dy) < best[0]:
+                    best = ((dx, dy), color, ix, iy)
+            if best is not None:
+                _, color, ix, iy = best
+                out[name] = {"color": color,
+                             "building": self.WINTER_ICON_BUILDING[color],
+                             "x": ix, "y": iy}
+        return out
+
+    def _read_winter_row_gains(self, attr, ycenter):
+        """裁一行属性（数值 + 绿 +N + 红 -N）放大 OCR，返回 (plus, minus)。"""
+        frame = getattr(self, "frame", None)
+        if frame is None or not getattr(frame, "any", lambda: True)():
+            return 0, 0
+        h, w = frame.shape[:2]
+        if attr in ("投射", "弹跳", "运控"):
+            x1, x2 = 0.155, 0.385
+        else:
+            x1, x2 = 0.455, 0.685
+        ya = max(0, int(ycenter - h * 0.042))
+        yb = min(h, int(ycenter + h * 0.045))
+        crop = frame[ya:yb, int(w * x1):int(w * x2)]
+        if crop.size == 0:
+            return 0, 0
+        big = cv2.resize(crop, None, fx=3, fy=3, interpolation=cv2.INTER_CUBIC)
+        try:
+            boxes = self.ocr(frame=big) or []
+        except Exception:                                  # noqa: BLE001
+            return 0, 0
+        text = " ".join((b.name or "") for b in boxes)
+        plus = 0
+        for m in re.finditer(r"(?<![A-Za-z])\+\s*(\d{1,3})", text):
+            v = int(m.group(1))
+            if 1 <= v <= PANEL_GAIN_MAX:
+                plus = max(plus, v)
+        minus = 0
+        for m in re.finditer(r"[-−]\s*(\d{1,3})", text):
+            v = int(m.group(1))
+            if 1 <= v <= PANEL_GAIN_MAX:
+                minus = max(minus, v)
+        return plus, minus
+
+    def read_winter_panel(self, texts):
+        """雪原底部六维面板：`{属性: {plus, minus, net}}`。
+
+        绿色 `+N` 是基础增益，红色 `-N` 是温度修正；净收益 = plus - minus。
+        """
+        h, w = self.height, self.width
+        panel = [t for t in (texts or [])
+                 if h * 0.68 <= (t.y + t.height / 2) <= h * 0.99
+                 and (t.x + t.width / 2) < w * 0.68]
+        out = {n: {"plus": 0, "minus": 0, "net": 0}
+               for n in labels.TRAINING_SUBJECTS}
+        name_boxes = []
+        direct = {}
+        for t in panel:
+            s = (t.name or "").strip().replace(" ", "")
+            owner = None
+            for n in labels.TRAINING_SUBJECTS:
+                if s == n or s.startswith(n):
+                    owner = n
+                    break
+            if owner:
+                direct[id(t)] = owner
+                name_boxes.append((owner, t))
+        for t in panel:
+            attr = direct.get(id(t)) or self.panel_attr_of(t, name_boxes) \
+                or self.panel_cell(t)
+            if attr is None:
+                continue
+            s = (t.name or "").replace(" ", "")
+            for m in re.finditer(r"(?<![A-Za-z])\+\s*(\d{1,3})", s):
+                v = int(m.group(1))
+                if 1 <= v <= PANEL_GAIN_MAX:
+                    out[attr]["plus"] = max(out[attr]["plus"], v)
+            for m in re.finditer(r"-\s*(\d{1,3})", s):
+                v = int(m.group(1))
+                if 1 <= v <= PANEL_GAIN_MAX:
+                    out[attr]["minus"] = max(out[attr]["minus"], v)
+        boxes_by_attr = {}
+        for attr, t in name_boxes:
+            boxes_by_attr.setdefault(attr, t)
+        rows_y = {"投射": 0.795, "体能": 0.795, "弹跳": 0.872,
+                  "防守": 0.872, "运控": 0.941, "意识": 0.941}
+        for attr, row in out.items():
+            if row["plus"] or row["minus"]:
+                nb = boxes_by_attr.get(attr)
+                yc = (nb.y + nb.height / 2) if nb is not None \
+                    else rows_y[attr] * h
+                plus, minus = self._read_winter_row_gains(attr, yc)
+                if plus:
+                    row["plus"] = plus
+                if minus:
+                    row["minus"] = minus
+            row["net"] = row["plus"] - row["minus"]
+        return out
+
+    def read_winter_temperature(self, texts):
+        """读左侧温度计：`{value, label}`（label = 极寒/严寒/寒冷）。"""
+        value = label = None
+        for t in texts or []:
+            s = (t.name or "").replace(" ", "")
+            cx = (t.x + t.width / 2) / max(self.width, 1)
+            if cx > 0.35:
+                continue
+            if s in ("极寒", "严寒", "寒冷"):
+                label = s
+            m = re.search(r"(-?\d{1,2})\s*°?\s*[℃C]", s)
+            if m and value is None:
+                value = int(m.group(1))
+        if value is not None and label in ("极寒", "严寒", "寒冷") and value > 0:
+            value = -value                 # OCR 常吃掉负号
+        return {"value": value, "label": label}
+
+    def analyze_winter_subject(self, texts, subject):
+        """把新赛季科目页的建材/属性/小人读成预览补充字段。"""
+        buildings = self.read_winter_buildings(texts)
+        panel = self.read_winter_panel(texts)
+        icons = self.read_winter_icons(texts)
+        materials = {b: info["material"] for b, info in buildings.items()
+                     if info["material"]}
+        gains = [row for row in panel.values() if row["plus"] > 0]
+        attr_net = sum(row["net"] for row in gains)
+        main_net = (panel.get(subject) or {}).get("net", 0)
+        return {
+            "winter": True,
+            "winter_buildings": buildings,
+            "winter_materials": materials,
+            "winter_panel": panel,
+            "winter_icons": icons,
+            "winter_attr_net": attr_net,
+            "winter_net_main": main_net,
+            "winter_net_sub": attr_net - main_net,
+        }
+
     def read_attribute_values(self, texts):
         """读底部六维面板的当前数值：`{属性名: 当前值}`，读不到的属性不出现。
 
@@ -3529,6 +3823,19 @@ class TrainingParsersMixin:
         self.log_debug(
             f"休息室快照：六维 {attrs}｜精力 {bar.get('stamina')}/{bar.get('stamina_max')}"
             f"｜零用钱 {bar.get('coin')}")
+        blds = self.read_winter_buildings(texts)
+        if any(info["lv"] is not None or info["material"] for info in blds.values()):
+            temp = self.read_winter_temperature(texts)
+            parts = []
+            for b in self.WINTER_BUILDINGS:
+                info = blds.get(b) or {}
+                prog = (f"{info.get('cur')}/{info.get('need')}"
+                        if info.get("cur") is not None else "?/?")
+                parts.append(f"{b}Lv.{info.get('lv') if info.get('lv') is not None else '?'}"
+                             f"({prog})")
+            self.log_info(
+                f"雪原休息室：温度 {temp.get('value')}℃（{temp.get('label') or '?'}）"
+                f"｜建筑 {'、'.join(parts)}")
         return attrs
 
     def read_equipment(self, texts):

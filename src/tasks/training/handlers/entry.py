@@ -32,6 +32,35 @@ class EntryHandlers:
         self.log_info("游戏标题页：点「点击进入」")
         return True
 
+    def handle_winter_static(self, texts):
+        """雪原越冬纯展示页：天气、营地说明、功能建筑详情（各有唯一出口）。"""
+        # 天气展示页（第 2 条实拍）：当前目标/当前温度/目标达成奖励，只有右上角 X
+        if (self.match_text(texts, "目标达成奖励") is not None
+                or (self.match_text(texts, "当前目标") is not None
+                    and self.match_text(texts, ("当前温度", "对手情况")) is not None)):
+            close = self.exact_text(texts, ("X", "×"))
+            if close is not None and close.x >= self.width * 0.60:
+                self.click_box(close, after_sleep=0.5)
+            else:
+                self.click(int(self.width * 0.931), int(self.height * 0.116),
+                           after_sleep=0.5)
+            self.log_info("天气展示页：点右上角 X")
+            return True
+        # 营地建筑说明弹窗：背景 OCR 也会读到「建筑详情」，必须先认这页；
+        # X 在弹窗右上角（实测约 0.777, 0.187），OCR 读不到它的字。
+        if self.match_text(texts, "营地建筑说明") is not None:
+            self.click(int(self.width * 0.777), int(self.height * 0.187),
+                       after_sleep=0.5)
+            self.log_info("营地建筑说明：点 X 关闭")
+            return True
+        # 功能建筑详情（球场/餐车/营舍）：纯展示，左上角返回
+        if self.match_text(texts, "建筑详情") is not None:
+            self.click(int(self.width * 0.028), int(self.height * 0.053),
+                       after_sleep=0.6)
+            self.log_info("功能建筑详情：点左上角返回")
+            return True
+        return False
+
     def handle_dialog_continue(self, texts):
         """剧情/提示：右上角有「跳过」就点，否则交给 handle_story_arrow 连点推进。
 
@@ -96,28 +125,13 @@ class EntryHandlers:
         if page_signatures.page_is_other(self, texts, "story_arrow"):
             return False
 
-        # 雪原休息室「建筑详情」页（2026-12-24 实拍：误点球场/餐车/营舍进去）：
-        # 底部长文会被当成台词连点，其实左上角返回；不要点底部的升级按钮。
-        if self.match_text(texts, "建筑详情") is not None:
-            self.click(int(self.width * 0.028), int(self.height * 0.053), after_sleep=0.6)
-            self.log_info("建筑详情页：点左上角返回")
-            return True
-
+        # 建筑详情/天气展示页/营地说明已在更早的 handle_winter_static 处理。
         if (self.match_text(texts, "暴风雪预警") is not None
                 and self.match_text(texts, "迎战") is not None):
             target = self.exact_text(texts, ("迎战",)) or self.match_text(texts, "迎战")
             self.click_box(target, after_sleep=0.6)
             self.log_info("暴风雪预警：点「迎战」")
             return True
-
-        # 新版赛事目标浮层（2026-12-24 实拍：当前目标 / 对手情况 / 目标达成奖励）：
-        # 右上角 X 关闭即可，底层是结算/剧情页；不关会被误判成剧情页点空白。
-        if self.match_text(texts, "当前目标") is not None:
-            close = self.exact_text(texts, ("X", "×")) or self.match_text(texts, "对手情况")
-            if close is not None and close.name.strip() in ("X", "×"):
-                self.click_box(close, after_sleep=0.5)
-                self.log_info("赛事目标浮层：点 X 关闭")
-                return True
 
         # 训练事件 / 只有 ▼ 的剧情页（实机 2026-10-26）：右下角白色 ▼ 是最可靠的信号。
         # 这类页面没有长台词，旧判据认不出来，会一直卡在「没见过」。

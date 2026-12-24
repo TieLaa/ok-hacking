@@ -406,9 +406,12 @@ class ShopDecisionBaseline(unittest.TestCase):
         # 只是名字兜底成属性、没详情也没登记的 → 仍不提前买（防误买新商品）。
         self.assertIsNone(self.pick(
             [item("赠品X", 50)], week=3, style="商店流"))
-        # 蓝卡属性仍不买（最后一天才放开蓝色）。
+        # 2026-12-24 用户口径：商店流不限制蓝色商品（钱花不完）
+        self.assertEqual(self.pick(
+            [item("投射秘籍", 60, "蓝")], week=3, style="商店流"), "投射秘籍")
+        # 白色仍不提前买
         self.assertIsNone(self.pick(
-            [item("投射秘籍", 60, "蓝")], week=3, style="商店流"))
+            [item("投射秘籍", 60, "白")], week=3, style="商店流"))
         # 最后一天（第 7 周周日）：蓝也买，属性照旧。
         self.assertEqual(self.pick(
             [item("投射秘籍", 60, "蓝")], week=7, day="日", style="商店流"),

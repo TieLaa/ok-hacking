@@ -231,43 +231,6 @@ class ShopNewUITest(unittest.TestCase):
         self.assertIn("已冻结", WeekendHandlers.shop_frozen_banner(texts))
         self.assertIsNone(WeekendHandlers.shop_frozen_banner(_boxs()))
 
-    def test_scan_shelf_pages_and_back_to_top(self):
-        from src.tasks.training.handlers.weekend import WeekendHandlers
-
-        class Fake(WeekendHandlers):
-            width, height = 1600, 900
-
-            def __init__(self):
-                self.state = 1            # 1=第一页 2=第二页
-
-            def _pages(self):
-                if self.state == 1:
-                    return {"cards": [{"name": "甲", "price": 30, "complete": True}],
-                            "items": [{"name": "甲", "price": 30}]}
-                return {"cards": [{"name": "乙", "price": 50, "complete": True}],
-                        "items": [{"name": "乙", "price": 50}]}
-
-            def shop_cards_parse(self, texts):
-                return self._pages()
-
-            def swipe(self, x1, y1, x2, y2, **kwargs):
-                self.state = 2 if y2 < y1 else 1      # 上滑→第二页 下滑→第一页
-
-            def next_frame(self):
-                pass
-
-            def _ocr_region(self, *a, **kw):
-                return [Box(0, 0, 10, 10, name="p2" if self.state == 2 else "p1")]
-
-        task = Fake()
-        top_texts, items, cards = task.scan_shop_shelf(
-            [Box(0, 0, 10, 10, name="p1")])
-        self.assertEqual([i["name"] for i in items], ["甲", "乙"])
-        self.assertEqual([c["name"] for c in cards], ["甲", "乙"])
-        self.assertEqual(top_texts[0].name, "p1")
-        self.assertEqual(task.state, 1)
-
-
 class WinterHandlerBranchTest(unittest.TestCase):
     """雪原越冬新界面（2026-12-24 实拍）：迎战主按钮、建筑详情返回、赛事目标浮层。"""
 
@@ -300,27 +263,39 @@ class WinterHandlerBranchTest(unittest.TestCase):
         from src.tasks.training.handlers.entry import EntryHandlers
         task = self.FakeEntry(texts)
         task.handle_story_arrow = EntryHandlers.handle_story_arrow.__get__(task)
+        task.handle_winter_static = EntryHandlers.handle_winter_static.__get__(task)
         return task
 
     def test_building_detail_exits_top_left(self):
-        from unittest import mock
-        from src.tasks.training import page_signatures
         task = self._entry_task([Box(128, 31, 143, 43, name="建筑详情"),
                                  Box(1010, 727, 324, 28, name="更多能力将在大师模式解锁")])
-        with mock.patch.object(page_signatures, "page_is_other", return_value=False):
-            self.assertTrue(task.handle_story_arrow(task.texts))
+        self.assertTrue(task.handle_winter_static(task.texts))
         self.assertEqual(task.clicks, [(int(1600 * 0.028), int(900 * 0.053))])
         self.assertEqual(task.box_clicks, [])
 
     def test_event_target_overlay_closes_x(self):
-        from unittest import mock
-        from src.tasks.training import page_signatures
         task = self._entry_task([Box(76, 81, 141, 43, name="当前目标"),
                                  Box(1465, 81, 49, 46, name="X"),
                                  Box(1077, 302, 116, 36, name="对手情况")])
-        with mock.patch.object(page_signatures, "page_is_other", return_value=False):
-            self.assertTrue(task.handle_story_arrow(task.texts))
+        self.assertTrue(task.handle_winter_static(task.texts))
         self.assertEqual(task.box_clicks, ["X"])
+
+    def test_weather_and_camp_use_own_close_points(self):
+        task = self._entry_task([Box(605, 367, 189, 56, name="当前温度"),
+                                 Box(76, 81, 141, 43, name="当前目标"),
+                                 Box(450, 700, 150, 35, name="目标达成奖励")])
+        self.assertTrue(task.handle_winter_static(task.texts))
+        self.assertEqual(task.clicks, [(1489, 104)])
+        task = self._entry_task([Box(335, 142, 207, 44, name="营地建筑说明"),
+                                 Box(129, 33, 140, 39, name="建筑详情")])
+        self.assertTrue(task.handle_winter_static(task.texts))
+        self.assertEqual(task.clicks, [(1243, 168)])
+
+    def test_camp_modal_wins_over_background_building_detail(self):
+        task = self._entry_task([Box(335, 142, 207, 44, name="营地建筑说明"),
+                                 Box(129, 33, 140, 39, name="建筑详情")])
+        self.assertTrue(task.handle_winter_static(task.texts))
+        self.assertEqual(task.clicks, [(1243, 168)])
 
     def test_hub_yingzhan_clicks_button_box(self):
         from src.tasks.training.handlers.training import TrainingHandlers
@@ -341,6 +316,84 @@ class WinterHandlerBranchTest(unittest.TestCase):
         task = FakeHub([Box(1321, 739, 180, 106, name="迎战")])
         self.assertTrue(TrainingHandlers.handle_training_hub(task, task.texts))
         self.assertEqual(task.box_clicks, ["迎战"])
+
+
+class WinterSubjectScoringTest(unittest.TestCase):
+    """雪原越冬：流派建材加权 × 属性净收益 × 人数倍率（无 +22）。"""
+
+    def test_weighted_material_and_net_attribute_formula(self):
+        from src.tasks.training.scoring import TrainingScoringMixin as S
+        # #21：非商店流球场 +19 → 9.5；属性净 (42-2)+(20-1)=59
+        r21 = {"winter": True, "winter_materials": {"球场": 19},
+               "winter_attr_net": 59, "mates": 3, "manager": 0}
+        # #22：商店流餐车 +26 → 26；属性净 (20-1)+(11-1)=29
+        r22 = {"winter": True, "winter_materials": {"餐车": 26},
+               "winter_attr_net": 29, "mates": 2, "manager": 0}
+        expected21 = 9.5 * 59 * S.people_mult(3, "商店流")
+        expected22 = 26 * 29 * S.people_mult(2, "商店流")
+        self.assertAlmostEqual(S.subject_value(r21, 0, "商店流"), expected21)
+        self.assertAlmostEqual(S.subject_value(r22, 0, "商店流"), expected22)
+        self.assertGreater(expected22, expected21)
+        self.assertNotIn("经理", S.subject_value_text(r22, 0, "商店流"))
+
+    def test_small_lamp_counts_as_one_person(self):
+        from src.tasks.training.scoring import TrainingScoringMixin as S
+        r = {"winter": True, "winter_materials": {"餐车": 10},
+             "winter_attr_net": 5, "mates": 1, "manager": 0}
+        r2 = dict(r, mates=2)          # 小灯算进 mates 后的人数 +1
+        self.assertGreater(S.subject_value(r2, 0, "商店流"),
+                           S.subject_value(r, 0, "商店流"))
+
+
+class WinterSubjectParserTest(unittest.TestCase):
+    def _task(self):
+        from src.tasks.training.parsers import TrainingParsersMixin
+        import numpy as np
+
+        class Parser(TrainingParsersMixin):
+            width, height = 1600, 900
+
+            def __init__(self):
+                self.frame = np.ones((900, 1600, 3), dtype=np.uint8)
+                self.calls = 0
+
+            def ocr(self, frame=None, **kwargs):
+                self.calls += 1
+                return [Box(10, 10, 20, 20, name="B+ 506/+9-1")]
+
+        return Parser()
+
+    def test_buildings_sum_all_plus_including_lamp(self):
+        task = self._task()
+        texts = [
+            Box(100, 360, 145, 43, name="餐车 Lv.7"),
+            Box(121, 411, 290, 39, name="26/48+13+13"),
+            Box(101, 248, 148, 47, name="球场 Lv.3"),
+            Box(122, 300, 113, 41, name="15/25"),
+            Box(101, 468, 150, 50, name="营舍 Lv.1"),
+            Box(119, 517, 120, 47, name="14/15"),
+        ]
+        b = task.read_winter_buildings(texts)
+        self.assertEqual(b["餐车"]["lv"], 7)
+        self.assertEqual((b["餐车"]["cur"], b["餐车"]["need"]), (26, 48))
+        self.assertEqual(b["餐车"]["material"], 26)
+        self.assertEqual(b["球场"]["material"], 0)
+
+    def test_panel_row_reocr_fixes_merged_plus_and_red_minus(self):
+        task = self._task()
+        from src.tasks.training.parsers import TrainingParsersMixin
+        task.panel_attr_of = TrainingParsersMixin.panel_attr_of.__get__(task)
+        task.panel_cell = TrainingParsersMixin.panel_cell.__get__(task)
+        texts = [
+            Box(184, 695, 77, 41, name="投射"),
+            Box(273, 693, 187, 46, name="B 465/+94"),
+            Box(464, 697, 52, 37, name="-1"),
+        ]
+        panel = task.read_winter_panel(texts)
+        self.assertEqual(panel["投射"]["plus"], 9)
+        self.assertEqual(panel["投射"]["minus"], 1)
+        self.assertEqual(panel["投射"]["net"], 8)
+        self.assertEqual(panel["体能"]["net"], 0)   # 无 + 的行不猜
 
 
 if __name__ == "__main__":

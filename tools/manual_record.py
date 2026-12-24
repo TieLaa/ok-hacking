@@ -247,6 +247,12 @@ def _make_task(ch, frame, boxes, config):
         def ui_note(self, *args, **kwargs):
             pass
 
+        def ocr(self, frame=None, **kwargs):
+            from tools import _ocr as tools_ocr
+            if frame is None:
+                return []
+            return tools_ocr.boxes(frame)
+
     return PreviewTask()
 
 

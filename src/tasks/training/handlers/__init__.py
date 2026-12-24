@@ -26,6 +26,9 @@ HANDLERS = (
     # 旧版落到 unknown 兜底点屏幕中央，点不中底部那颗按钮（2026-11-10 19:05 实跑）。
     # 放在公告之后：刚启动时公告会盖住标题页，先关公告再点进入。
     EntryHandlers.handle_game_title,
+    # 雪原越冬纯展示页：天气页/营地说明弹窗/功能建筑详情（各有唯一出口）。
+    # 必须排在 event_choice / match_result 等之前，否则天气页会被当事件选项误点。
+    EntryHandlers.handle_winter_static,
     # 一局结束的「训练评分」弹层（`训练评分 7728 SS 点击屏幕继续`）：
     # 刷到目标分的**达标判据**就靠它读个人评分（2026-11-04 实跑漏读导致「7700 分了还在跑」）。
     # 必须排在 handle_popup / handle_tap_to_continue 之前 —— 它们会直接点「点击屏幕继续」翻页，

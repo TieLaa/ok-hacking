@@ -598,17 +598,35 @@ class TrainingHandlers:
         # 旧规则（2026-11-20「没有队友不能入选」）的前提是「队友=基数」；
         # 现在基数来自预览主+副（已含器材/等级），队友只是乘数，所以
         # 「只有金框/彩框、没有小人」的科目同样可能赢（实拍 71×1.25 > 25×1.4）。
+        winter = self.is_winter_subject_page(texts)
         ring_hit = [n for n in boxes
                     if self.has_crit_border(texts, subject=n, quiet=True)
                     or self.has_gold_border(texts, subject=n, quiet=True)]
-        rest = [n for n in boxes if n not in ring_hit]
-        icons = self.find_teammate_icons() if rest else []
-        with_team = [n for n in rest if self.has_teammate_icon(boxes[n], icons)]
-        current = self.current_subject(texts)
-        candidates = [n for n in boxes if n in ring_hit or n in with_team]
-        self.log_info("候选科目（小人 " + ("、".join(with_team) if with_team else "无")
-                      + "｜圈亮 " + ("、".join(ring_hit) if ring_hit else "无")
-                      + "｜当前 " + (current or "无") + "）：" + "、".join(candidates))
+        if winter:
+            # 冬季：小人换成彩色头像（绿球场/黄餐车/紫营舍），仍表示队友/候选
+            wicons = self.read_winter_icons(texts)
+            with_team = [n for n in boxes if n in wicons]
+            current = self.current_subject(texts)
+            candidates = [n for n in boxes if n in ring_hit or n in with_team]
+            if current in boxes and current not in candidates:
+                candidates.append(current)
+            if not candidates:
+                candidates = list(boxes)
+            icon_text = "、".join(f"{n}:{wicons[n]['building']}"
+                                  for n in with_team) or "无"
+            self.log_info("候选科目（小人 " + icon_text
+                          + "｜圈亮 " + ("、".join(ring_hit) if ring_hit else "无")
+                          + "｜当前 " + (current or "无") + "）："
+                          + "、".join(candidates))
+        else:
+            rest = [n for n in boxes if n not in ring_hit]
+            icons = self.find_teammate_icons() if rest else []
+            with_team = [n for n in rest if self.has_teammate_icon(boxes[n], icons)]
+            current = self.current_subject(texts)
+            candidates = [n for n in boxes if n in ring_hit or n in with_team]
+            self.log_info("候选科目（小人 " + ("、".join(with_team) if with_team else "无")
+                          + "｜圈亮 " + ("、".join(ring_hit) if ring_hit else "无")
+                          + "｜当前 " + (current or "无") + "）：" + "、".join(candidates))
         # 2026-12-02：圈亮却不认小人 = 最可能被跳过的漏检，留一帧给事后核对。
         # 2026-12-10 起这类科目已进候选（仅框），这帧仍留作「框没认错」的证据。
         missed = [n for n in ring_hit if n not in with_team]
@@ -630,15 +648,21 @@ class TrainingHandlers:
             # 投射 3 队友 + 2 器材 = 5.0，却被排除，最后选了一个 3.0 的科目）。
             # 2026-12-10：进页第一拍主行金 ⇈ 徽章还没出现（实拍投射 主0+副19），
             # 和探测一样换成「主 0 就换帧重读」。
-            base = self.read_panel_gains_settled(current, texts=texts)
-            if base is not None and (base[0] + base[1]) > 0:
-                results[current]["base_main"], results[current]["base_sub"] = base
-                self.dump_panel_crop(current)
+            if winter:
+                results[current].update(self.analyze_winter_subject(texts, current))
+            else:
+                base = self.read_panel_gains_settled(current, texts=texts)
+                if base is not None and (base[0] + base[1]) > 0:
+                    results[current]["base_main"], results[current]["base_sub"] = base
+                    self.dump_panel_crop(current)
             r = results[current]
             base_info = ""
             if r.get("base_main") is not None:
                 base_info = (f"｜主{r['base_main']}+副{r['base_sub']}"
                              f"={r['base_main']+r['base_sub']}")
+            elif r.get("winter"):
+                base_info = ("｜建材" + str(r.get("winter_materials") or {})
+                             + f"｜属性净 {r.get('winter_attr_net')}")
             self.log_info(
                 f"当前已选「{current}」：队友 {r['mates']}｜经理 {r['manager']}"
                 f"｜装备 {r['equip']}｜满经验 {r['full']}｜金框 {r['gold']}"
@@ -728,25 +752,35 @@ class TrainingHandlers:
                 return True
             pool = [current] if current in boxes else list(boxes)
         # 选科评分（2026-12-11 用户口径）：基数(点) × people_mult(人数, 流派) + 22（经理）。
-        #   基数 = 预览主+副（含器材、暴击）；人数 = 队友 + 经理（队长不算）；
-        #   people_mult 训练流 / 其它流派两张表，n>6 按各自斜率外推，不封顶；
-        #   优先属性 ×1.1 仍放在最终分上（priority_tilt）。
-        with_base = [n for n in pool
-                     if (results.get(n) or {}).get("base_main") is not None]
+        # 2026-12-24 雪原越冬：流派加权建材 × 属性净收益 × 人数倍率（无 +22，见 scoring）。
+        # 优先属性 ×1.1 仍放在最终分上（priority_tilt）。
         base_of = {}
-        if with_base:
-            for n in with_base:
-                r = results[n]
-                base_of[n] = (r.get("base_main") or 0) + (r.get("base_sub") or 0)
+        with_base = []
+        if winter:
+            base_of = {n: 0 for n in pool if (results.get(n) or {}).get("winter")}
+            with_base = list(base_of)
             ranked = {n: priority_tilt(
-                n, self.subject_value(results[n], base_of[n], self.style))
+                n, self.subject_value(results[n], 0, self.style))
                 for n in with_base}
-            self.log_debug("选科目打分：" + "、".join(
+            self.log_info("选科目打分（雪原）：" + "、".join(
                 f"{n}{'*' if n in priority else ''}={ranked[n]:.2f}"
                 for n in sorted(ranked, key=ranked.get, reverse=True)))
         else:
-            ranked = {n: rank(n) for n in pool}
-            ranked = {n: key for n, key in ranked.items() if key is not None}
+            with_base = [n for n in pool
+                         if (results.get(n) or {}).get("base_main") is not None]
+            if with_base:
+                for n in with_base:
+                    r = results[n]
+                    base_of[n] = (r.get("base_main") or 0) + (r.get("base_sub") or 0)
+                ranked = {n: priority_tilt(
+                    n, self.subject_value(results[n], base_of[n], self.style))
+                    for n in with_base}
+                self.log_debug("选科目打分：" + "、".join(
+                    f"{n}{'*' if n in priority else ''}={ranked[n]:.2f}"
+                    for n in sorted(ranked, key=ranked.get, reverse=True)))
+            else:
+                ranked = {n: rank(n) for n in pool}
+                ranked = {n: key for n, key in ranked.items() if key is not None}
         if not ranked:
             self.log_warning("六维都接近上限，没有可练的科目 → 按原顺序选")
             plain_order = True
@@ -759,32 +793,20 @@ class TrainingHandlers:
         # 失败率只卡**第一名**（2026-11-17 用户口径）：分数最高的科目超限就休息，
         # 不再为了「不浪费一天」退而求其次去练低分科目。
         # 2026-11-18：去掉「失败率超限改休息」开关 —— 超限一律休息，不再暴露硬练选项。
-        # 2026-12-12 用户口径：失败率超限或读不到（?）时，如果**训练后精力 > 50**，
-        # 继续训练、不休息也不复核 OCR —— 高精力下失败率不该超限，超限/未知多是
-        # 识别抖动；只要两个条件不同时失效就不该白休一天（昨晚 129 精力、运控读成 ? 就
-        # 被强制休息）。训练后精力 ≤ 50 或读不到时才按原来的规则休息。
+        # 2026-12-24：雪原仍按上限严格执行（不再因训练后精力高而放行）。
         top_fail = (results.get(name) or {}).get("fail")
         if top_fail is None or top_fail > fail_limit:
             rates = "、".join(f"{n} {v if v is not None else '?'}%"
                               for n, v in fails.items())
             shown = top_fail if top_fail is not None else "?"
-            after = (results.get(name) or {}).get("after")
-            rest_limit = self.rest_threshold(self.day_name(texts))
-            if after is not None and after > rest_limit:
-                self.log_warning(
-                    f"最优科目「{name}」失败率 {shown}%（上限 {fail_limit}%），"
-                    f"但训练后精力 {after} > {rest_limit} → 按高精力继续训练"
-                    f"（失败率超限/未知多为识别抖动；两个条件同时失效才休息）"
-                    f"（{rates}）")
-            else:
-                self._force_rest = True
-                self._force_reason = (f"最优科目「{name}」失败率 {shown}%"
-                                      f" 超过上限 {fail_limit}%")
-                self.log_warning(f"{self._force_reason}（{rates}）"
-                                 " → 退出科目页，回主界面休息")
-                # 右上角返回箭头回训练日主界面；下一拍 handle_training_day 强制休息
-                self.exit_page(after_sleep=0.15)
-                return True
+            self._force_rest = True
+            self._force_reason = (f"最优科目「{name}」失败率 {shown}%"
+                                  f" 超过上限 {fail_limit}%")
+            self.log_warning(f"{self._force_reason}（{rates}）"
+                             " → 退出科目页，回主界面休息")
+            # 右上角返回箭头回训练日主界面；下一拍 handle_training_day 强制休息
+            self.exit_page(after_sleep=0.15)
+            return True
         # 第4周周三 / 商店流周五（`stamina_gate_day`）：第一名还要满足「训练后精力 ≥ 阈值」，
         # 不满足就休息，**不换第二名**（换人就是凑数）。
         if self.stamina_gate_day(texts):

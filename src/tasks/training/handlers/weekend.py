@@ -251,6 +251,9 @@ class WeekendHandlers:
             self._shop_incomplete_ticks = 0
             self._shop_frozen_names = set()
             self._winter_shop_scan_key = None
+            self._winter_shop_flipped = False
+            self._winter_shelf_acc = {}
+            self._winter_shelf_recorded = False
         self._shop_day = entry_key
 
         policy = self.config.get("商店购买策略")
@@ -272,21 +275,31 @@ class WeekendHandlers:
             self.log_warning(
                 f"商店：连续 {ticks} 拍卡片仍不完整 → 按已解析商品继续"
                 "（不更新待买清单）")
-        # 新版商店（2026-12-24）：一页 3x2 最多 6 件，第 7 件要上滑翻页；进店先扫全货架
-        # （回到顶部 → 逐页上滑合并 → 回顶部），上新只记录一次，不每拍重复扫。
+        # 新版商店（2026-12-24）：一页 3x2 最多 6 件。进店第一屏就是顶部 6 件，
+        # 不再一进店就上下翻页（无效点击）；只有当前页没有可买的了才上滑一次翻页。
+        winter_shop = (self.match_text(texts, "本期商店已补给") is not None
+                       or bool(getattr(self, "_winter_shelf_acc", None)))
         shelf_items = items
         guarded = winter_review.guard_active(self)
-        if ready and guarded and getattr(self, "_winter_shop_scan_key", None) != entry_key:
-            scan = self.scan_shop_shelf(texts)
-            if scan is not None:
-                texts, shelf_items, all_cards = scan
-                self._shop_parse = None
-                items = self.shop_items(texts)
-                info = getattr(self, "_shop_parse", None) or {}
-                ready = bool(info.get("complete"))
-                self._winter_shop_scan_key = entry_key
+        if ready and guarded and winter_shop:
+            acc = getattr(self, "_winter_shelf_acc", None)
+            if not isinstance(acc, dict):
+                acc = self._winter_shelf_acc = {}
+            for c in (info.get("cards") or []):
+                if c.get("name") and c.get("complete"):
+                    acc[c["name"]] = c
+            for it in items:
+                acc.setdefault(it["name"], dict(it))
+            shelf_items = list(acc.values())
+            if (getattr(self, "_winter_shop_flipped", False)
+                    and not getattr(self, "_winter_shelf_recorded", False)):
                 winter_review.record_shelf(
-                    self, texts, cards=all_cards, items=shelf_items)
+                    self, texts, cards=list(acc.values()), items=shelf_items)
+                self._winter_shelf_recorded = True
+            restocked = [i["name"] for i in items if i.get("restocked")]
+            if restocked:
+                self.log_info("商店：补货生效「" + "、".join(restocked)
+                              + "」（丰收盛典：库存+1，可继续买）")
         # catalog 未收录的商品：监控「图鉴」事件 + 存证（在识别出商品列表之后，
         # 不在 read_shop_items 的逐帧解析里触发）。
         guarded = winter_review.guard_active(self)
@@ -296,6 +309,17 @@ class WeekendHandlers:
         # 商品卡不显示效果：逐张点选读右侧详情（只选中、不花钱），
         # 把「类别」从图鉴表换成游戏自己给的效果文案（2026-11-12）。
         self.read_shop_details(items, money)
+        if winter_shop:
+            acc = getattr(self, "_winter_shelf_acc", None)
+            if isinstance(acc, dict):
+                for it in items:
+                    if it["name"] in acc:
+                        acc[it["name"]].update({
+                            k: it[k] for k in ("detail", "detail_category",
+                                               "stamina_amount", "stock",
+                                               "restocked")
+                            if k in it})
+                shelf_items = list(acc.values())
         # 2026-12-20：完整帧才整批记待买清单；不完整帧不覆盖。
         if ready:
             self.shop_stock_save(shelf_items)
@@ -350,6 +374,11 @@ class WeekendHandlers:
             stamina_max=bar.get("stamina_max"),
             **self.shop_pick_kwargs())
         if pick is None:
+            if winter_shop and not getattr(self, "_winter_shop_flipped", False):
+                self._winter_shop_flipped = True
+                self.log_info("商店：当前页没有可买的 → 上滑一次看下一页")
+                self._shop_swipe(up=True)
+                return True
             self.log_info(f"商店：{reason}，关店")
             self.finish_shop(texts)
             return True
@@ -413,13 +442,6 @@ class WeekendHandlers:
                 return s
         return None
 
-    def _shop_page_sig(self, texts):
-        info = self.shop_cards_parse(texts)
-        sig = tuple(sorted(
-            (c.get("name"), c.get("price"))
-            for c in info.get("cards") or [] if c.get("name")))
-        return sig, info
-
     def _shop_swipe(self, up=True):
         x1, y1, x2, y2 = self.SHOP_GRID_SWIPE
         if not up:
@@ -429,50 +451,6 @@ class WeekendHandlers:
                    duration=0.5, after_sleep=0.7, settle_time=0.1)
         self.next_frame()
         return self._ocr_region() or []
-
-    def scan_shop_shelf(self, texts):
-        """上滑翻页扫全货架并回到顶部。返回 (顶部ocr, 全部在售items, 全部cards)。"""
-        sig, info = self._shop_page_sig(texts)
-        if not sig:
-            return None
-        # 当前可能停在第二页：先往回滑到顶部（内容不变即到顶）
-        for _ in range(self.SHOP_SCAN_MAX):
-            t2 = self._shop_swipe(up=False)
-            s2, i2 = self._shop_page_sig(t2)
-            if not s2 or s2 == sig:
-                break
-            texts, sig, info = t2, s2, i2
-        top_sig = sig
-        all_cards, all_items = {}, {}
-
-        def collect(i):
-            for c in i.get("cards") or []:
-                if c.get("name") and c.get("complete"):
-                    all_cards[c["name"]] = c
-            for it in i.get("items") or []:
-                if it.get("name"):
-                    all_items[it["name"]] = it
-
-        collect(info)
-        visited = {sig}
-        for _ in range(self.SHOP_SCAN_MAX):
-            t2 = self._shop_swipe(up=True)
-            s2, i2 = self._shop_page_sig(t2)
-            if not s2 or s2 in visited:
-                break
-            visited.add(s2)
-            collect(i2)
-            texts, sig, info = t2, s2, i2
-        # 回到顶部（后续点击坐标按顶部页算）
-        for _ in range(self.SHOP_SCAN_MAX):
-            if sig == top_sig:
-                break
-            t2 = self._shop_swipe(up=False)
-            s2, i2 = self._shop_page_sig(t2)
-            if not s2:
-                break
-            texts, sig, info = t2, s2, i2
-        return texts, list(all_items.values()), list(all_cards.values())
 
     def read_shop_details(self, items, money):
         """只给**图鉴未收录**的商品点开右侧详情；catalog 已知商品直接当已缓存。
@@ -491,21 +469,20 @@ class WeekendHandlers:
         # 否则只能靠名字表判断类别，未登记的蓝卡会被漏掉。
         # 已知商品一律跳过（catalog 已收录，见 docstring）。
         for item in items:
-            if item["price"] == 0:
-                continue                        # 0 元（红包）直接买，不用看详情
             name = item["name"]
             if codex.known(name):
                 # catalog 已收录：分类/数值/恢复量都从表读，不点详情。
                 continue
+            # 未知商品即使价格读成 0 也要点开详情（年货福袋等），不能再跳过
             if name in cache:
-                detail = cache[name]            # None = 上次就没读到，别重复点
+                detail = cache[name]            # 上次读到的详情
                 if detail is None:
-                    continue
+                    continue                    # 明确缓存为无 → 不再重复点
             else:
                 detail = self.probe_shop_detail(item)
-                cache[name] = detail
                 if detail is None:
-                    continue                    # 读不到 → 退回名字表/前缀
+                    continue                    # 读不到 → 下拍再试（不缓存失败）
+                cache[name] = detail
             item["detail"] = detail
             item["detail_category"] = self.parse_shop_detail(detail)
             item["stamina_amount"] = self.parse_shop_stamina(detail)
@@ -536,7 +513,9 @@ class WeekendHandlers:
                      self.SHOP_DETAIL_TITLE_ROW[1]]
         for t in title_row:
             s = (t.name or "").strip()
-            if s and (s == name or name in s or s in name):
+            s_clean = s.replace("补给", "").strip()
+            if s_clean and (s_clean == name or name in s_clean
+                            or s_clean in name):
                 title = s
                 break
         if title is None:
@@ -610,6 +589,13 @@ class WeekendHandlers:
 
     def finish_shop(self, texts=None):
         """关店。一天只真进一次由 `_shop_day`（handle_shop 确认商店页后记账）负责。"""
+        acc = getattr(self, "_winter_shelf_acc", None)
+        if (isinstance(acc, dict) and acc
+                and not getattr(self, "_winter_shelf_recorded", False)
+                and winter_review.guard_active(self)):
+            texts = texts if texts is not None else (self._ocr_region() or [])
+            winter_review.record_shelf(self, texts, cards=list(acc.values()))
+            self._winter_shelf_recorded = True
         self.close_shop(texts)
 
     def close_shop(self, texts=None):

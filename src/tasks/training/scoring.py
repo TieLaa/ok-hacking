@@ -49,13 +49,39 @@ class TrainingScoringMixin:
         return table[-1] + (n - len(table) + 1) * slope
 
     @classmethod
+    def winter_style_building(cls, style):
+        """雪原越冬：流派对应的主建筑材料。"""
+        return {"训练流": "球场", "商店流": "餐车",
+                "扭蛋流": "营舍", "小游戏流": "营舍"}.get(style, "球场")
+
+    @classmethod
+    def winter_material_score(cls, materials, style):
+        """建筑材料加权分：当前流派建筑 ×1，其它建筑 ×0.5。"""
+        current = cls.winter_style_building(style)
+        return sum(float(v) * (1.0 if b == current else 0.5)
+                   for b, v in (materials or {}).items())
+
+    @classmethod
+    def winter_subject_value(cls, r, style):
+        """雪原越冬选科（2026-12-24 用户口径）：
+
+        流派加权建材 × 属性净收益（绿 +N 与红 -N 之和）× 人数倍率。
+        小灯占 +1 人数，不再有 +22 经理加成。
+        """
+        mat = cls.winter_material_score(r.get("winter_materials") or {}, style)
+        attr = r.get("winter_attr_net") or 0
+        return mat * attr * cls.people_mult(cls.subject_people(r), style)
+
+    @classmethod
     def subject_value(cls, r, base, style):
-        """选科主评分（2026-12-11 用户口径）。
+        """选科主评分（2026-12-11 用户口径；2026-12-24 加雪原越冬分支）。
 
         `base` = 预览主+副（已含器材、暴击）；`style` = 当前流派（训练流单独一张表）。
         人数倍率见 `people_mult`；经理 22 点直接加、不乘人数；人数不封顶。
         不乘优先属性的 1.1（那一步由调用方 `priority_tilt` 做）。
         """
+        if r.get("winter"):
+            return cls.winter_subject_value(r, style)
         value = base * cls.people_mult(cls.subject_people(r), style)
         if r.get("manager"):
             value += cls._weights()["manager_help"]
@@ -63,8 +89,16 @@ class TrainingScoringMixin:
 
     @classmethod
     def subject_value_text(cls, r, base, style):
-        """监控页「选科」行：主M+副S=基数 ×人数倍率（流派·人N） [+22经理]。"""
+        """监控页「选科」行：旧版基数公式 / 雪原建材×属性净收益×人数。"""
         mult = cls.people_mult(cls.subject_people(r), style)
+        if r.get("winter"):
+            mat = cls.winter_material_score(r.get("winter_materials") or {}, style)
+            attr = r.get("winter_attr_net") or 0
+            parts = "/".join(f"{b}+{v}" for b, v in
+                             (r.get("winter_materials") or {}).items()) or "无建材"
+            return (f"建材{parts}→加权{mat:.1f}"
+                    f" ×属性净{attr}"
+                    f" ×{mult:.2f}（{style}·人{cls.subject_people(r)}）")
         main, sub = r.get("base_main"), r.get("base_sub")
         text = (f"主{main if main is not None else '?'}"
                 f"+副{sub if sub is not None else '?'}={base}"
