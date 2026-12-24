@@ -159,8 +159,10 @@ def attr_value_from(text, cap=None):
     """一格面板文字 → 当前值；读不出来或**超上限**返回 None。
 
     `cap` = 这一格的上限；本帧文字里带 `/上限` 时以它为准。
+    保留原始空格边界：评级字母 A 被读成数字 4 时是 `4 747/2158`，
+    整串去空格会粘成 `4747/2158` 被误判超上限。
     """
-    s = (text or "").replace(" ", "").replace("　", "")
+    s = (text or "").replace("　", " ").strip()
     m = ATTR_PAIR_RE.search(s)
     if m:
         value, cell_cap = int(m.group(1)), int(m.group(2))
@@ -3699,11 +3701,11 @@ class TrainingParsersMixin:
                 continue
             cap = None
             for t in read(boxes[3], 0.004, 0.020, 0.028, dy):
-                text = (t.name or "").replace(" ", "")
-                m = ATTR_PAIR_RE.search(text)
+                raw = (t.name or "").strip()
+                m = ATTR_PAIR_RE.search(raw)
                 if m and ATTR_CAP_MIN <= int(m.group(2)) <= ATTR_CAP_MAX:
                     cap = int(m.group(2))
-                value = attr_value_from(text, cap)
+                value = attr_value_from(raw, cap)
                 if value is not None:
                     return value, cap
             return None
@@ -3733,8 +3735,9 @@ class TrainingParsersMixin:
                 # 旧逻辑读到 476 就 break，上限永远读不到（日志「当前值 476/?」）。
                 # 先扫一遍全部框拿上限，再取这一格的当前值。
                 for t in row_sorted:
-                    text = t.name.replace(" ", "")
-                    m = ATTR_PAIR_RE.search(text)
+                    raw = (t.name or "").strip()
+                    text = raw.replace(" ", "")
+                    m = ATTR_PAIR_RE.search(raw)
                     if m and ATTR_CAP_MIN <= int(m.group(2)) <= ATTR_CAP_MAX:
                         cap = caps[name] = int(m.group(2))
                     else:
@@ -3743,7 +3746,7 @@ class TrainingParsersMixin:
                             cap = caps[name] = int(m.group(1))
                 found = False
                 for t in row_sorted:
-                    if ATTR_CAP_ONLY_RE.match(t.name.replace(" ", "")):
+                    if ATTR_CAP_ONLY_RE.match((t.name or "").replace(" ", "")):
                         continue              # 纯上限框不能当当前值
                     value = attr_value_from(t.name, cap)
                     if value is not None:
@@ -3798,7 +3801,7 @@ class TrainingParsersMixin:
                 frame, self, (x1, cy - h * 0.045, x2, cy + h * 0.045))
             cap = caps.get(name)
             for text, _score in got:
-                m = ATTR_PAIR_RE.search(text.replace(" ", ""))
+                m = ATTR_PAIR_RE.search(text)
                 if m and ATTR_CAP_MIN <= int(m.group(2)) <= ATTR_CAP_MAX:
                     cap = caps[name] = int(m.group(2))
                 value = attr_value_from(text, cap)

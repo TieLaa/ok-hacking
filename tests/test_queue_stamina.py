@@ -608,6 +608,8 @@ class AttrPanelReading(unittest.TestCase):
         self.assertEqual(attr_value_from("投射B1488/1680"), 1488)
         self.assertEqual(attr_value_from("C+1323/1565"), 1323)
         self.assertEqual(attr_value_from("体能B 1464/+16"), 1464)
+        self.assertEqual(attr_value_from("4 747/2158"), 747)
+        self.assertEqual(attr_value_from("投射 A 693 / 2158"), 693)
         self.assertIsNone(attr_value_from("+16"))
         self.assertIsNone(attr_value_from(""))
 
