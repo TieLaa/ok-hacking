@@ -454,8 +454,8 @@ class WeekendHandlers:
         self.swipe(int(self.width * x1), int(self.height * y1),
                    int(self.width * x2), int(self.height * y2),
                    duration=0.5, after_sleep=0.7, settle_time=0.1)
-        self.next_frame()
-        return self._ocr_region() or []
+        # 不在滑动后额外截图+OCR：主循环下一拍本就会重新取帧识别，
+        # 这里的结果过去被 handle_shop 直接丢弃（白等约 0.45s）。
 
     def read_shop_details(self, items, money):
         """只给**图鉴未收录**的商品点开右侧详情；catalog 已知商品直接当已缓存。

@@ -116,6 +116,38 @@ class ShopCardsTest(unittest.TestCase):
         self.assertTrue(card["price_backfilled"])
         self.assertTrue(card["complete"])
 
+    def test_top_scroll_price_remnant_not_incomplete(self):
+        """下拉后残留在卡片上方的上一排价格不计入 suspicious，整帧应立刻完整。"""
+        import numpy as np
+
+        class Task(ShopCardTask):
+            def shop_card_rects(self):
+                return [(256, 256, 202, 243), (470, 256, 202, 243),
+                        (684, 256, 202, 243), (256, 501, 202, 243)]
+
+            def _shop_fill_grid_rects(self, rects, texts):
+                return rects
+
+            def card_quality(self, name_box, price_box):
+                return ("紫", 30, 150)
+
+        task = Task.__new__(Task)
+        task.width, task.height = 1600, 900
+        task.frame = np.zeros((900, 1600, 3), dtype=np.uint8)
+        task.frame[0, 0] = 1
+        texts = [Box(x=324, y=211, width=102, height=25, name="150140")]
+        for i, name in enumerate(("奇妙投射秘籍", "奇妙体能秘籍",
+                                  "特调专属饮料", "摇摆专属饮料")):
+            x = 276 + (i % 3) * 212
+            y = 264 + (i // 3) * 245
+            texts.append(Box(x=x, y=y, width=160, height=32, name=name))
+            texts.append(Box(x=x + 34, y=y + 150, width=80, height=32,
+                             name="6050"))
+        info = task.shop_cards_parse(texts)
+        self.assertTrue(info["complete"])
+        self.assertEqual(info["suspicious"], [])
+        self.assertIn("150140", [c["text"] for c in info["clipped"]])
+
 
 if __name__ == "__main__":
     unittest.main()

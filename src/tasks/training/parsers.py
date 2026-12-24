@@ -1062,6 +1062,7 @@ class TrainingParsersMixin:
         rows = {min(1, int(((c["rect"][1] + c["rect"][3] / 2) / height) * 2))
                 for c in cards}
         last_bottom = max(c["rect"][1] + c["rect"][3] for c in cards)
+        first_top = min(c["rect"][1] for c in cards)
         can_clip = 0 in rows and 1 in rows
         for t in texts or []:
             cx = (t.x + t.width / 2) / width
@@ -1069,6 +1070,12 @@ class TrainingParsersMixin:
             if not (0.11 <= cx <= 0.62 and 0.18 <= cy <= 0.86):
                 continue
             if (t.name, (t.x, t.y, t.width, t.height)) in assigned:
+                continue
+            # 滚到下一屏时顶部会残留上一排被裁掉的价格/库存数字；
+            # 它们在第一排卡片框上方，不是本屏卡片，忽略而不是判不完整。
+            if t.y + t.height <= first_top + 1:
+                clipped.append({"text": t.name,
+                                "box": [t.x, t.y, t.width, t.height]})
                 continue
             if can_clip and last_bottom < cy * height <= last_bottom + 0.06 * height:
                 clipped.append({"text": t.name,
