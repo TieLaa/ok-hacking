@@ -8,7 +8,7 @@ import time
 
 from ok.task.exceptions import TaskDisabledException
 
-from src.tasks.training import pages, params, prep, results, roster
+from src.tasks.training import codex, pages, params, prep, results, roster, winter_review
 from src.tasks.training.handlers.match import new_match_flags
 from src.tasks.training.strategy import styles
 from src.tasks.ui import labels
@@ -208,6 +208,10 @@ class TrainingFlowMixin:
                 self._steps,
                 captain=getattr(self, "_style_name", "") or self.configured_captain(),
                 style=getattr(self, "_style", "") or "")
+            try:
+                winter_review.write_round_report(self)
+            except Exception as e:                    # noqa: BLE001
+                self.log_warning(f"冬季审查包写盘失败：{type(e).__name__}: {e}")
 
     def start_round_evidence(self):
         """定下本局的存证目录（回大厅之后调用：那段时间不属于这一局）。"""
@@ -281,6 +285,7 @@ class TrainingFlowMixin:
         # 运行期状态每次开局都要清（2026-10-29 实机：连开第二把时任务秒退，
         # 因为 _register_stage 还停在上次的 "back"，run() 的终点判据立刻命中）
         self.reset_run_state()
+        self._winter_guard = True
         self.log_info(f"流派：{self.style}")
         # 用户 2026-11-04 口径：「2000 步的限制不要了」—— 正常运行**不封顶**。
         # 只有 MCP 的 tick harness（`tools/mcp/training_tick.py`）会用
@@ -316,6 +321,9 @@ class TrainingFlowMixin:
                 return False
             # 暂停：框架不会打断 run()，这里自己挂住（不退出、不丢进度）
             self.wait_while_paused()
+            # 冬季未知：开发版原地等推理（不点击、不涨步数、不触发看门狗）
+            if self._winter_waiting(interval):
+                continue
             self._steps += 1
 
             # 本拍只用这一帧：识别、存证、调试包都从它来。
@@ -461,7 +469,15 @@ class TrainingFlowMixin:
                 self._unknown_count = 0
             self._unknown_count = getattr(self, "_unknown_count", 0) + 1
             if self._unknown_count >= self.UNKNOWN_STOP_TICKS:
-                self.dump_unknown(texts, "unknown")
+                # 冬季赛季：认不出的页面先记证据；开发版原地等推理，安装版提示后停止
+                if winter_review.guard_active(self):
+                    waited = winter_review.guard_unknown(
+                        self, "page", key or "未知页面", texts,
+                        detail="未知页面连续多拍无进展")
+                    if waited:
+                        continue
+                else:
+                    self.dump_unknown(texts, "unknown")
                 self.ui_note("识别", f"未知页面连续 {self.UNKNOWN_STOP_TICKS} 拍没有推进，"
                                     "已存证，任务停止", "停止")
                 self.log_error(f"未知页面连续 {self.UNKNOWN_STOP_TICKS} 拍没推进"
@@ -475,6 +491,37 @@ class TrainingFlowMixin:
         self.log_warning(f"达到最大操作数 {max_steps}，停止")
         return False
 
+    def _winter_waiting(self, interval):
+        """冬季未知等待：开发版停手保留当前页，清单补上后自动继续。"""
+        state = getattr(self, "_winter_wait", None)
+        if not state:
+            return False
+        now = time.time()
+        self._sig_after_click = None
+        self._no_change = 0
+        self._last_click_at = 0.0
+        self._sig_changed_at = now
+        if now - state.get("last_log", state.get("since", now)) >= 30:
+            state["last_log"] = now
+            self.log_info(f"冬季等待推理：{state.get('kind')}「{state.get('name')}」"
+                          f"已等 {int(now - state.get('since', now))} 秒")
+        kind, name = state.get("kind"), state.get("name")
+        if kind in ("shop", "gacha"):
+            codex.reload()
+            resolved = codex.known(name)
+        else:
+            sig = winter_review.resume_signal()
+            resolved = (sig.get("kind") == kind and sig.get("name") == name)
+            if resolved:
+                winter_review.clear_resume()
+        if resolved:
+            winter_review.clear_wait(self)
+            self.log_info(f"冬季推理已补齐：{kind}「{name}」→ 继续当前页面")
+            self.ui_note("冬季图鉴", f"已补齐：{name}", "继续")
+            return False
+        self.sleep(0.5)
+        return True
+
     def reset_run_state(self):
         """每次 run() 开始时清掉「上一局遗留」的运行期状态。
 
@@ -482,6 +529,9 @@ class TrainingFlowMixin:
         - `_register_stage == "back"` → 第二把秒退「任务完成」（2026-10-29 实机）；
         - 商品/商店标记、卡死计数、快进标记带到新的一局。
         """
+        # 冬季赛季未知拦截（2026-12-24）：真实运行才启用，单测夹具不受影响
+        self._winter_guard = False
+        winter_review.reset(self)
         self._register_stage = None
         self._reg_ticks = 0
         self._prep_wait = None

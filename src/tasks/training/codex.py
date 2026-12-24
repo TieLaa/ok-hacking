@@ -22,12 +22,39 @@ _by_name = None
 _OCR_NAME_FIXES = (("持调", "特调"), ("寺调", "特调"))
 
 
+def _read(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            rows = json.load(f)
+        return list(rows if isinstance(rows, list) else rows.get("items") or [])
+    except (OSError, ValueError):
+        return []
+
+
+def _winter_paths():
+    here = os.path.dirname(os.path.abspath(__file__))
+    return (os.path.join(here, "strategy", "winter_shop_catalog.json"),
+            os.path.join(here, "strategy", "winter_gacha_catalog.json"))
+
+
+def load_file(path):
+    """读任意清单文件，统一成 list（给 winter_catalog 用）。"""
+    return _read(path)
+
+
 def _load():
     global _data, _by_name
     if _by_name is None:
-        with open(_PATH, encoding="utf-8") as f:
-            _data = json.load(f)
-        _by_name = {i["name"]: i for i in _data.get("items") or []}
+        items = []
+        # 新赛季清单优先，旧清单退为只读兜底（2026-12-24）。
+        for path in (*_winter_paths(), _PATH):
+            items.extend(_read(path))
+        _data = {"items": items}
+        _by_name = {}
+        for item in items:
+            name = item.get("name")
+            if name and name not in _by_name:
+                _by_name[name] = item
 
 
 def reload():

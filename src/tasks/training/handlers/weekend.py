@@ -11,7 +11,7 @@ import re
 import time
 
 from src.tasks.ui import labels
-from src.tasks.training import attributes, codex, config_spec, params, roster
+from src.tasks.training import attributes, codex, config_spec, params, roster, winter_review
 from src.tasks.training.constants import SHOP_SEASON_WEEKS
 from src.tasks.training.places import activities
 from src.tasks.training.places import shop
@@ -272,8 +272,9 @@ class WeekendHandlers:
                 "（不更新待买清单）")
         # catalog 未收录的商品：监控「图鉴」事件 + 存证（在识别出商品列表之后，
         # 不在 read_shop_items 的逐帧解析里触发）。
+        guarded = winter_review.guard_active(self)
         for i in items:
-            if not codex.known(i["name"]):
+            if not codex.known(i["name"]) and not guarded:
                 self.note_unknown_codex(texts, "商品", i["name"])
         # 商品卡不显示效果：逐张点选读右侧详情（只选中、不花钱），
         # 把「类别」从图鉴表换成游戏自己给的效果文案（2026-11-12）。
@@ -281,6 +282,23 @@ class WeekendHandlers:
         # 2026-12-20：完整帧才整批记待买清单；不完整帧不覆盖。
         if ready:
             self.shop_stock_save(items)
+        # winter 赛季（2026-12-24）：上新整架记录一次；未识别商品开发版停下等推理，
+        # 安装版只弹常驻提示并跳过，不拿未知商品做买卖决策。
+        if ready and winter_review.guard_active(self):
+            winter_review.record_shelf(
+                self, texts, cards=info.get("cards"), items=items)
+        unknown = [i for i in items if not codex.known(i["name"])]
+        if unknown and winter_review.guard_active(self):
+            for i in unknown:
+                extra = {k: i.get(k) for k in
+                         ("price", "quality", "stock", "detail_category") if i.get(k) is not None}
+                winter_review.guard_unknown(
+                    self, "shop", i["name"], texts,
+                    detail=i.get("detail") or "", extra=extra)
+            if getattr(self, "_winter_wait", None):
+                return True
+            names = {i["name"] for i in unknown}
+            items = [i for i in items if i["name"] not in names]
         bar = self.top_bar(texts)
         self.log_info("商店：" + "、".join(
             f"{i['name']}({i['price']}/{i['quality']})" for i in items)
@@ -289,6 +307,8 @@ class WeekendHandlers:
         # 未登记商品：按品质色兜底的同时留一份 unmark 样本（一局每个名字只存一次），
         # 人工看 json/txt 就能往 `constants.SHOP_ITEMS` 补一行。
         fresh = [i for i in items if not self.shop_known(i["name"])]
+        if guarded:
+            fresh = []                              # 冬季路径：证据只在诊断页/审查包
         seen = getattr(self, "_shop_unmark_seen", None)
         if seen is None:
             seen = self._shop_unmark_seen = set()
@@ -455,6 +475,8 @@ class WeekendHandlers:
         复用 `note_unknown_codex` 的存证通道（`unknown/` 目录、jpg+txt、按名字每局
         一次）；打包版不落盘（源码直跑 = 开发版，2026-12-17 用户口径）。
         """
+        if winter_review.guard_active(self):
+            return                                  # 冬季路径：证据走诊断页/审查包
         if not config_spec.is_dev_build():
             return
         name = (item.get("name") or "").strip()
@@ -588,7 +610,13 @@ class WeekendHandlers:
         """
         for c in cards:
             if not codex.known(c.get("name")):
-                self.note_unknown_codex(texts, "扭蛋", c.get("name"))
+                if winter_review.guard_active(self):
+                    extra = {k: c.get(k) for k in ("quality", "price", "effect")
+                             if c.get(k) is not None}
+                    winter_review.guard_unknown(
+                        self, "gacha", c.get("name"), texts, extra=extra)
+                else:
+                    self.note_unknown_codex(texts, "扭蛋", c.get("name"))
 
     def settle_gacha_cards(self, texts):
         """读扭蛋三张卡，**等开场动画稳定**后再返回。
@@ -747,6 +775,9 @@ class WeekendHandlers:
             self._divination_waited = False
 
         cards = self.settle_gacha_cards(texts)
+        if getattr(self, "_winter_wait", None):
+            return True                         # 开发版未知扭蛋：原地等推理，不点击
+
         # 2026-11-01 15:09 事故：`mark_visited("步行街")` 原来写在**读卡之前**，
         # 于是「进步行街 → 没读到卡 → 退出」也算「今天来过步行街」，
         # 回到地图只剩餐厅可去 → 白跑一趟外出（只赚了 110 零用钱）。

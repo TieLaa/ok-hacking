@@ -9,6 +9,7 @@ from src.tasks.training import roster
 from src.tasks.training import page_signatures
 from src.tasks.training import prep, prep_slots
 from src.tasks.ui import Defs
+from src.tasks.training import winter_review
 from src.tasks.ui import labels
 
 
@@ -270,6 +271,12 @@ class EntryHandlers:
             # 不回写「指定队长」——配置里始终是「没指定」。
             if self.style_for_name(current):
                 self._style_name = current
+            elif winter_review.guard_active(self):
+                # 2026-12-24：角色表/流派查不到的新角色 → 记入冬季清单，开发版等待推理
+                if winter_review.guard_unknown(
+                        self, "character", current, texts,
+                        detail="选队长页读到名字但角色表/流派认不出"):
+                    return True
             self.log_info(f"选队长：沿用「{current}」→ 下一步")
         else:
             self.flow_click("captain_card", after_sleep=0.5)
