@@ -8154,14 +8154,15 @@ class CaptainRoster(unittest.TestCase):
         norms = [norm_name(n) for n in names]
         self.assertEqual(len(norms), len(set(norms)), f"下拉里有重复角色: {names}")
 
-    def test_dropdown_hides_extra_styles(self):
-        """2026-11-08 用户口径：队长下拉只留训练流 / 扭蛋流，其它流派先隐藏。"""
+    def test_dropdown_shows_shop_and_hides_minigame(self):
+        """2026-12-24：商店流分组打开；小游戏流仍隐藏。"""
         from src.ui.MonitorTab import MonitorTab
         groups = MonitorTab._captains()
-        self.assertEqual(list(groups), ["训练流", "扭蛋流"])
+        self.assertEqual(list(groups), ["训练流", "商店流", "扭蛋流"])
         shown = [n for ns in groups.values() for n in ns]
         self.assertNotIn("远野桐", shown)      # 小游戏流
-        self.assertNotIn("雨森琉璃", shown)    # 商店流
+        self.assertIn("雨森琉璃", shown)       # 商店流
+        self.assertIn("岚山吟子", shown)       # 商店流（新角色）
 
     def test_dropdown_keeps_group_of_configured_captain(self):
         """正跑着的队长属于被隐藏的流派 → 它那一组要补回来。
@@ -8171,10 +8172,10 @@ class CaptainRoster(unittest.TestCase):
         """
         from src.ui.MonitorTab import MonitorTab
         groups = MonitorTab._captains("远野桐")      # 小游戏流
-        self.assertEqual(list(groups), ["训练流", "扭蛋流", "小游戏流"])
+        self.assertEqual(list(groups), ["训练流", "商店流", "扭蛋流", "小游戏流"])
         self.assertIn("远野桐", groups["小游戏流"])
         # 可见流派里的队长不该改变分组和顺序
-        self.assertEqual(list(MonitorTab._captains("近江奏")), ["训练流", "扭蛋流"])
+        self.assertEqual(list(MonitorTab._captains("近江奏")), ["训练流", "商店流", "扭蛋流"])
 
     def test_wrong_spelling_still_resolves_style(self):
         from src.tasks.training.parsers import TrainingParsersMixin

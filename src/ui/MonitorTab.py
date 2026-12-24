@@ -799,8 +799,8 @@ class MonitorTab(CustomTab):
     def _captains(captain: str = "") -> dict:
         """流派 → [角色名]，数据来自 `docs/roster/*.json`（`roster.style_by_name`）。
 
-        显示哪些分组由 `CAPTAIN_DROPDOWN_STYLES` 决定（用户 2026-11-08：
-        先只保留训练流 / 扭蛋流，商店流 / 小游戏流先隐藏）。
+        显示哪些分组由 `CAPTAIN_DROPDOWN_STYLES` 决定（训练流 / 商店流 / 扭蛋流，
+        小游戏流隐藏）。
 
         `captain` = 配置里当前勾选的队长名：它那一组**不管隐藏与否都要在**——
         下拉里没有这个人，`_sync_captain` 就回填不到，勾选框一勾
