@@ -742,13 +742,15 @@ class TrainingFlowMixin:
         把 `44/130` 当锚点连点了两下），按 y 坐标排除顶栏。
         """
         def _panel_stat(t):
-            """雪原属性面板/建筑卡的数据文字不是推进控件。"""
+            """雪原属性面板/建筑卡/纯数字动画文字不是推进控件。"""
             s = t.name.strip()
             cx = (t.x + t.width / 2) / max(self.width, 1)
             cy = (t.y + t.height / 2) / max(self.height, 1)
-            if cy >= 0.68 and cx < 0.72 and any(ch.isdigit() for ch in s):
+            if cy >= 0.66 and cx < 0.72:
                 return True
             if cx < 0.28 and 0.20 <= cy <= 0.72:
+                return True
+            if sum("\u4e00" <= ch <= "\u9fff" for ch in s) < 2:
                 return True
             return ("/" in s or "%" in s) and any(ch.isdigit() for ch in s)
 

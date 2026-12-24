@@ -36,11 +36,8 @@ class EntryHandlers:
         """雪原越冬纯展示页：天气、营地说明、功能建筑详情、越冬合训导览（各有唯一出口）。"""
         # 「雪原越冬合训」导览页：右下角黄色「下一步」；剧情页 handler 会点空白卡死
         if (self.match_text(texts, ("雪原越冬合训", "越终合训", "越冬合训")) is not None
-                and self.match_text(texts, "下一步") is not None):
-            btn = self.exact_text(texts, ("下一步",)) or self.match_text(texts, "下一步")
-            if btn is not None:
-                self.click_box(btn, after_sleep=0.6)
-            else:
+                and self.match_text(texts, labels.BUTTONS["next"]) is not None):
+            if not self.click_button("next", texts=texts, after_sleep=0.6, must=False):
                 self.click(int(self.width * 0.772), int(self.height * 0.905),
                            after_sleep=0.6)
             self.log_info("雪原越冬合训：点「下一步」")
@@ -89,8 +86,8 @@ class EntryHandlers:
                 or len(self.options_not_paragraph(texts)) >= 2
                 or len(self.choice_bar_options(texts)) >= 2):
             return False
-        if self.has_story_arrow():
-            return False
+        # 2026-12-24 实拍（第7周星期一）：带「跳过」的对话页点了 51 次底部中间都不动；
+        # 顶部「跳过」在右上角时先点它（三选一/选项页仍由上面的让位判据排除）。
         skip = self.match_text(self.texts_in_region(texts, "top_right"),
                               ("跳过", labels.TAP_TO_CONTINUE))
         if skip is not None:

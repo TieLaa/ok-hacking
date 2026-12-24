@@ -259,6 +259,15 @@ class WinterHandlerBranchTest(unittest.TestCase):
         def click_box(self, box, after_sleep=0):
             self.box_clicks.append(box.name.strip())
 
+        def click_button(self, key, texts=None, after_sleep=0.6, must=True):
+            from src.tasks.ui import labels
+            names = labels.BUTTONS.get(key, ())
+            target = self.exact_text(texts or self.texts, names)
+            if target is None:
+                return False
+            self.click_box(target, after_sleep=after_sleep)
+            return True
+
     def _entry_task(self, texts):
         from src.tasks.training.handlers.entry import EntryHandlers
         task = self.FakeEntry(texts)
