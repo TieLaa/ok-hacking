@@ -124,6 +124,30 @@
       "note": "福袋：随机一个属性+20，零用钱+20",
       "slot": 3,
       "review": "confirmed"
+    },
+    {
+      "name": "盲盒三明治",
+      "source": "shop",
+      "season": "winter",
+      "category": "attribute",
+      "layer": "color",
+      "styles": [],
+      "exclusive": false,
+      "rank": 0,
+      "attr_kind": "random",
+      "attr_target": "",
+      "late": false,
+      "target_rank": 0,
+      "config_gate": "",
+      "money": false,
+      "week_min": 0,
+      "base_value": 40,
+      "origin": "observed",
+      "inferred_from": "日志详情：随机一个属性+40+6",
+      "confidence": "high",
+      "note": "随机一个属性+40+6",
+      "slot": 3,
+      "review": "confirmed"
     }
   ]
 }
