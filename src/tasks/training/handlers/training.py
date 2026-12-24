@@ -206,7 +206,19 @@ class TrainingHandlers:
         action = self.texts_in_region(texts, "main_action")
         butt = self.match_text(action, ("VS", "比赛", "训练", "迎战"))
         if butt is None:
+            # 雪原休息室过渡帧（结算/升级动画时主按钮文字还没出来）：
+            # 等几拍，别让未标注页/未知兜底去点场上角色名或属性数字。
+            if (self.match_text(texts, "球场") is not None
+                    and self.match_text(texts, "餐车") is not None
+                    and self.match_text(texts, "营舍") is not None):
+                wait = getattr(self, "_winter_hub_wait", 0) + 1
+                self._winter_hub_wait = wait
+                if wait <= 20:
+                    self.sleep(0.15)
+                    return True
+            self._winter_hub_wait = 0
             return False
+        self._winter_hub_wait = 0
         self._training_hub_ticks = getattr(self, "_training_hub_ticks", 0) + 1
         if self._training_hub_ticks <= self.HUB_SETTLE_TICKS:
             return True

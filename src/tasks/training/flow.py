@@ -754,9 +754,13 @@ class TrainingFlowMixin:
                 return True
             return ("/" in s or "%" in s) and any(ch.isdigit() for ch in s)
 
+        # 雪原休息室/科目/结算过渡页：带建筑卡时任何文字都不是推进锚点，宁可等下一拍
+        joined = " ".join((t.name or "") for t in texts)
+        if "球场" in joined and "餐车" in joined and "营舍" in joined:
+            return None
         cands = [t for t in texts
                  if len(t.name.strip()) >= 2
-                 and (t.y + t.height / 2) / self.height >= 0.12
+                 and (t.y + t.height / 2) / self.height >= 0.16
                  and not any(w in t.name for w in self.UNKNOWN_BUTTON_WORDS)
                  and not _panel_stat(t)]
         if not cands:

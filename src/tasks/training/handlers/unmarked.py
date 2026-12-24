@@ -27,6 +27,11 @@ class UnmarkedHandlers:
     """未登记页面的品质卡兜底（mixin，方法通过 self 访问任务状态）。"""
 
     def handle_unmarked_cards(self, texts):
+        # 雪原休息室/科目/结算动画：场上角色名和属性文字不是品质卡，别乱点
+        if (self.match_text(texts, "球场") is not None
+                and self.match_text(texts, "餐车") is not None
+                and self.match_text(texts, "营舍") is not None):
+            return False
         cards = self.quality_cards(texts)
         if len(cards) < 2:
             return False
