@@ -105,19 +105,6 @@ def record_unknown(task, kind, name, texts=None, detail="", extra=None):
     return entry
 
 
-def record_shop_unknown(task, item, texts, detail=""):
-    extra = {k: item.get(k) for k in ("price", "quality", "stock", "detail_category",
-                                      "stamina_amount") if item.get(k) is not None}
-    return record_unknown(task, "shop", item.get("name"), texts,
-                          detail=detail or item.get("detail") or "", extra=extra)
-
-
-def record_gacha_unknown(task, card, texts):
-    extra = {k: card.get(k) for k in ("quality", "price", "effect", "recover", "clear")
-             if card.get(k) is not None}
-    return record_unknown(task, "gacha", card.get("name"), texts, extra=extra)
-
-
 def shelf_signature(cards=None, items=None):
     """货架指纹：商品名 + 价格（不含库存/售罄，补货不算上新）。"""
     rows = cards if cards else (items or [])
@@ -193,10 +180,6 @@ def notify_install_unknown(task, kind, name):
     except Exception:                                # noqa: BLE001
         pass
     _log(task, "log_info", f"发现未识别{KIND_LABEL.get(kind, kind)}「{name}」→ 已跳过")
-
-
-def wait_key(state):
-    return f"{state.get('kind')}:{state.get('name')}"
 
 
 def resume_signal():

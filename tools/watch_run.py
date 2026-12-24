@@ -301,8 +301,8 @@ def main():
 
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default=os.path.join(ROOT, "logs", "run_session"))
-    # GUI 入口写 logs/ok-script.log，但 ok 自己的 FileHandler 缺席时由
-    # src/util/log_fallback.py 接管写 logs/run.log（2026-11-13 实跑就是这种）。
+    # GUI 入口写 logs/ok-script.log。logs/run.log 是已移除的旧兜底
+    # （src/util/log_fallback.py）的遗留文件，这里仍兼容读取旧目录。
     ap.add_argument("--log", default=None,
                     help="日志文件；默认取 run.log / ok-script.log 里更新的那个")
     # 安装版的运行目录在 %LOCALAPPDATA% 旁边（D:\\ok-hacking\\data\\...\\working），

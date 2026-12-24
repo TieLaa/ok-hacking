@@ -13,7 +13,6 @@ from src.tasks.training.handlers.match import new_match_flags
 from src.tasks.training.strategy import styles
 from src.tasks.ui import labels
 from src.util.emergency_stop import STOP
-from src.util.log_fallback import ensure_run_log
 
 # 点击流水 / 事件截图的落盘细节**全部在 src/tasks/evidence.py**（2026-11-10 归口：
 # 原来这里和各 handler 各自拼路径，一共 7 个写入点）。本文件只决定「存什么」。
@@ -231,10 +230,8 @@ class TrainingFlowMixin:
         # 每局重置：这一局已经买到过哪几张「笔记继承 / 球员位置」（见
         # `places/street.top_gacha_got`）。不清就会拿上一局的记录少留 120。
         self._top_gacha_got = set()
-        # 日志文件自检（2026-11-10）：GUI 跑任务时 ok 的 FileHandler 会失踪，
-        # 整场运行没有日志落盘。这里每次开局确认一次，没有就由我们补一个
-        # 写 logs/run.log 的 handler（细节见 src/util/log_fallback.py）。
-        ensure_run_log()
+        # 日志由 ok-script 自己落盘（3.0.19 起走 QueueListener，3.0.29 起 UI 日志投递
+        # 失败时文件日志也会保活）；旧的 logs/run.log 兜底已移除，见 docs/PROMPT_PLAYBOOK.md。
         # 暂停中不要开新局（刷分模式会在两局之间回来）：等着，继续后接着开
         self.wait_while_paused()
         # MCP / GUI 双入口：定本次运行的产物根。MCP 的 runner 已经 reset+verify 过，

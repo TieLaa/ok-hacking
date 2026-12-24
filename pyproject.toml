@@ -11,7 +11,7 @@ dependencies = []
 # 并删除了 QtXml 等模块；本项目不用它，直接声明官方 Essentials。
 # 界面已全部用 ok.ui.qt.kit 控件（2026-12-08 删掉旧监控页后不再依赖 qfluentwidgets）。
 qt = [
-    "ok-script[adb,default,ocr]==3.0.19",
+    "ok-script[adb,default,ocr]==3.0.34",
     "pyside6-essentials==6.11.1",
     "openvino",
     "opencv-python",

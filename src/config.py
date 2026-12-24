@@ -17,7 +17,8 @@ install_quiet_filters()
 # 必须在 OCR 初始化前关掉。同样靠本模块的 import 时机覆盖所有启动路径。
 disable_openvino_telemetry()
 
-# ok-script 3.0.19 的 onnxocr 初始化只传 use_npu/use_openvino，
+# ok-script 3.0.34 的 onnxocr 初始化仍不透传 det_limit_side_len（只传
+# use_npu/use_openvino，可选透传 npu_short_lines/share_inputs）；
 # `ocr.params.det_limit_side_len` 到不了引擎（引擎默认 960）。
 # 这里在导入时给 ONNXPaddleOcr 补默认值，让 live 和离线工具用同一个缩放上限；
 # 不改 ok-script 本体，换版本后这个补丁会自然失效（那时再看新版本是否已支持 params）。
@@ -102,7 +103,7 @@ config = {
     'global_configs': [key_config_option],
     # 'screenshot_processor': make_bottom_right_black, # 可选：截图时修改 frame（本游戏暂不需要）
     'gui_icon': 'icons/icon.png', #窗口图标, 最好不需要修改文件名
-    'wait_until_before_delay': 0,   # 框架不读（2.0.20 与 3.0.19 均无引用）；实际生效的是下面的 wait_until_settle_time
+    'wait_until_before_delay': 0,   # 框架不读（3.0.34 仍未引用）；实际生效的是下面的 wait_until_settle_time
     'wait_until_check_delay': 0,    # 框架不读（同上）
     'wait_until_settle_time': 0, #调用 wait_until时候, 在第一次满足条件的时候, 会等待再次检测, 以避免某些滑动动画没到预定位置就在动画路径中被检测到
     'ocr': { #可选, 使用的OCR库
@@ -133,7 +134,7 @@ config = {
         # 2026-10-29 收窄成只有 WGC 时误伤了这条回退，导致 Win10 用户报
         # `cant find a usable windows capture`。
         'capture_method': ['WGC', 'BitBlt_RenderFull'],
-        'check_hdr': False, # 框架不读（2.0.20 与 3.0.19 均无引用）
+        'check_hdr': False, # 框架不读（3.0.34 仍未引用）
         'force_no_hdr': False, # 框架不读（同上）
         'require_bg': True # 框架不读（同上）；后台截图实际由上面的 capture_method 顺序保证
     },

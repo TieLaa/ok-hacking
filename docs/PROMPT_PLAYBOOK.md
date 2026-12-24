@@ -1365,10 +1365,11 @@ runtime，reload_tasks 只刷新已注册任务模块。
 - 修法：探针里**先把要写的绝对路径打出来** + `os.makedirs(dirname, exist_ok=True)`
   + 写完后 `print(os.path.getsize(path))` 自检；或者干脆别写文件，
   直接 `print` 到 stdout（`sys.stdout.reconfigure(encoding="utf-8")`）。
-  另外：GUI 的 `logs/ok-script.log` 在多实例下启动后就不再写入，**不可靠** ——
-  2026-11-10 已加兜底（`src/util/log_fallback.py`，由 `flow.run_one_round` 每次开局
-  自检）：ok 的 FileHandler 缺席时改写 `logs/run.log`，并在第一行写明缺了哪些
-  handler。排查界面问题时**两份日志都看**，再看 `logs/clicks.jsonl`；
+  另外：GUI 的 `logs/ok-script.log` 在多实例下启动后不再写入的旧问题，当时（2026-11-10）
+  用 `src/util/log_fallback.py` 兜底写过 `logs/run.log`；2026-12-24 升级 ok-script 3.0.34 后
+  该兜底已移除（3.0.19 起日志走 QueueHandler，它的 FileHandler 检查恒为假；3.0.29 起
+  UI 日志投递失败时上游也会保住文件日志）。排查界面问题时看 `logs/ok-script.log`
+  （`logs/run.log` 只在旧版本遗留目录里出现），再看 `logs/clicks.jsonl`；
   需要确认界面真实画面时用 `tools/win_shot.py <pid> out.jpg` 抓真窗口 + 像素统计。
 - 提示词里应该加的那句：**「诊断脚本第一版就要能自证：绝对路径打出来、目录
   `makedirs` 掉、写完校验 size。『探针没输出』永远先当成『探针挂了』，
