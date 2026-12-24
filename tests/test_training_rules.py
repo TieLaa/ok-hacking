@@ -9719,7 +9719,7 @@ class PurchaseRules(unittest.TestCase):
         task, texts = self._shop([("精力饮料", 30)])
         task.close_shop(texts)
         self.assertEqual(task.actions[-1],
-                         ("click", int(1920 * 0.929), int(1080 * 0.162)))
+                         ("click", int(1920 * 0.931), int(1080 * 0.162)))
 
     def test_close_shop_ignores_card_x_and_merged_x1(self):
         """售罄卡的大 X、OCR 拼出的「X1」都不是关闭按钮 → 走兜底坐标。"""
@@ -9729,7 +9729,7 @@ class PurchaseRules(unittest.TestCase):
             task.close_shop(texts)
             self.assertEqual(
                 task.actions[-1][1:],
-                (int(1920 * 0.929), int(1080 * 0.162)), decoy.name)
+                (int(1920 * 0.931), int(1080 * 0.162)), decoy.name)
 
     def test_shop_purchase_stops_when_title_does_not_match(self):
         """点卡后右侧对不上 → 不点购买条、关店（防止买走上一件）。"""
