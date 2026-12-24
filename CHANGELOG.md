@@ -7,6 +7,16 @@ here, it falls back to that version's commit messages.
 Format: `## <version>` starts a version, `- ` starts one change. The About page
 lists the entries of **every** version between the installed one and the target.
 
+## v0.3.12
+
+- Adapted to the new "雪原越冬" season: the shop splits original/current prices, skips frozen items and scrolls through pages; weekends add new locations (林中小屋/湖边步道/渔港食堂/商业街) and canteen job options.
+- Winter subject selection now scores weighted style building materials × attribute temperature net gain × people multiplier; fixed bonus digits sticking to caps, missed negatives and attribute-rank letter/digit merging.
+- Shop rules updated: 0-coin items are buyable and prioritized for every style, style-exclusive items ignore card color, and stamina-recovery items/gacha cards require a stamina gap > 60.
+- Winter codex adds the mystery supply box, blind-box sandwich, New Year lucky bag and custom sandwich; truncated long names, event-banner overlaps and flickering blue/purple rarity are now handled, and the shop no longer closes on an empty frame.
+- Added the new character 岚山吟子 and enabled shop-style captain selection; dialog pages with Skip tap Skip first, and unknown pages no longer tap attribute/building numbers.
+- Toasts now appear in the center of the window and training results stay until manually closed; upgraded ok-script 3.0.34 / pyappify 1.0.30 for more stable capture and logging.
+- Added a manual recording tool that saves frames, notes, OCR and chosen actions per page and builds an HTML overview.
+
 ## v0.3.11
 
 - Two-choice and three-choice events now detect long-choice bars by image shape, so numbered options or changed spacing no longer stall the event page; option text is still used for the choice rules.
