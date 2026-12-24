@@ -38,6 +38,8 @@
     4. 恢复精力的卡**三类资格门槛**（2026-11-08 用户口径，`recover_rejected`）：
        ① 立刻恢复xx → 当前+xx 超上限拒买（溢出）；② 全部恢复 → 缺口 >100 才买；
        ③ 接下来几日恢复xx → 当前精力不到上限一半才买。读不到精力不拦。
+       2026-12-24 用户口径（2026-12-25 澄清）：购买恢复精力商品/扭蛋都要有
+       缺口门槛——**精力缺口 >60 才买**（缺口≤60 一律拒；不设当前精力绝对值）。
        ① 的 xx 按 2026-12-07 口径拆两段：基础全额、增强额外只算一半；
        持续段（每天恢复xx）不参与判断 —— 基础装得下、加全增强会溢出时，
        仍有一半的情况会买。
@@ -81,7 +83,8 @@ from src.tasks.ui import labels
 from src.tasks.training import attributes
 from src.tasks.training import codex
 from src.tasks.training import params
-from src.tasks.training.constants import SHOP_SEASON_WEEKS
+from src.tasks.training.constants import (SHOP_SEASON_WEEKS,
+                                          STAMINA_RECOVER_GAP_MIN)
 
 
     # 地点名（地图上的按钮文字 / 状态里的键）
@@ -285,13 +288,15 @@ class StreetPlace:
             return int(min(c["recover"], room) * 0.5)
 
         def recover_rejected(c):
-            """恢复卡的三类资格门槛（用户 2026-11-08 / 2026-12-07 口径），过不了 → 不买。
+            """恢复卡的门槛（用户 2026-11-08 / 2026-12-07 / 2026-12-24 口径），过不了 → 不买。
 
             读不到精力/上限时**不拦**（顶栏 OCR 抖一帧不能让扭蛋整拍罢工，
             同「第 7 周周数读不到不过滤」的既有口径）。
             混合卡（立刻60 + 每天20×4天）：持续部分不占这次的口子；
             立刻段拆基础/增强（2026-12-07 用户口径）：基础全额、增强只算一半
             —— 基础装得下、加上全部增强会溢出时，仍有一半的情况会买。
+            另有缺口门槛（2026-12-24 用户口径，2026-12-25 澄清）：精力缺口
+            必须 >60 才买，不设当前精力绝对值门槛（全部恢复的 >100 更严）。
             """
             if not self.is_stamina_recover_card(c.get("effect")):
                 return None
@@ -311,10 +316,14 @@ class StreetPlace:
                 if stamina + need > stamina_max:
                     return (f"立刻 {base}+{extra}÷2={need} 会溢出"
                             f"（{stamina}+{need}>{stamina_max}）")
+                if room <= STAMINA_RECOVER_GAP_MIN:
+                    return f"精力缺口 {room} ≤ {STAMINA_RECOVER_GAP_MIN}"
                 return None
             # ③ 接下来几日恢复xx（没有立刻量）：精力还剩一半以上时不缺这几天的
             if stamina_max > 0 and stamina / stamina_max >= 0.5:
                 return f"精力 {stamina}/{stamina_max} ≥ 一半"
+            if room <= STAMINA_RECOVER_GAP_MIN:
+                return f"精力缺口 {room} ≤ {STAMINA_RECOVER_GAP_MIN}"
             return None
 
         ok = []

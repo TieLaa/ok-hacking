@@ -124,6 +124,7 @@
   （None）按 `SHOP_STAMINA_UNKNOWN_ASSUME`(45) 保守估算**（2026-11-12 实跑：
   130/130 买了酸奶+ 和精力饮料，溢出 100 点）。登记表 `constants.SHOP_STAMINA_ITEMS` 由用户实跑
   采集、会话登记（列表卡无效果文本，只能按名字认）。
+  **精力缺口门槛**（2026-12-24 用户口径，2026-12-25 澄清）：恢复精力商品/扭蛋缺口 ≤60 一律拒买（>60 才买），不设当前精力绝对值条件。
 - 位置：**只有两处** —— 判据在 `daycycle.late_shop_step`（和「训练/休息」「出行」
   两个日入口同一个模块），调用点是 `flow.run` 主循环里、`_handle_any` 之前
   （`if self.late_shop_step(texts): continue`）。**不是**一个独立 handler，

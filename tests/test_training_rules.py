@@ -1106,6 +1106,28 @@ class GachaRules(unittest.TestCase):
         self.assertLess(task.actions[0][1], 900)            # 选第一张运控卡
         self.assertIn("溢出", "".join(task.logs))
 
+    def test_recover_immediate_needs_gap_over_60(self):
+        """2026-12-24 用户口径：恢复精力扭蛋也要精力缺口 >60 才买；不设当前精力<60。"""
+        card = ("精力恢复",
+                "立刻恢复45精力，之后每天恢复10点，持续4天，队友属性小幅提升")
+        # 75/130：缺口 55，+45 不溢出也拒（缺口≤60）
+        task = FakeTask(gacha_texts([
+            ("运控增加++", "主力运控+72，队友属性大幅提升"),
+            card,
+        ], stamina="75/130", money="300", price=["100", "100"]),
+            qualities=["金", "金"], mates=[False, False])
+        self.assertTrue(task.handle_street(task._texts))
+        self.assertLess(task.actions[0][1], 900)            # 改选属性卡
+        self.assertIn("缺口 55 ≤ 60", "".join(task.logs))
+        # 64/130：缺口 66（当前 64 也买，不要求 <60），+45=109 不溢出
+        task = FakeTask(gacha_texts([
+            ("运控增加++", "主力运控+72，队友属性大幅提升"),
+            card,
+        ], stamina="64/130", money="300", price=["100", "100"]),
+            qualities=["蓝", "金"], mates=[False, False])
+        self.assertTrue(task.handle_street(task._texts))
+        self.assertGreaterEqual(task.actions[0][1], 900)    # 只剩金恢复卡 → 买
+
     def test_full_recover_needs_big_gap(self):
         """2026-11-08 用户口径②：「全部恢复」缺口 >100 才买，≤100 拒。
 
@@ -5231,22 +5253,25 @@ class PlaceModulesRules(unittest.TestCase):
         task = FakeTask([])
         yogurt_plus = {"name": "酸奶+", "price": 130, "quality": "金"}
         self.assertIn("溢出", task.shop_stamina_gate(yogurt_plus, 130, 130))
-        # 基础款精力饮料：图鉴实抓精力+20（2026-11-24），缺口 ≥20 才能喝
+        # 基础款精力饮料：图鉴实抓精力+20（2026-11-24），不溢出且缺口 >60 才买
         drink = {"name": "精力饮料", "price": 30, "quality": "蓝"}
         self.assertIn("溢出", task.shop_stamina_gate(drink, 115, 130))
-        self.assertIsNone(task.shop_stamina_gate(drink, 110, 130))
-        # 酸奶 +60：缺口 50 会溢出，缺口 60 刚好不溢出
+        self.assertIn("缺口", task.shop_stamina_gate(drink, 110, 130))  # 缺口 20
+        self.assertIsNone(task.shop_stamina_gate(drink, 69, 130))       # 缺口 61
+        # 酸奶 +60：缺口 50 溢出；缺口 60 不溢出但 ≤60 拒；缺口 71 买
+        # （2026-12-24 口径：缺口 >60 才买，不设当前精力 <60 门槛）
         yogurt = {"name": "酸奶", "price": 100, "quality": "紫"}
         self.assertIn("溢出", task.shop_stamina_gate(yogurt, 80, 130))
-        self.assertIsNone(task.shop_stamina_gate(yogurt, 70, 130))
+        self.assertIn("缺口", task.shop_stamina_gate(yogurt, 70, 130))
+        self.assertIsNone(task.shop_stamina_gate(yogurt, 59, 130))
 
     def test_shop_skips_blue_when_only_blue(self):
         """2026-11-12 用户口径：默认不买蓝色 —— 店里只剩蓝/白就关店。"""
         items = [
-            {"name": "投射教科书", "price": 100, "quality": "蓝", "x": 100, "y": 100},
+            {"name": "全能饮料", "price": 60, "quality": "蓝", "x": 100, "y": 100},
         ]
         task = FakeTask([])
-        task._style = "训练流"
+        task._style = "商店流"
         pick, reason = task.pick_shop_item(items, 500, "红包→彩→金→紫")
         self.assertIsNone(pick)
         self.assertIn("蓝/白", reason)

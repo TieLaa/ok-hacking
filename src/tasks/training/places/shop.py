@@ -47,7 +47,8 @@ from src.tasks.training.constants import (LATE_SHOP_FROM_WEEK,
                                           SHOP_NEVER_BUY,
                                           SHOP_SEASON_WEEKS,
                                           SHOP_STAMINA_ITEMS,
-                                          SHOP_STAMINA_UNKNOWN_ASSUME)
+                                          SHOP_STAMINA_UNKNOWN_ASSUME,
+                                          STAMINA_RECOVER_GAP_MIN)
 from src.tasks.training.strategy import styles
 from typing import NamedTuple
 
@@ -243,10 +244,9 @@ class ShopPlace:
         """读出商品列表（`read_shop_items` 的封装）。"""
         return self.read_shop_items(texts)
 
-    # 2026-12-24 用户口径：商店买恢复精力商品不只看能不能装下（溢出），
-    # 缺口必须 >60，且当前精力绝对值要 <60（不买小缺口/还很高的精力）。
-    SHOP_STAMINA_GAP_MIN = 60
-    SHOP_STAMINA_ABS_MAX = 60
+    # 2026-12-24 用户口径（2026-12-25 澄清）：购买恢复精力商品要有门槛——
+    # 精力缺口必须 >60 才买；没有「当前精力 <60」这条绝对值条件。
+    SHOP_STAMINA_GAP_MIN = STAMINA_RECOVER_GAP_MIN
 
     def shop_stamina_gate(self, item, stamina, stamina_max):
         """这件恢复精力商品过不过三类门槛？返回拒因字符串，None = 能买。
@@ -256,6 +256,8 @@ class ShopPlace:
           ① 立刻恢复 N：当前 + N > 上限 → 溢出，拒买
           ② 全部恢复：上限 − 当前 ≤ 100 → 缺口太小，拒买
           ③ 接下来几日恢复：当前 / 上限 ≥ 1/2 → 精力还够，拒买
+        2026-12-24 用户口径（2026-12-25 澄清）：以上恢复精力商品还要过缺口
+        门槛——精力缺口 ≤60 一律拒买（缺口 >60 才买）；不设当前精力绝对值门槛。
         登记表里恢复量是 None（还没采集到）→ 按 `SHOP_STAMINA_UNKNOWN_ASSUME`
         保守估算（2026-11-12：满精力照买过一瓶酸奶+，溢出 100 点）；
         读不到精力/上限 → 不拦（同「周数读不到不过滤」口径，OCR 抖一帧不罢工）。
@@ -299,13 +301,13 @@ class ShopPlace:
             if room <= self.SHOP_STAMINA_GAP_MIN:
                 return (f"精力缺口 {room} ≤ {self.SHOP_STAMINA_GAP_MIN}"
                         f"（{stamina}/{stamina_max}）")
-            if stamina >= self.SHOP_STAMINA_ABS_MAX:
-                return (f"当前精力 {stamina} ≥ {self.SHOP_STAMINA_ABS_MAX}"
-                        f"（{stamina}/{stamina_max}）")
             return None
         if kind == "daily":
             if stamina / stamina_max >= 0.5:
                 return f"精力 {stamina}/{stamina_max} ≥ 一半"
+            if room <= self.SHOP_STAMINA_GAP_MIN:
+                return (f"精力缺口 {room} ≤ {self.SHOP_STAMINA_GAP_MIN}"
+                        f"（{stamina}/{stamina_max}）")
             return None
         return None
 
