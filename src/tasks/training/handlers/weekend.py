@@ -49,6 +49,9 @@ class WeekendHandlers:
     # 2026-12-20：商店卡片连续几拍不完整就先等下一拍（不买/不关店/不写待买清单），
     # 超限后按已解析出的完整卡继续，避免和歌长动画把流程卡死。
     SHOP_INCOMPLETE_WAIT_TICKS = 3
+    # 活动横幅（丰收盛典等）盖住左上卡片时名字只剩残字（神秘补给箱→箱）；
+    # 最多等约 12 秒让横幅消失，避免按残缺列表买错顺序。
+    SHOP_BANNER_WAIT_TICKS = 20
 
     # 地点详情弹窗的「前往XXX」：公园点「划船」只是打开详情，还要再点这个。
     # 2026-11-01：原来是一个正则塞了 9 个地点名（住在通用层里 → 新增地点就要改
@@ -249,6 +252,7 @@ class WeekendHandlers:
                      or self.current_day(texts))
         if getattr(self, "_shop_day", None) != entry_key:
             self._shop_incomplete_ticks = 0
+            self._shop_banner_ticks = 0
             self._shop_frozen_names = set()
             self._winter_shop_scan_key = None
             self._winter_shop_flipped = False
@@ -260,6 +264,17 @@ class WeekendHandlers:
         money = self.read_money(texts)
         items = self.shop_items(texts)
         info = getattr(self, "_shop_parse", None) or {}
+        if info.get("banner_over"):
+            ticks = getattr(self, "_shop_banner_ticks", 0) + 1
+            self._shop_banner_ticks = ticks
+            if ticks <= self.SHOP_BANNER_WAIT_TICKS:
+                if ticks == 1:
+                    self.log_info("商店：活动横幅遮挡货架 → 等横幅消失再处理")
+                return True
+            self.log_warning(
+                f"商店：活动横幅连续 {ticks} 拍未消失 → 按已解析商品继续")
+        else:
+            self._shop_banner_ticks = 0
         ready = bool(info.get("complete"))
         if ready:
             self._shop_incomplete_ticks = 0

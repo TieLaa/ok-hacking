@@ -148,6 +148,20 @@ class ShopCardsTest(unittest.TestCase):
         self.assertEqual(info["suspicious"], [])
         self.assertIn("150140", [c["text"] for c in info["clipped"]])
 
+    def test_banner_over_shelf_flagged(self):
+        """丰收盛典横幅盖住货架区（左上卡片）时标记 banner_over。"""
+        task = ShopCardTask.__new__(ShopCardTask)
+        task.frame = None
+        task.width, task.height = 1600, 900
+        texts = [Box(x=186, y=215, width=209, height=64, name="丰收盛典"),
+                 Box(x=310, y=220, width=130, height=35, name="投射教科书"),
+                 Box(x=305, y=600, width=70, height=40, name="100")]
+        task.read_shop_items(texts)
+        self.assertTrue(task._shop_parse["banner_over"])
+        right = task.shop_cards_parse([
+            Box(x=1200, y=300, width=100, height=30, name="丰收盛典")])
+        self.assertFalse(right["banner_over"])
+
 
 if __name__ == "__main__":
     unittest.main()
