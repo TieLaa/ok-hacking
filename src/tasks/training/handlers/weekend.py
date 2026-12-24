@@ -49,6 +49,9 @@ class WeekendHandlers:
     # 2026-12-20：商店卡片连续几拍不完整就先等下一拍（不买/不关店/不写待买清单），
     # 超限后按已解析出的完整卡继续，避免和歌长动画把流程卡死。
     SHOP_INCOMPLETE_WAIT_TICKS = 3
+    # 2026-12-25 实拍：购买后弹「购买并使用」剧情，回店那拍卡片不完整且
+    # items 解析为空；空帧继续等几拍，不当作「本页没有可买的」去上滑/关店。
+    SHOP_EMPTY_WAIT_TICKS = 3
     # 活动横幅（丰收盛典等）盖住左上卡片时名字只剩残字（神秘补给箱→箱）；
     # 每检测到一次新横幅等 0.3 秒并重置等待计数，最多约 18 秒兜底。
     SHOP_BANNER_WAIT_TICKS = 20
@@ -252,6 +255,7 @@ class WeekendHandlers:
                      or self.current_day(texts))
         if getattr(self, "_shop_day", None) != entry_key:
             self._shop_incomplete_ticks = 0
+            self._shop_empty_ticks = 0
             self._shop_banner_ticks = 0
             self._shop_banner_key = None
             self._shop_frozen_names = set()
@@ -286,6 +290,7 @@ class WeekendHandlers:
         ready = bool(info.get("complete"))
         if ready:
             self._shop_incomplete_ticks = 0
+            self._shop_empty_ticks = 0
         else:
             # 卡片不完整（淡入/动画/OCR 漏读）：先用主循环本来每拍就有的 OCR
             # 等下一拍，不额外抓帧；不完整帧不买、不关店、不写待买清单。
@@ -295,6 +300,18 @@ class WeekendHandlers:
                 if ticks == 1:
                     self.log_info("商店：卡片未完整（动画/漏读）→ 等下一拍再处理")
                 return True
+            if not items and not info.get("legacy"):
+                # 2026-12-25 实拍 4ec6dc3e 23:59:04：买完特调专属饮料触发剧情弹窗，
+                # 回店那拍卡片不完整且 items 为空。空帧 ≠ 本页没有可买的：
+                # 直接走「当前页没有可买的 → 上滑/关店」会把第 1 页剩的紫卡漏掉。
+                empties = getattr(self, "_shop_empty_ticks", 0) + 1
+                self._shop_empty_ticks = empties
+                if empties <= self.SHOP_EMPTY_WAIT_TICKS:
+                    if empties == 1:
+                        self.log_info("商店：卡片不完整且未解析出商品 → 再等下一拍")
+                    return True
+            else:
+                self._shop_empty_ticks = 0
             self.log_warning(
                 f"商店：连续 {ticks} 拍卡片仍不完整 → 按已解析商品继续"
                 "（不更新待买清单）")
@@ -443,6 +460,10 @@ class WeekendHandlers:
         if matched and matched.get("name"):
             pick["name"] = matched["name"]
         # 右侧黄色购买条（实机相对位置 0.79, 0.84）
+        # 购买后可能弹「购买并使用」剧情页再回店：清掉未完整/空帧计数，
+        # 回店重新给满等待额度（否则旧的连续不完整计数会立刻超限）。
+        self._shop_incomplete_ticks = 0
+        self._shop_empty_ticks = 0
         self.click(int(self.width * 0.79), int(self.height * 0.84), after_sleep=0.8)
         self.log_info(f"商店：买「{pick['name']}」{pick['price']}（{pick['quality']}｜零用钱 {money}）")
 
@@ -474,6 +495,9 @@ class WeekendHandlers:
         x1, y1, x2, y2 = self.SHOP_GRID_SWIPE
         if not up:
             y1, y2 = y2, y1
+        # 翻页后是全新一页卡片，未完整/空帧计数从 0 重新等。
+        self._shop_incomplete_ticks = 0
+        self._shop_empty_ticks = 0
         self.swipe(int(self.width * x1), int(self.height * y1),
                    int(self.width * x2), int(self.height * y2),
                    duration=0.5, after_sleep=0.7, settle_time=0.1)
@@ -504,6 +528,10 @@ class WeekendHandlers:
             # 未知商品即使价格读成 0 也要点开详情（年货福袋等），不能再跳过
             if name in cache:
                 detail = cache[name]            # 上次读到的详情
+                canon = (getattr(self, "_shop_canon_names", None)
+                         or {}).get(name)
+                if canon and canon != item.get("name"):
+                    self._rename_shop_item(item, canon)
                 if detail is None:
                     continue                    # 明确缓存为无 → 不再重复点
             else:
@@ -514,7 +542,7 @@ class WeekendHandlers:
             item["detail"] = detail
             item["detail_category"] = self.parse_shop_detail(detail)
             item["stamina_amount"] = self.parse_shop_stamina(detail)
-            self.log_info(f"商店：详情「{name}」→ {detail[:40]}"
+            self.log_info(f"商店：详情「{item['name']}」→ {detail[:40]}"
                           f"（{item['detail_category'] or '认不出'}）")
 
     def shop_select(self, item):
@@ -572,11 +600,39 @@ class WeekendHandlers:
             self.log_debug(f"商店：点「{name}」后详情标题对不上 → 不采信")
         return title, texts
 
+    @staticmethod
+    def _shop_canonical_name(title):
+        name = (title or "").replace("补给", "").strip()
+        matched = codex.lookup(name) if name else None
+        return ((matched or {}).get("name") or "").strip()
+
+    def _rename_shop_item(self, item, canon):
+        """残片名以详情标题解析出的图鉴全名为准，同步货架累积/缓存映射。"""
+        old = item.get("name")
+        item["name"] = canon
+        acc = getattr(self, "_winter_shelf_acc", None)
+        if isinstance(acc, dict) and old in acc:
+            entry = acc.pop(old)
+            if canon not in acc:
+                entry = dict(entry or {})
+                entry["name"] = canon
+                acc[canon] = entry
+        canon_map = getattr(self, "_shop_canon_names", None)
+        if not isinstance(canon_map, dict):
+            canon_map = self._shop_canon_names = {}
+        if old:
+            canon_map[old] = canon
+
     def probe_shop_detail(self, item):
         """点一下卡片（只选中），读右侧详情面板的效果文本；读不到 None。"""
         title, texts = self.shop_select(item)
         if title is None:
             return None
+        # 残片卡名（饮料 / 守秘籍+ / 书+）以详情标题里的图鉴全名为准：
+        # unknown 判断 / 待买清单 / 购买都用规范名，不再把残片记成未识别商品。
+        canon = self._shop_canonical_name(title)
+        if canon and canon != item.get("name"):
+            self._rename_shop_item(item, canon)
         parts = []
         for t in texts:
             s = (t.name or "").strip()

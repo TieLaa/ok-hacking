@@ -853,8 +853,9 @@ class TrainingParsersMixin:
                     other_boxes.append(t)
                 elif (rel_y <= 0.45 and 2 <= len(s) <= 12
                         and self._shop_has_cjk(s)
-                        and not any(k in s for k in labels.SHOP_BANNER_TEXTS)
-                        and "时间" not in s and "商店" not in s):
+                        and t.height <= rh * 0.22
+                        and not any(k in s for k in self.SHOP_NON_ITEM_WORDS)
+                        and not any(k in s for k in labels.SHOP_BANNER_TEXTS)):
                     name_candidates.append(t)
                 else:
                     other_boxes.append(t)
@@ -966,7 +967,10 @@ class TrainingParsersMixin:
     # 不属于商品名的界面/活动文字（网格补洞时不能当成卡片名依据）
     # 不能写「神秘 / 补给」这种子串：会误伤商品名「神秘补给箱」；徽标只认整词。
     SHOP_NON_ITEM_WORDS = ("时间", "商店", "剩余", "售罄", "售磬", "折扣",
-                           "欢迎", "赠品", "福利", "补货", "能力详情")
+                           "欢迎", "赠品", "福利", "补货", "能力详情",
+                           # 2026-12-25 实拍：雪原卡面/详情美术字，不是商品名
+                           "效果激增", "效果提升", "道具升级", "全部器材",
+                           "熟练度", "随机", "获得", "购买并使用")
 
     def _shop_fill_grid_rects(self, rects, texts):
         """新版商店（2026-12-24）：高亮/遮挡卡片可能检不出外框，按网格+OCR 名字补回。"""
@@ -1008,6 +1012,8 @@ class TrainingParsersMixin:
         for t in texts:
             s = (t.name or "").strip()
             if not (2 <= len(s) <= 12 and self._shop_has_cjk(s)):
+                continue
+            if t.height > h * 0.22:     # 卡面大字特效（效果激增/效果提升）不是卡名
                 continue
             if s in ("补给", "神秘"):
                 continue
@@ -1112,11 +1118,29 @@ class TrainingParsersMixin:
             unassigned.append(t)
             if self._shop_box_role(t.name) in ("stock", "sold", "price"):
                 suspicious.append(t)
-        complete = (len(cards) >= self.SHOP_CARD_MIN_COUNT
-                    and all(c["complete"] for c in cards)
-                    and not suspicious)
-        items = []
+        # 2026-12-25：同帧同名卡=错位矩形/补货动画帧（实跑 8 件而不是 6 件）。
+        # 去重（保留完整/有价格的那张）并标不完整，让 handle_shop 等下一拍；
+        # 超限后按去重列表继续，不再把同名重复商品拿去排序/购买。
+        seen_cards, unique_cards, duplicate = {}, [], False
         for c in cards:
+            nm = c.get("name")
+            if nm:
+                if nm in seen_cards:
+                    duplicate = True
+                    prev = seen_cards[nm]
+                    if ((c.get("complete") and not prev.get("complete"))
+                            or (c.get("price") is not None
+                                and prev.get("price") is None)):
+                        unique_cards[unique_cards.index(prev)] = c
+                        seen_cards[nm] = c
+                    continue
+                seen_cards[nm] = c
+            unique_cards.append(c)
+        complete = (len(unique_cards) >= self.SHOP_CARD_MIN_COUNT
+                    and all(c["complete"] for c in unique_cards)
+                    and not suspicious and not duplicate)
+        items = []
+        for c in unique_cards:
             if c["complete"] and not c["sold_out"]:
                 items.append({
                     "name": c["name"],
@@ -1135,7 +1159,7 @@ class TrainingParsersMixin:
             "complete": bool(complete),
             "banner_over": self._shop_banner_over(texts),
             "banners": self._shop_banners(texts),
-            "cards": cards,
+            "cards": unique_cards,
             "items": items,
             "clipped": clipped,
             "unassigned": unassigned,
@@ -1331,8 +1355,16 @@ class TrainingParsersMixin:
         紫卡 HSL 偏紫（OpenCV H≈124~132、S≈40、V≈251），
         金卡是暖黄（H≈20~40、S 更高），蓝卡 H≈100~115。
         采样卡片的**左右两条内边**（避开中间图标和文字），取中位色相。
-        颜色只用来筛「彩/金/紫」，认不出来就按「其他」处理（不买），
-        宁可少买也不乱花钱。
+
+        2026-12-25 雪原商店实拍：冰封淡色玻璃把紫/金卡偏成淡蓝/青灰 ——
+        紫卡 H 从 130~140 掉到 110 左右、V 从 248+ 降到 230；金卡 H 掉到
+        87~90。旧阈值 `90<=H<115` 全判蓝，导致同一张卡相邻帧蓝/紫来回跳，
+        买完 A 改买 B、回头又买 A。现按 V/S 区分冰冻偏移，正常阈值不变：
+          - H 108~115、S>=60、V<=238 → 冰冻紫（正常蓝 H<=105）；
+          - H 85~102、S<=55、V<=220 → 冰冻金；
+          - S<34 的极淡卡（冰冻特调类）不判蓝，当「其他」（照买、排序靠后）。
+        再按 (卡名, 现价) 记住见过的最高品质：冰冻只会读低，冲突时取高；
+        0 元商品品质随机不缓存。
         """
         frame = self.frame
         if frame is None:
@@ -1365,13 +1397,46 @@ class TrainingParsersMixin:
             return "其他", -1, -1
         hue = float(np.median(hsv[colored, 0]))
         sat = float(np.median(hsv[colored, 1]))
+        val = float(np.median(hsv[colored, 2]))
         if 10 <= hue <= 45 and sat >= 55:
-            return "金", hue, sat
-        if 115 <= hue <= 155:
-            return "紫", hue, sat
-        if 90 <= hue < 115:
-            return "蓝", hue, sat
-        return "其他", hue, sat
+            quality = "金"
+        elif 115 <= hue <= 155:
+            quality = "紫"
+        elif 108 <= hue < 115 and sat >= 60 and val <= 238:
+            quality = "紫"                 # 冰冻紫（正常紫 130~140 掉到 H≈110）
+        elif 85 <= hue < 102 and sat <= 55 and val <= 220:
+            quality = "金"                 # 冰冻金（正常金 24 掉到 87~90）
+        elif sat < 30:
+            quality = "其他"               # 极淡冰冻卡：不判蓝（照买，排序靠后）
+        elif 90 <= hue < 115:
+            quality = "蓝"
+        else:
+            quality = "其他"
+        quality = self._shop_quality_stable(name_box, price_box, quality)
+        return quality, hue, sat
+
+    def _shop_quality_stable(self, name_box, price_box, quality):
+        """品质记忆：同名同价只往高档走，抵抗冰冻把紫/金读成蓝/其他。"""
+        rank = {"蓝": 1, "紫": 2, "金": 3}
+        pname = (getattr(name_box, "name", "") or "").strip()
+        ptxt = (getattr(price_box, "name", "") or "").strip() \
+            if price_box is not None else ""
+        price_val = self._shop_parse_price(ptxt) if ptxt else None
+        if not pname or price_val in (None, 0):
+            return quality
+        memo = getattr(self, "_shop_quality_memo", None)
+        if not isinstance(memo, dict):
+            memo = self._shop_quality_memo = {}
+        key = (pname, price_val)
+        prev = memo.get(key)
+        if quality in rank:
+            if prev in rank and rank[prev] > rank[quality]:
+                return prev
+            memo[key] = quality
+            return quality
+        if prev in rank:
+            return prev
+        return quality
 
     @staticmethod
     def is_stamina_clear(text):

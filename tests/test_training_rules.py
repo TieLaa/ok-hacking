@@ -9646,6 +9646,76 @@ class PurchaseRules(unittest.TestCase):
         self.assertTrue(task.handle_shop(texts))
         self.assertIn("买「精力饮料」", "".join(task.logs))
 
+    def test_shop_empty_incomplete_frame_waits_instead_of_closing(self):
+        """2026-12-25 实拍：买完回店空帧不能当「本页没有可买的」去上滑/关店。"""
+        task, texts = self._shop([("精力饮料", 30)], money=500)
+        task._shop_try_key = "T"
+        task._shop_day = "T"
+
+        def empty_items(texts=None):
+            task._shop_parse = {
+                "complete": False, "legacy": False, "cards": [],
+                "items": [], "unassigned": [], "suspicious": []}
+            return []
+
+        task.shop_items = empty_items
+        task._shop_incomplete_ticks = 3          # 已超「按已解析继续」阈值
+        task._shop_empty_ticks = 0
+        closed = []
+        task.finish_shop = lambda texts=None: closed.append(True)
+        task._shop_swipe = lambda up=True: closed.append("swipe")
+        for _ in range(3):
+            self.assertTrue(task.handle_shop(texts))
+        self.assertEqual(closed, [])
+        # 第 4 拍仍空才按原逻辑继续（不无限等）
+        self.assertTrue(task.handle_shop(texts))
+        self.assertTrue(closed)
+
+    def test_buy_clears_incomplete_counter(self):
+        """超限后按已解析商品买了 → 清未完整/空帧计数，回店重新给等待额度。"""
+        task, texts = self._shop([("精力饮料", 30)], money=500, quality="蓝")
+        task._shop_try_key = "T"
+        task._shop_day = "T"
+        item = {"name": "精力饮料", "price": 30, "quality": "紫",
+                "x": 400, "y": 300}
+
+        def items(texts=None):
+            task._shop_parse = {
+                "complete": False, "legacy": False, "cards": [item],
+                "items": [item], "unassigned": [], "suspicious": []}
+            return [item]
+
+        task.shop_items = items
+        task._shop_incomplete_ticks = 3
+        task.shop_select = lambda it: ("精力饮料", [])
+        self.assertTrue(task.handle_shop(texts))
+        self.assertIn("买「精力饮料」", "".join(task.logs))
+        self.assertEqual(task._shop_incomplete_ticks, 0)
+        self.assertEqual(task._shop_empty_ticks, 0)
+
+    def test_read_shop_details_normalizes_fragment_name(self):
+        """残片名（守秘籍+）以详情标题「防守秘籍+」为准，缓存帧也一样。"""
+        task, _ = self._shop([("守秘籍+", 90)], money=500)
+        task.note_unknown_shop_detail = lambda *a, **k: None
+        calls = []
+
+        def select(it):
+            calls.append(it["name"])
+            return "防守秘籍+", [box(900, 500, "防守+40", 80, 30)]
+
+        task.shop_select = select
+        item = {"name": "守秘籍+", "price": 90, "quality": "紫",
+                "x": 400, "y": 300}
+        task.read_shop_details([item], 500)
+        self.assertEqual(item["name"], "防守秘籍+")
+        self.assertEqual(item["detail"], "防守+40")
+        self.assertEqual(len(calls), 1)
+        item2 = {"name": "守秘籍+", "price": 90, "quality": "紫",
+                 "x": 400, "y": 300}
+        task.read_shop_details([item2], 500)
+        self.assertEqual(item2["name"], "防守秘籍+")
+        self.assertEqual(len(calls), 1)          # 缓存命中不再点卡
+
     def test_shop_waits_when_banner_covers_shelf(self):
         """丰收盛典横幅盖住左上卡片时先等 0.3 秒，不按残缺列表买错顺序。"""
         task, texts = self._shop([("弹跳秘籍++", 120)], money=500)
