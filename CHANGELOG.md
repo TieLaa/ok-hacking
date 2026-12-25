@@ -7,6 +7,14 @@ here, it falls back to that version's commit messages.
 Format: `## <version>` starts a version, `- ` starts one change. The About page
 lists the entries of **every** version between the installed one and the target.
 
+## v0.3.15
+
+- Winter subject selection: during weeks 1–5 in extreme/severe cold, highest-level building material weights are balanced; from week 6 the current style's building is prioritized again.
+- Winter shop catalog adds "白神的训练手册", "白神特制饮料", "白神的笔记" and "超·白神的馈赠"; 招牌三明治 and 自选三明治 are separated again, and 牧场牛奶's stamina gate now uses its actual 60-point recovery.
+- The winter shop now confirms items via the right-side detail panel, matches truncated names to full codex titles, and checks the stamina gap for 0-coin stamina items as well; entering aligns to the first item and next-page swipes happen once.
+- Fixed restock transition frames skipping items and first-time title mismatches being treated as sold out: it retries on the next tick and only skips after consecutive mismatches, so free supply boxes and 白神的馈赠 are not missed.
+- Fixed stale frozen toasts making items get skipped; a first title mismatch now retries before deciding frozen or sold out.
+
 ## v0.3.14
 
 - Added "白神的馈赠" (free +50 allowance) to the winter shop catalog, so it no longer pauses waiting for recognition.
