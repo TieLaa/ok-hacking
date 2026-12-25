@@ -10232,13 +10232,13 @@ class PurchaseRules(unittest.TestCase):
         self.assertIn("只剩蓝/白商品", "".join(task.logs))
 
     def test_final_match_only_on_sunday(self):
-        """第7周周六不启用；属性最后一天前不买 → 关店。"""
+        """最终日规则只在周日启用；第 6 周起蓝卡已放开，周六蓝属性也买。"""
         task, texts = self._shop(
             [("弹跳秘籍+", 100)], money=300, week=7, day="六", quality="蓝")
         task.info["attrs"] = {"弹跳": 800}
         task._attr_caps = {"弹跳": 1575}
         self.assertTrue(task.handle_shop(texts))
-        self.assertNotIn("买「弹跳秘籍+」", "".join(task.logs))
+        self.assertIn("买「弹跳秘籍+」", "".join(task.logs))
 
     def test_final_match_needs_day(self):
         """星期读不到时不猜「最后一场」：保守不买属性。"""

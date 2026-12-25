@@ -12,6 +12,8 @@ lists the entries of **every** version between the installed one and the target.
 - Adapted to the winter lakeside-trail screen: walk/row/picnic are now shown as 后山鹿道/雾湖泛舟/雪见便当 while keeping the same decision rules; the page is no longer mistaken for the shop and looped.
 - Fixed the shop overlay being misread because of "出行" in the background; harvest-restock badges and effects that cover item names now wait for the banner to clear, instead of tapping cards and stalling.
 - The shop now leaves immediately when "零用钱不足" appears and skips further visits that day, instead of retrying purchases or tapping the buy bar by mistake.
+- Fixed the yellow teammate icon (dining car) being missed on gold subject buttons, so its building is still detected when the button background changes color.
+- From week 6, the shop no longer restricts blue-quality items for any style; white-quality items remain excluded.
 
 ## v0.3.12
 
