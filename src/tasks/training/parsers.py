@@ -3747,10 +3747,18 @@ class TrainingParsersMixin:
         return {"value": value, "label": label}
 
     def analyze_winter_subject(self, texts, subject):
-        """把新赛季科目页的建材/属性/小人读成预览补充字段。"""
+        """把新赛季科目页的建材/属性/小人/温度/周数读成预览补充字段。"""
         buildings = self.read_winter_buildings(texts)
         panel = self.read_winter_panel(texts)
         icons = self.read_winter_icons(texts)
+        temp = self.read_winter_temperature(texts)
+        week = None
+        current_day = getattr(self, "current_day", None)
+        if callable(current_day):
+            try:
+                week = current_day(texts)[0]
+            except Exception:                            # noqa: BLE001
+                week = None
         materials = {b: info["material"] for b, info in buildings.items()
                      if info["material"]}
         gains = [row for row in panel.values() if row["plus"] > 0]
@@ -3762,6 +3770,8 @@ class TrainingParsersMixin:
             "winter_materials": materials,
             "winter_panel": panel,
             "winter_icons": icons,
+            "winter_temp": temp,
+            "winter_week": week,
             "winter_attr_net": attr_net,
             "winter_net_main": main_net,
             "winter_net_sub": attr_net - main_net,

@@ -48,6 +48,10 @@ class TrainingScoringMixin:
             return table[n]
         return table[-1] + (n - len(table) + 1) * slope
 
+    # 雪原目标：前 6 周把营地温度保持在 -20℃以上（渡过暴风雪、进第 6 周雪灯祭）。
+    # 第 6 周后不再按温度调权，恢复本流派建筑优先。
+    WINTER_TEMP_GOAL_WEEKS = 6
+
     @classmethod
     def winter_style_building(cls, style):
         """雪原越冬：流派对应的主建筑材料。"""
@@ -55,20 +59,65 @@ class TrainingScoringMixin:
                 "扭蛋流": "营舍", "小游戏流": "营舍"}.get(style, "球场")
 
     @classmethod
-    def winter_material_score(cls, materials, style):
-        """建筑材料加权分：当前流派建筑 ×1，其它建筑 ×0.5。"""
+    def winter_material_mode(cls, temp=None, buildings=None, week=None):
+        """雪原建材权重模式 → `(低温均衡, 最高等级建筑元组)`。
+
+        2026-12-25 用户口径（直接看温度计下方文字）：
+        - 前 6 周（week<=6，读不到周数按前 6 周）极寒/严寒（低于 -20℃）：
+          等级最高的建筑 `+N` 建材权重 50%，其余建筑 100%，优先把温度抬回 -20℃；
+        - 寒冷（-20℃以上）：本流派建筑 100%，其它建筑 50%；
+        - 第 7 周起：不再看温度，一律本流派建筑优先。
+        温度文字缺失时才用数值（< -20）；都读不到按本流派口径。
+        建筑等级读不全时也按本流派口径。
+        """
+        if week is not None and week > cls.WINTER_TEMP_GOAL_WEEKS:
+            return False, ()
+        temp = temp or {}
+        label = (temp.get("label") or "").strip()
+        value = temp.get("value")
+        low = label in ("极寒", "严寒")
+        if not low and label != "寒冷" and value is not None:
+            low = value < -20
+        if not low:
+            return False, ()
+        lvs = {}
+        for b, info in (buildings or {}).items():
+            lv = info.get("lv") if isinstance(info, dict) else None
+            if lv is not None:
+                lvs[b] = lv
+        if not lvs or len(lvs) < len(buildings or {}):
+            return False, ()
+        top_lv = max(lvs.values())
+        return True, tuple(sorted(b for b, lv in lvs.items() if lv == top_lv))
+
+    @classmethod
+    def winter_material_score(cls, materials, style, temp=None,
+                              buildings=None, week=None):
+        """建筑材料加权分。
+
+        - 前 6 周低温（极寒/严寒）：最高等级建筑 ×0.5，其余 ×1.0（均衡升级升温）；
+        - 其它情况（寒冷 / 第 7 周起 / 缺数据）：本流派建筑 ×1.0，其它 ×0.5。
+        """
+        materials = materials or {}
+        low, top = cls.winter_material_mode(temp, buildings, week)
+        if low:
+            return sum(float(v) * (0.5 if b in top else 1.0)
+                       for b, v in materials.items())
         current = cls.winter_style_building(style)
         return sum(float(v) * (1.0 if b == current else 0.5)
-                   for b, v in (materials or {}).items())
+                   for b, v in materials.items())
 
     @classmethod
     def winter_subject_value(cls, r, style):
-        """雪原越冬选科（2026-12-24 用户口径）：
+        """雪原越冬选科（2026-12-25 口径）：
 
-        流派加权建材 × 属性净收益（绿 +N 与红 -N 之和）× 人数倍率。
+        流派/温度加权建材 × 属性净收益（绿 +N 与红 -N 之和）× 人数倍率。
         小灯占 +1 人数，不再有 +22 经理加成。
         """
-        mat = cls.winter_material_score(r.get("winter_materials") or {}, style)
+        mat = cls.winter_material_score(
+            r.get("winter_materials") or {}, style,
+            temp=r.get("winter_temp"), buildings=r.get("winter_buildings"),
+            week=r.get("winter_week"))
         attr = r.get("winter_attr_net") or 0
         return mat * attr * cls.people_mult(cls.subject_people(r), style)
 
@@ -92,11 +141,20 @@ class TrainingScoringMixin:
         """监控页「选科」行：旧版基数公式 / 雪原建材×属性净收益×人数。"""
         mult = cls.people_mult(cls.subject_people(r), style)
         if r.get("winter"):
-            mat = cls.winter_material_score(r.get("winter_materials") or {}, style)
+            mat = cls.winter_material_score(
+                r.get("winter_materials") or {}, style,
+                temp=r.get("winter_temp"),
+                buildings=r.get("winter_buildings"),
+                week=r.get("winter_week"))
             attr = r.get("winter_attr_net") or 0
             parts = "/".join(f"{b}+{v}" for b, v in
                              (r.get("winter_materials") or {}).items()) or "无建材"
-            return (f"建材{parts}→加权{mat:.1f}"
+            low, top = cls.winter_material_mode(
+                r.get("winter_temp"), r.get("winter_buildings"),
+                r.get("winter_week"))
+            mode = ("低温降权" + "/".join(top)) if low else (
+                "本流派" + cls.winter_style_building(style))
+            return (f"建材{parts}→加权{mat:.1f}（{mode}）"
                     f" ×属性净{attr}"
                     f" ×{mult:.2f}（{style}·人{cls.subject_people(r)}）")
         main, sub = r.get("base_main"), r.get("base_sub")

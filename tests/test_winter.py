@@ -371,6 +371,45 @@ class WinterSubjectScoringTest(unittest.TestCase):
         self.assertGreater(expected22, expected21)
         self.assertNotIn("经理", S.subject_value_text(r22, 0, "商店流"))
 
+    def test_winter_temperature_building_weights(self):
+        """2026-12-25：前6周极寒/严寒（<-20℃）最高等级建筑建材×0.5、其余×1.0；
+        寒冷（≥-20℃）恢复本流派建筑×1.0、其它×0.5；第7周起不看温度。"""
+        from src.tasks.training.scoring import TrainingScoringMixin as S
+        for style, building in (("训练流", "球场"), ("商店流", "餐车"),
+                                ("扭蛋流", "营舍"), ("小游戏流", "营舍")):
+            self.assertEqual(S.winter_style_building(style), building)
+        blds = {"球场": {"lv": 5}, "餐车": {"lv": 3}, "营舍": {"lv": 2}}
+        mats = {"球场": 10, "餐车": 4, "营舍": 10}
+        # 严寒：最高等级球场降权 50%，其余 100% → 5+4+10=19
+        self.assertEqual(S.winter_material_score(
+            mats, "商店流", temp={"label": "严寒", "value": -25},
+            buildings=blds, week=4), 19)
+        # 寒冷：按文字判（-20℃以上），本流派餐车 100%、其余 50% → 4+5+5=14
+        self.assertEqual(S.winter_material_score(
+            mats, "商店流", temp={"label": "寒冷", "value": -25},
+            buildings=blds, week=4), 14)
+        # 无文字时用数值兜底；都读不到按本流派
+        self.assertEqual(S.winter_material_score(
+            mats, "商店流", temp={"label": None, "value": -25},
+            buildings=blds, week=4), 19)
+        self.assertEqual(S.winter_material_score(
+            mats, "商店流", temp={"label": None, "value": None},
+            buildings=blds, week=4), 14)
+        # 等级并列最高时并列都降权：球场5/餐车5 → 5+2+10=17
+        tied = {"球场": {"lv": 5}, "餐车": {"lv": 5}, "营舍": {"lv": 2}}
+        self.assertEqual(S.winter_material_score(
+            mats, "商店流", temp={"label": "极寒", "value": -30},
+            buildings=tied, week=4), 17)
+        # 第7周起恢复本流派优先
+        self.assertEqual(S.winter_material_score(
+            mats, "商店流", temp={"label": "严寒", "value": -25},
+            buildings=blds, week=7), 14)
+        # 建筑等级读不全时回退本流派规则
+        partial = {"球场": {"lv": 5}, "餐车": {"lv": None}, "营舍": {"lv": 2}}
+        self.assertEqual(S.winter_material_score(
+            mats, "商店流", temp={"label": "严寒", "value": -25},
+            buildings=partial, week=4), 14)
+
     def test_small_lamp_counts_as_one_person(self):
         from src.tasks.training.scoring import TrainingScoringMixin as S
         r = {"winter": True, "winter_materials": {"餐车": 10},
