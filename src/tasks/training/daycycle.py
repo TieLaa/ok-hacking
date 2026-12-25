@@ -245,6 +245,14 @@ class DayCycleMixin:
         主循环里、`_handle_any` 之前 —— 一处盖住训练日主界面、比赛日主界面、
         周末首页三种页面，谁也不会先把手里的这一天用掉。
         """
+        # 2026-12-25：购买时弹「零用钱不足」（余额不够/商店页误判后误点购买条）→
+        # 直接关店退出，别停在未登记选项页反复点卡。写 _shop_day，今天不再进店。
+        if self.match_text(texts, "零用钱不足") is not None:
+            self.log_warning("商店：零用钱不足 → 关店退出")
+            self._shop_day = (getattr(self, "_shop_try_key", None)
+                              or self.current_day(texts))
+            self.finish_shop(texts)
+            return True
         week, day = self.current_day(texts)
         week_tag = f"第{week}周" if week is not None else "周数未知"
         if self.shop_page(texts):
