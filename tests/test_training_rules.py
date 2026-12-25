@@ -9844,6 +9844,29 @@ class PurchaseRules(unittest.TestCase):
         self.assertIn("0.3 秒", logs)
         self.assertNotIn("买「", logs)
 
+    def test_shop_waits_for_restock_effect_without_banner(self):
+        """2026-12-25 实拍：丰收横幅文字漏检但卡片带「补给」徽标时先等 0.3 秒。"""
+        task, texts = self._shop([("摇摆专属饮料+", 90)], money=500)
+        task._shop_try_key = "T"
+        task._shop_day = "T"
+        sleeps = []
+        task.sleep = lambda s: sleeps.append(s)
+        card = {"name": "摆专饮料", "price": 90, "quality": "金",
+                "restocked": True, "complete": True}
+
+        def items(texts=None):
+            task._shop_parse = {
+                "complete": True, "legacy": False, "cards": [card],
+                "items": [card], "banners": [], "unassigned": [],
+                "suspicious": []}
+            return [card]
+
+        task.shop_items = items
+        self.assertTrue(task.handle_shop(texts))
+        self.assertEqual(sleeps, [0.3])
+        self.assertIn("补货特效「摆专饮料」出现", "".join(task.logs))
+        self.assertNotIn("买「", "".join(task.logs))
+
     def test_handle_shop_saves_shelf_stock(self):
         """2026-12-20：进店读到有效商品列表就记成待买清单（跨天/跨局前保留）。"""
         task, texts = self._shop([("投射教科书", 100), ("精力饮料", 30)],

@@ -269,14 +269,25 @@ class WeekendHandlers:
         money = self.read_money(texts)
         items = self.shop_items(texts)
         info = getattr(self, "_shop_parse", None) or {}
-        if info.get("banner_over"):
-            banners = info.get("banners") or ()
-            if banners != getattr(self, "_shop_banner_key", None):
-                self._shop_banner_key = banners
+        banners = info.get("banners") or ()
+        # 2026-12-25 实拍 13:05:54：丰收补货的横幅文字已经消失/没被 OCR 读到，
+        # 但卡片上的补货特效（玉米/樱桃/叶子 + 「补给」徽标）还在遮卡名，
+        # 卡名被遮成残片 → 详情标题校验对不上 → 卡死。横幅之外用补货徽标兜底。
+        restocked = tuple(c.get("name") for c in (info.get("cards") or [])
+                          if c.get("restocked") and c.get("name"))
+        effect_key = (banners, restocked) if (banners or restocked) else None
+        if effect_key is not None:
+            if effect_key != getattr(self, "_shop_banner_key", None):
+                self._shop_banner_key = effect_key
                 self._shop_banner_ticks = 0
-                self.log_info(
-                    "商店：活动横幅「" + "、".join(banners)
-                    + "」出现 → 等 0.3 秒再检查")
+                if banners:
+                    self.log_info(
+                        "商店：活动横幅「" + "、".join(banners)
+                        + "」出现 → 等 0.3 秒再检查")
+                else:
+                    self.log_info(
+                        "商店：补货特效「" + "、".join(restocked)
+                        + "」出现 → 等 0.3 秒再检查")
             ticks = getattr(self, "_shop_banner_ticks", 0) + 1
             self._shop_banner_ticks = ticks
             if ticks <= self.SHOP_BANNER_WAIT_TICKS:
