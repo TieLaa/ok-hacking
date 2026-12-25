@@ -42,8 +42,8 @@ from src.tasks.training import codex
 from src.tasks.training import params
 from src.tasks.training import roster
 from src.tasks.training.constants import (LATE_SHOP_FROM_WEEK,
-                                          SHOP_BASE_CATEGORY, SHOP_ITEMS,
-                                          SHOP_ITEM_PREFIX,
+                                          SHOP_BASE_CATEGORY, SHOP_BLUE_OK_FROM_WEEK,
+                                          SHOP_ITEMS, SHOP_ITEM_PREFIX,
                                           SHOP_NEVER_BUY,
                                           SHOP_SEASON_WEEKS,
                                           SHOP_STAMINA_ITEMS,
@@ -758,7 +758,8 @@ class ShopPlace:
                     self.item_category(i), 0)]
 
         # 颜色：牛奶/精力/本流派专属商品不筛；其余（含属性、教程/指导书/教科书）
-        # 蓝/白不买，最后一天蓝买白不买；取色失败（其他）照买 —— **不要求名字已登记**。
+        # 蓝/白不买；第 6 周起蓝也买（所有流派），白仍不买；取色失败（其他）照买
+        # —— **不要求名字已登记**。
         #
         # 2026-11-12 用户口径（品质没认出来时）：**只挡明确的蓝/白**。
         #   - 牛奶/精力/本流派专属不按颜色筛（2026-12-24：流派专属不限颜色）；
@@ -767,6 +768,8 @@ class ShopPlace:
         #     一帧判其他、一帧判金；选中的黄框会污染采样，见
         #     `parsers.card_quality`）。拿「有没有登记」当购买前提，等于要求
         #     把整个图鉴人工补一遍 —— 用户 2026-11-12 明确否掉。
+        blue_ok = (final_match or
+                   (week is not None and week >= SHOP_BLUE_OK_FROM_WEEK))
         premium = []
         for i in affordable:
             cat = self.item_category(i)
@@ -774,7 +777,7 @@ class ShopPlace:
             if (i["price"] == 0 or cat in ("milk", "stamina")
                     or self._is_style_exclusive(i["name"])):
                 premium.append(i)
-            elif final_match and quality != "白":
+            elif blue_ok and quality != "白":
                 premium.append(i)
             elif quality not in ("蓝", "白"):
                 premium.append(i)

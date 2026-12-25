@@ -289,9 +289,21 @@ class ShopDecisionBaseline(unittest.TestCase):
                  item(base + "++", 130)], week=7, day="日"), base + "++")
 
     def test_blue_never_bought(self):
-        # 非流派专属的蓝卡不买；流派专属已放开颜色限制
+        # 非流派专属的蓝卡不买；流派专属已放开颜色限制；第 6 周起蓝也买
         self.assertIsNone(self.pick(
             [item("投射秘籍", 100, "蓝")], week=4, style="商店流"))
+        self.assertIsNone(self.pick(
+            [item("投射秘籍", 100, "蓝")], week=5, style="商店流"))
+        # 第 6 周起蓝也买（不再等第 7 周周日）；第 7 周周六也放开
+        self.assertEqual(self.pick(
+            [item("投射秘籍", 100, "蓝")], week=6, style="商店流"),
+            "投射秘籍")
+        self.assertEqual(self.pick(
+            [item("投射秘籍", 100, "蓝")], week=7, day="六", style="商店流"),
+            "投射秘籍")
+        # 白卡第 6 周起仍不买
+        self.assertIsNone(self.pick(
+            [item("投射秘籍", 100, "白")], week=6, style="商店流"))
 
     def test_unknown_money_does_not_buy_paid(self):
         self.assertIsNone(self.pick([item("投射教科书", 100)], money=None))
