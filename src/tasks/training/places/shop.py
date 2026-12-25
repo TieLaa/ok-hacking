@@ -713,13 +713,11 @@ class ShopPlace:
             if not items:
                 return None, "最后一天前只买现金/精力/训练专属，关店"
 
-        # 精力门槛：按 `SHOP_STAMINA_ITEMS` 登记表判（不是按类别），
-        # 免费的不拦；登记表外的商品 `shop_stamina_gate` 直接返回 None。
+        # 精力门槛：按 `SHOP_STAMINA_ITEMS` 登记表判（不是按类别）；
+        # 0 元免费商品也照过（2026-12-25 用户口径：白神特制饮料是精力商品也要判缺口）；
+        # 非精力商品 `shop_stamina_gate` 直接返回 None。
         kept, rejected = [], []
         for i in items:
-            if i["price"] == 0:
-                kept.append(i)
-                continue
             why = self.shop_stamina_gate(i, stamina, stamina_max)
             if why:
                 i["reject"] = why

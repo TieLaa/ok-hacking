@@ -24,7 +24,7 @@ _shop_windows = None
 # 「持调 / 寺调」不是词表里的商品词，在查询入口统一纠正，所有分类/商店判据共用。
 _OCR_NAME_FIXES = (
     ("持调", "特调"), ("寺调", "特调"), ("待调专原饮", "特调专属饮料"),
-    ("寺妙", "奇妙"), ("招牌三明治", "自选三明治"),
+    ("寺妙", "奇妙"),
 )
 
 
@@ -127,8 +127,10 @@ def shop_candidates(name):
 def lookup(name):
     """按卡名/商品名查一条；查不到返回 None。
 
-    精确查不到时按 `_OCR_NAME_FIXES` 纠正一次 OCR 误读再查；仍查不到再按
-    商店 7/8 字长名的 6 字窗口匹配（允许 1 个半边字差异）。
+    只认精确名和 `_OCR_NAME_FIXES`（按单个商品枚举的纠错）。
+    2026-12-25 用户口径：不再做不按商品枚举的通用兜底（末尾「音」→ +、
+    7/8 字长名窗口容错）——认不出就交给右侧详情面板二次确认
+    （`read_shop_details` 点卡读大字标题/效果，再用标题精确归一）。
     """
     _load()
     s = (name or "").strip()
@@ -136,11 +138,7 @@ def lookup(name):
     if item is not None:
         return item
     fixed = _fix_name(s)
-    item = _by_name.get(fixed)
-    if item is not None:
-        return item
-    hits = _shop_fragment_candidates(fixed)
-    return hits[0] if hits else None
+    return _by_name.get(fixed)
 
 
 def known(name):

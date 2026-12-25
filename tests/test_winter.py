@@ -356,6 +356,18 @@ class WinterHandlerBranchTest(unittest.TestCase):
 class WinterSubjectScoringTest(unittest.TestCase):
     """雪原越冬：流派建材加权 × 属性净收益 × 人数倍率（无 +22）。"""
 
+    def test_winter_temp_low(self):
+        """2026-12-25：温度开关口径（<-20℃ 低温；寒冷及以上不算低温；读不到 None）。"""
+        from src.tasks.training.scoring import TrainingScoringMixin as S
+        self.assertTrue(S.winter_temp_low({"label": "严寒", "value": -22}))
+        self.assertTrue(S.winter_temp_low({"label": "极寒", "value": -30}))
+        self.assertTrue(S.winter_temp_low({"value": -21}))
+        self.assertFalse(S.winter_temp_low({"label": "寒冷", "value": -8}))
+        self.assertFalse(S.winter_temp_low({"value": -20}))
+        self.assertFalse(S.winter_temp_low({"label": "寒冷"}))
+        self.assertIsNone(S.winter_temp_low({}))
+        self.assertIsNone(S.winter_temp_low(None))
+
     def test_weighted_material_and_net_attribute_formula(self):
         from src.tasks.training.scoring import TrainingScoringMixin as S
         # #21：非商店流球场 +19 → 9.5；属性净 (42-2)+(20-1)=59

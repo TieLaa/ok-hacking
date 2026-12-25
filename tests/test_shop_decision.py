@@ -337,9 +337,27 @@ class ShopDecisionBaseline(unittest.TestCase):
             [item("神秘补给箱", 0, "蓝"), item("精力饮料", 30, "紫")],
             money=300, week=3, style="扭蛋流"), "神秘补给箱")
 
-    def test_free_negative_drink_now_buyable(self):
-        # 2026-11-24：苦味/怪味不再在永不买名单；0 元免费照拿（不触发精力门槛）
+    def test_free_negative_drink_uses_gap_gate(self):
+        # 2026-11-24：苦味/怪味不再在永不买名单；2026-12-25：0 元免费也要过精力门槛。
         self.assertEqual(self.pick([item("苦味饮料", 0)]), "苦味饮料")
+        self.assertIsNone(self.pick(
+            [item("苦味饮料", 0)], stamina=76, stamina_max=130))
+
+    def test_free_stamina_item_still_uses_gap_gate(self):
+        """2026-12-25 用户口径：0 元精力商品（白神特制饮料）也要判精力缺口。"""
+        drink = item("白神特制饮料", 0)
+        drink["detail_category"] = "stamina"
+        drink["stamina_amount"] = 50
+        # 77/130 缺口 53 ≤ 60 → 拒（+50 不溢出也拒）
+        self.assertIsNone(self.pick(
+            [drink], week=5, style="商店流", stamina=77, stamina_max=130))
+        # 100/130 立刻 +50 溢出 → 拒
+        self.assertIsNone(self.pick(
+            [drink], week=5, style="商店流", stamina=100, stamina_max=130))
+        # 60/130 缺口 70 > 60 且不溢出 → 拿
+        self.assertEqual(self.pick(
+            [drink], week=5, style="商店流", stamina=60, stamina_max=130),
+            "白神特制饮料")
 
     # ---------- 最后一周 / 最后一场 ----------
     def test_final_week_no_milk(self):

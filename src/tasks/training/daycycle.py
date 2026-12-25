@@ -230,6 +230,17 @@ class DayCycleMixin:
 
     # ---------- 一天的入口 ③：看到「新品上市」才进店（2026-11-08 起不分周数） ----------
 
+    def track_winter_temp(self, texts):
+        """记下最近一次读到的雪原温度（`_shop_temp`）。
+
+        2026-12-25 用户口径：冻结跳过名单**不释放**；温度是寒冷（≥ -20℃）时
+        忽略跳过名单（`handle_shop` 过滤处判断），仍极寒/严寒时照名单跳过。
+        """
+        temp = self.read_winter_temperature(texts)
+        if temp.get("value") is None and not temp.get("label"):
+            return
+        self._shop_temp = temp
+
     def late_shop_step(self, texts):
         """看到「新品上市」提示进店；没上新时待买清单今天有可买的也进店。
 
@@ -260,6 +271,7 @@ class DayCycleMixin:
         if (self.match_text(texts, "星期") is None
                 and self.match_text(texts, "出行") is None):
             return False                       # 不是带日期的主界面（剧情/结算/开局页）
+        self.track_winter_temp(texts)
         box = self.find_shop_button(texts)
         if box is None:
             return False

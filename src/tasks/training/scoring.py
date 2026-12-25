@@ -59,6 +59,24 @@ class TrainingScoringMixin:
                 "扭蛋流": "营舍", "小游戏流": "营舍"}.get(style, "球场")
 
     @classmethod
+    def winter_temp_low(cls, temp=None):
+        """温度是否低于 -20℃：True=极寒/严寒，False=寒冷以上，None=读不到。
+
+        与 `winter_material_mode` 同一口径：温度文字优先，数值回退。
+        商店冻结卡解锁门槛就是 -20℃（「提升温度至 -20°以上以解锁」）。
+        """
+        temp = temp or {}
+        label = (temp.get("label") or "").strip()
+        value = temp.get("value")
+        if label in ("极寒", "严寒"):
+            return True
+        if label == "寒冷":
+            return False
+        if value is not None:
+            return value < -20
+        return None
+
+    @classmethod
     def winter_material_mode(cls, temp=None, buildings=None, week=None):
         """雪原建材权重模式 → `(低温均衡, 最高等级建筑元组)`。
 
@@ -72,13 +90,7 @@ class TrainingScoringMixin:
         """
         if week is not None and week > cls.WINTER_TEMP_GOAL_LAST_WEEK:
             return False, ()
-        temp = temp or {}
-        label = (temp.get("label") or "").strip()
-        value = temp.get("value")
-        low = label in ("极寒", "严寒")
-        if not low and label != "寒冷" and value is not None:
-            low = value < -20
-        if not low:
+        if cls.winter_temp_low(temp) is not True:
             return False, ()
         lvs = {}
         for b, info in (buildings or {}).items():

@@ -117,6 +117,24 @@ class CodexCatalogGate(unittest.TestCase):
             self.assertTrue(place.shop_known(bad), bad)
         self.assertIsNone(codex.lookup("持调不存在"))
 
+    def test_sandwiches_are_two_distinct_items(self):
+        """2026-12-25 核实：招牌三明治 / 自选三明治 是两个不同商品，不是 OCR 误读。"""
+        from src.tasks.training import codex
+        a, b = codex.lookup("招牌三明治"), codex.lookup("自选三明治")
+        self.assertEqual((a or {}).get("name"), "招牌三明治")
+        self.assertEqual((a or {}).get("attr_target"), "ALL")
+        self.assertEqual((b or {}).get("name"), "自选三明治")
+        self.assertEqual((b or {}).get("attr_target"), "PREFERRED")
+
+    def test_generic_ocr_fallbacks_removed_for_detail_confirm(self):
+        """2026-12-25 用户口径：通用兜底（音→+、长名窗口）不再分类，改由详情二次确认。"""
+        from src.tasks.training import codex
+        self.assertIsNone(codex.lookup("意识秘籍音"))
+        self.assertIsNone(codex.lookup("导妙防守秘籍+"))
+        self.assertIsNone(codex.lookup("单跳秘籍++"))
+        # 精确名仍直接命中
+        self.assertEqual(codex.lookup("意识秘籍+")["name"], "意识秘籍+")
+
     def test_ocr_typo_sidiao_to_tetiao(self):
         """2026-12-20 第7周实拍：长名两端截断成「寺调专属饮料+」，寺调也要纠正。"""
         from src.tasks.training import codex
@@ -129,19 +147,17 @@ class CodexCatalogGate(unittest.TestCase):
         self.assertTrue(codex.is_free("神秘补给箱"))
         self.assertFalse(codex.is_free("专属饮料+"))
 
-    def test_shop_long_name_windows_and_half_char(self):
-        """7/8 字长名滚动截断：6 字窗口命中，边缘半边字允许 1 字差。"""
+    def test_shop_long_name_windows_only_for_detail_title(self):
+        """2026-12-25：7/8 字窗口容错只给详情标题校验（shop_select），不再 lookup 分类。"""
         from src.tasks.training import codex
         # 7 字头/尾 6 字；8 字头/中/尾 6 字（撞窗返回同族候选）
         self.assertEqual(
             [c["name"] for c in codex.shop_candidates("妙防守秘籍+")],
             ["奇妙防守秘籍+", "奇妙防守秘籍++"])
-        self.assertIn(codex.lookup("导妙防守秘籍+")["name"],
-                      ("奇妙防守秘籍+", "奇妙防守秘籍++"))
-        # 弹→单（左右结构被吃掉半边）→ 1 字容错命中唯一候选
-        self.assertEqual(codex.lookup("单跳秘籍++")["name"],
-                         "奇妙弹跳秘籍++")
-        # 精确全名优先于窗口：基础款/已有短名不能被长名窗口抢走
+        # 残片不再直接 known：交给详情面板二次确认
+        self.assertIsNone(codex.lookup("导妙防守秘籍+"))
+        self.assertIsNone(codex.lookup("单跳秘籍++"))
+        # 精确全名仍照常命中
         self.assertEqual(codex.lookup("奇妙防守秘籍")["name"], "奇妙防守秘籍")
         self.assertEqual(codex.lookup("器材指导教程")["name"], "器材指导教程")
         self.assertEqual(codex.lookup("专属饮料++")["name"], "专属饮料++")

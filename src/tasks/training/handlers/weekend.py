@@ -52,12 +52,6 @@ class WeekendHandlers:
     # 2026-12-25 实拍：购买后弹「购买并使用」剧情，回店那拍卡片不完整且
     # items 解析为空；空帧继续等几拍，不当作「本页没有可买的」去上滑/关店。
     SHOP_EMPTY_WAIT_TICKS = 3
-    # 活动横幅（丰收盛典等）盖住左上卡片时名字只剩残字（神秘补给箱→箱）；
-    # 每检测到一次新横幅等 0.3 秒并重置等待计数，最多约 18 秒兜底。
-    SHOP_BANNER_WAIT_TICKS = 20
-    # 2026-12-25 实拍 14:59:43：丰收补货动画把卡名遮成「摆专饮」，未识别商品
-    # 不能马上点详情/挂等待推理，先等 0.3 秒重新识别（动画结束名字会恢复）。
-    SHOP_UNKNOWN_WAIT_TICKS = 8
 
     # 地点详情弹窗的「前往XXX」：公园点「划船」只是打开详情，还要再点这个。
     # 2026-11-01：原来是一个正则塞了 9 个地点名（住在通用层里 → 新增地点就要改
@@ -259,38 +253,36 @@ class WeekendHandlers:
         if getattr(self, "_shop_day", None) != entry_key:
             self._shop_incomplete_ticks = 0
             self._shop_empty_ticks = 0
-            self._shop_banner_ticks = 0
-            self._shop_banner_key = None
-            self._shop_unknown_ticks = 0
-            self._shop_frozen_names = set()
+            # 2026-12-25 用户口径：冻结跳过名单不释放（跨天保留）；
+            # 温度到寒冷（≥ -20℃）时忽略名单（见下方过滤处），仍低温照名单跳过。
+            if not isinstance(getattr(self, "_shop_frozen_names", None), set):
+                self._shop_frozen_names = set()
             self._winter_shop_scan_key = None
             self._winter_shop_flipped = False
             self._winter_shelf_acc = {}
             self._winter_shelf_recorded = False
+            self._shop_aligned = False
         self._shop_day = entry_key
+
+        # 2026-12-25 用户口径：有时打开商店首屏不在第一位商品上（沿用上次滚动位置）。
+        # 新版货架进店先下滑一次对齐到第一个商品（只允许一次，不循环），再 OCR 识别。
+        if (not getattr(self, "_shop_aligned", False)
+                and self.match_text(texts, "本期商店已补给") is not None):
+            self._shop_aligned = True
+            self.log_info("商店：进店先下滑一次对齐第一位商品")
+            self._shop_swipe(up=False)
+            return True
 
         policy = self.config.get("商店购买策略")
         money = self.read_money(texts)
         items = self.shop_items(texts)
         info = getattr(self, "_shop_parse", None) or {}
         if info.get("banner_over"):
-            banners = info.get("banners") or ()
-            if banners != getattr(self, "_shop_banner_key", None):
-                self._shop_banner_key = banners
-                self._shop_banner_ticks = 0
-                self.log_info(
-                    "商店：活动横幅「" + "、".join(banners)
-                    + "」出现 → 等 0.3 秒再检查")
-            ticks = getattr(self, "_shop_banner_ticks", 0) + 1
-            self._shop_banner_ticks = ticks
-            if ticks <= self.SHOP_BANNER_WAIT_TICKS:
-                self.sleep(0.3)
-                return True
-            self.log_warning(
-                f"商店：活动横幅连续 {ticks} 拍未消失 → 按已解析商品继续")
-        else:
-            self._shop_banner_key = None
-            self._shop_banner_ticks = 0
+            # 2026-12-25 用户口径：事件横幅等休眠帧兜底改为详情二次确认：
+            # 不再 sleep 等横幅消失；被横幅遮残的卡名按未识别走下方点详情确认。
+            self.log_info("商店：活动横幅「"
+                          + "、".join(info.get("banners") or ())
+                          + "」盖住货架 → 未识别商品点详情二次确认")
         ready = bool(info.get("complete"))
         if ready:
             self._shop_incomplete_ticks = 0
@@ -346,21 +338,12 @@ class WeekendHandlers:
                               + "」（丰收盛典：库存+1，可继续买）")
         # catalog 未收录的商品：监控「图鉴」事件 + 存证（在识别出商品列表之后，
         # 不在 read_shop_items 的逐帧解析里触发）。
-        # 2026-12-25 实拍 14:59:43：丰收补货动画把卡名遮成「摆专饮」，未识别
-        # 商品先等 0.3 秒重新识别（动画结束名字会恢复），不能马上点详情/挂等待推理。
+        # 2026-12-25 用户口径：未识别商品的 0.3 秒×8 休眠帧兜底改为右侧详情
+        # 二次确认——不再等重识别，直接由下方 read_shop_details 点卡读大字标题/效果。
         unknown_names = [i["name"] for i in items if not codex.known(i["name"])]
-        if unknown_names and winter_review.guard_active(self):
-            ticks = getattr(self, "_shop_unknown_ticks", 0) + 1
-            self._shop_unknown_ticks = ticks
-            if ticks <= self.SHOP_UNKNOWN_WAIT_TICKS:
-                if ticks == 1:
-                    self.log_info("商店：出现未识别商品「"
-                                  + "、".join(unknown_names)
-                                  + "」→ 等 0.3 秒重新识别")
-                self.sleep(0.3)
-                return True
-        else:
-            self._shop_unknown_ticks = 0
+        if unknown_names:
+            self.log_info("商店：未识别商品「" + "、".join(unknown_names)
+                          + "」→ 点详情二次确认")
         guarded = winter_review.guard_active(self)
         for i in items:
             if not codex.known(i["name"]) and not guarded:
@@ -384,7 +367,11 @@ class WeekendHandlers:
             self.shop_stock_save(shelf_items)
         # winter 赛季（2026-12-24）：未识别商品开发版停下等推理，
         # 安装版只弹常驻提示并跳过，不拿未知商品做买卖决策。
-        unknown = [i for i in shelf_items if not codex.known(i["name"])]
+        # 未知拦截只看**当前帧在售** items：2026-12-25 实拍丰收补货动画把首位
+        # 卡名遮成残片「秘籍」，残名进了 _winter_shelf_acc，下一拍恢复后当前
+        # items 里已没有它；按累计货架判会把已恢复的商品挂成等待推理。
+        # 售罄/不完整卡本来就不在 items 里，也不会被拦。
+        unknown = [i for i in items if not codex.known(i["name"])]
         if unknown and winter_review.guard_active(self):
             for i in unknown:
                 extra = {k: i.get(k) for k in
@@ -399,7 +386,11 @@ class WeekendHandlers:
         frozen_names = getattr(self, "_shop_frozen_names", None)
         if not isinstance(frozen_names, set):
             frozen_names = self._shop_frozen_names = set()
-        if frozen_names:
+        # 2026-12-25 用户口径：名单不释放，但温度到寒冷（≥ -20℃）时忽略名单；
+        # 仍低温或温度读不到时照名单跳过冻结商品。
+        if (frozen_names
+                and self.winter_temp_low(getattr(self, "_shop_temp", None))
+                is not False):
             items = [i for i in items if i["name"] not in frozen_names]
         bar = self.top_bar(texts)
         self.log_info("商店：" + "、".join(
@@ -468,10 +459,16 @@ class WeekendHandlers:
                 self.log_info(f"商店：「{pick['name']}」已冻结（{frozen}）→ 跳过不买")
                 self.ui_note("商店", f"「{pick['name']}」已冻结，跳过", "冻结")
                 return True
-            self.log_warning(
-                f"商店：点「{pick['name']}」后右侧详情对不上（可能已售罄）"
-                "→ 不买，关店", notify=True)
-            self.finish_shop(texts)
+            # 2026-12-25 用户口径：售罄 = 没货、冻结 = 温度太低，点也没用；
+            # 标题对不上就跳过该件（不点详情二次确认、不关店，同屏其它可买的继续挑）。
+            frozen_names = getattr(self, "_shop_frozen_names", None)
+            if not isinstance(frozen_names, set):
+                frozen_names = self._shop_frozen_names = set()
+            frozen_names.add(pick["name"])
+            self.log_info(
+                f"商店：点「{pick['name']}」后右侧详情对不上（已售罄/没货）"
+                "→ 跳过该商品")
+            self.ui_note("商店", f"「{pick['name']}」右侧详情对不上，跳过", "跳过")
             return True
         # 卡名是滚动截断/半边字片段时，以右侧详情标题的完整图鉴名为准。
         title_name = (title or "").replace("补给", "").strip()
