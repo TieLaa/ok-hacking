@@ -7,6 +7,11 @@ here, it falls back to that version's commit messages.
 Format: `## <version>` starts a version, `- ` starts one change. The About page
 lists the entries of **every** version between the installed one and the target.
 
+## v0.3.14
+
+- Added "白神的馈赠" (free +50 allowance) to the winter shop catalog, so it no longer pauses waiting for recognition.
+- When the shop sees an unknown item name (for example, a restock animation covering the name), it now waits briefly and re-reads for up to 8 ticks instead of stalling.
+
 ## v0.3.13
 
 - Adapted to the winter lakeside-trail screen: walk/row/picnic are now shown as 后山鹿道/雾湖泛舟/雪见便当 while keeping the same decision rules; the page is no longer mistaken for the shop and looped.
