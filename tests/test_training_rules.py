@@ -10129,16 +10129,35 @@ class PurchaseRules(unittest.TestCase):
         self.assertEqual(closed, [])
 
     def test_shop_skips_title_mismatch_and_buys_other(self):
-        """2026-12-25：标题对不上的卡跳过该件，同屏其它可买的继续买。"""
+        """2026-12-25：连续两次标题对不上才跳过该件，同屏其它可买的继续买。"""
         task, texts = self._shop([("精力饮料", 30), ("精力饮料+", 50)],
                                  money=500)
         task.shop_select = lambda item: (None, []) if item["name"] == "精力饮料+" \
             else (item["name"], [])
-        self.assertTrue(task.handle_shop(texts))
+        self.assertTrue(task.handle_shop(texts))     # 第 1 次：先重试下一拍
         self.assertIn("右侧详情对不上", "".join(task.logs))
         self.assertNotIn("买「精力饮料+」", "".join(task.logs))
-        self.assertTrue(task.handle_shop(texts))
+        self.assertTrue(task.handle_shop(texts))     # 第 2 次：仍对不上 → 跳过
+        self.assertTrue(task.handle_shop(texts))     # 第 3 次：挑下一个买
         self.assertIn("买「精力饮料」", "".join(task.logs))
+
+    def test_shop_title_mismatch_retries_then_buys_gift(self):
+        """2026-12-25 实拍 21:57：补货/转场帧点神秘补给箱详情还是上一件 → 下一拍重试成功。"""
+        task, texts = self._shop([("神秘补给箱", 0)], money=121, quality="蓝")
+        selects = []
+
+        def select(item):
+            selects.append(item["name"])
+            if len(selects) == 1:
+                return None, []
+            return "神秘补给箱", [box(950, 500, "随机一个属性+20", 200, 40)]
+
+        task.shop_select = select
+        self.assertTrue(task.handle_shop(texts))
+        self.assertIn("下一拍重试", "".join(task.logs))
+        self.assertNotIn("买「神秘补给箱」", "".join(task.logs))
+        task.handle_shop(texts)
+        self.assertIn("买「神秘补给箱」", "".join(task.logs))
 
     def test_shop_week6_nugget_style_only_cash_and_stamina(self):
         """2026-12-17：扭蛋流/小游戏流最后一天前只买现金+精力；预留 120 照旧。"""

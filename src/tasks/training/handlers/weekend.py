@@ -257,6 +257,7 @@ class WeekendHandlers:
             # 温度到寒冷（≥ -20℃）时忽略名单（见下方过滤处），仍低温照名单跳过。
             if not isinstance(getattr(self, "_shop_frozen_names", None), set):
                 self._shop_frozen_names = set()
+            self._shop_title_miss = {}
             self._winter_shop_scan_key = None
             self._winter_shop_flipped = False
             self._winter_shelf_acc = {}
@@ -459,17 +460,34 @@ class WeekendHandlers:
                 self.log_info(f"商店：「{pick['name']}」已冻结（{frozen}）→ 跳过不买")
                 self.ui_note("商店", f"「{pick['name']}」已冻结，跳过", "冻结")
                 return True
+            # 2026-12-25 实拍（21:57:11 本轮）：买完弹「购买并使用」回店/刚补货的
+            # 转场帧里，点「神秘补给箱」右侧详情还停着上一件（点卡被转场吞掉）；
+            # 首次对不上先重试下一拍，连续两次才对不上才按售罄/没货跳过。
+            miss = getattr(self, "_shop_title_miss", None)
+            if not isinstance(miss, dict):
+                miss = self._shop_title_miss = {}
+            key = pick["name"]
+            misses = miss.get(key, 0) + 1
+            miss[key] = misses
+            if misses < 2:
+                self.log_info(
+                    f"商店：点「{key}」后右侧详情对不上（可能动画/转场中）"
+                    "→ 下一拍重试")
+                return True
             # 2026-12-25 用户口径：售罄 = 没货、冻结 = 温度太低，点也没用；
-            # 标题对不上就跳过该件（不点详情二次确认、不关店，同屏其它可买的继续挑）。
+            # 连续对不上就跳过该件（不点详情二次确认、不关店，同屏其它可买的继续挑）。
             frozen_names = getattr(self, "_shop_frozen_names", None)
             if not isinstance(frozen_names, set):
                 frozen_names = self._shop_frozen_names = set()
-            frozen_names.add(pick["name"])
+            frozen_names.add(key)
+            miss.pop(key, None)
             self.log_info(
-                f"商店：点「{pick['name']}」后右侧详情对不上（已售罄/没货）"
+                f"商店：点「{key}」后右侧详情对不上（已售罄/没货）"
                 "→ 跳过该商品")
-            self.ui_note("商店", f"「{pick['name']}」右侧详情对不上，跳过", "跳过")
+            self.ui_note("商店", f"「{key}」右侧详情对不上，跳过", "跳过")
             return True
+        if isinstance(getattr(self, "_shop_title_miss", None), dict):
+            self._shop_title_miss.pop(pick["name"], None)
         # 卡名是滚动截断/半边字片段时，以右侧详情标题的完整图鉴名为准。
         title_name = (title or "").replace("补给", "").strip()
         matched = codex.lookup(title_name) if title_name else None
