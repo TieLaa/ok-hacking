@@ -55,6 +55,9 @@ class WeekendHandlers:
     # 活动横幅（丰收盛典等）盖住左上卡片时名字只剩残字（神秘补给箱→箱）；
     # 每检测到一次新横幅等 0.3 秒并重置等待计数，最多约 18 秒兜底。
     SHOP_BANNER_WAIT_TICKS = 20
+    # 2026-12-25 实拍 14:59:43：丰收补货动画把卡名遮成「摆专饮」，未识别商品
+    # 不能马上点详情/挂等待推理，先等 0.3 秒重新识别（动画结束名字会恢复）。
+    SHOP_UNKNOWN_WAIT_TICKS = 8
 
     # 地点详情弹窗的「前往XXX」：公园点「划船」只是打开详情，还要再点这个。
     # 2026-11-01：原来是一个正则塞了 9 个地点名（住在通用层里 → 新增地点就要改
@@ -258,6 +261,7 @@ class WeekendHandlers:
             self._shop_empty_ticks = 0
             self._shop_banner_ticks = 0
             self._shop_banner_key = None
+            self._shop_unknown_ticks = 0
             self._shop_frozen_names = set()
             self._winter_shop_scan_key = None
             self._winter_shop_flipped = False
@@ -269,25 +273,14 @@ class WeekendHandlers:
         money = self.read_money(texts)
         items = self.shop_items(texts)
         info = getattr(self, "_shop_parse", None) or {}
-        banners = info.get("banners") or ()
-        # 2026-12-25 实拍 13:05:54：丰收补货的横幅文字已经消失/没被 OCR 读到，
-        # 但卡片上的补货特效（玉米/樱桃/叶子 + 「补给」徽标）还在遮卡名，
-        # 卡名被遮成残片 → 详情标题校验对不上 → 卡死。横幅之外用补货徽标兜底。
-        restocked = tuple(c.get("name") for c in (info.get("cards") or [])
-                          if c.get("restocked") and c.get("name"))
-        effect_key = (banners, restocked) if (banners or restocked) else None
-        if effect_key is not None:
-            if effect_key != getattr(self, "_shop_banner_key", None):
-                self._shop_banner_key = effect_key
+        if info.get("banner_over"):
+            banners = info.get("banners") or ()
+            if banners != getattr(self, "_shop_banner_key", None):
+                self._shop_banner_key = banners
                 self._shop_banner_ticks = 0
-                if banners:
-                    self.log_info(
-                        "商店：活动横幅「" + "、".join(banners)
-                        + "」出现 → 等 0.3 秒再检查")
-                else:
-                    self.log_info(
-                        "商店：补货特效「" + "、".join(restocked)
-                        + "」出现 → 等 0.3 秒再检查")
+                self.log_info(
+                    "商店：活动横幅「" + "、".join(banners)
+                    + "」出现 → 等 0.3 秒再检查")
             ticks = getattr(self, "_shop_banner_ticks", 0) + 1
             self._shop_banner_ticks = ticks
             if ticks <= self.SHOP_BANNER_WAIT_TICKS:
@@ -353,6 +346,21 @@ class WeekendHandlers:
                               + "」（丰收盛典：库存+1，可继续买）")
         # catalog 未收录的商品：监控「图鉴」事件 + 存证（在识别出商品列表之后，
         # 不在 read_shop_items 的逐帧解析里触发）。
+        # 2026-12-25 实拍 14:59:43：丰收补货动画把卡名遮成「摆专饮」，未识别
+        # 商品先等 0.3 秒重新识别（动画结束名字会恢复），不能马上点详情/挂等待推理。
+        unknown_names = [i["name"] for i in items if not codex.known(i["name"])]
+        if unknown_names and winter_review.guard_active(self):
+            ticks = getattr(self, "_shop_unknown_ticks", 0) + 1
+            self._shop_unknown_ticks = ticks
+            if ticks <= self.SHOP_UNKNOWN_WAIT_TICKS:
+                if ticks == 1:
+                    self.log_info("商店：出现未识别商品「"
+                                  + "、".join(unknown_names)
+                                  + "」→ 等 0.3 秒重新识别")
+                self.sleep(0.3)
+                return True
+        else:
+            self._shop_unknown_ticks = 0
         guarded = winter_review.guard_active(self)
         for i in items:
             if not codex.known(i["name"]) and not guarded:

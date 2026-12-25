@@ -9844,28 +9844,31 @@ class PurchaseRules(unittest.TestCase):
         self.assertIn("0.3 秒", logs)
         self.assertNotIn("买「", logs)
 
-    def test_shop_waits_for_restock_effect_without_banner(self):
-        """2026-12-25 实拍：丰收横幅文字漏检但卡片带「补给」徽标时先等 0.3 秒。"""
+    def test_shop_waits_and_rereads_when_item_unknown(self):
+        """2026-12-25 实拍 14:59:43：丰收动画遮出未识别名「摆专饮」→ 先等 0.3 秒重识别。"""
         task, texts = self._shop([("摇摆专属饮料+", 90)], money=500)
+        task._winter_guard = True
         task._shop_try_key = "T"
         task._shop_day = "T"
         sleeps = []
         task.sleep = lambda s: sleeps.append(s)
-        card = {"name": "摆专饮料", "price": 90, "quality": "金",
-                "restocked": True, "complete": True}
-
-        def items(texts=None):
-            task._shop_parse = {
-                "complete": True, "legacy": False, "cards": [card],
-                "items": [card], "banners": [], "unassigned": [],
-                "suspicious": []}
-            return [card]
-
-        task.shop_items = items
+        card = {"name": "摆专饮", "price": 90, "quality": "金",
+                "complete": True, "x": 400, "y": 300}
+        task._shop_parse = {
+            "complete": True, "legacy": False, "cards": [card],
+            "items": [card], "banners": [], "unassigned": [], "suspicious": []}
+        task.shop_items = lambda texts=None: task._shop_parse["items"]
         self.assertTrue(task.handle_shop(texts))
         self.assertEqual(sleeps, [0.3])
-        self.assertIn("补货特效「摆专饮料」出现", "".join(task.logs))
+        self.assertIn("未识别商品「摆专饮」", "".join(task.logs))
+        # 动画未结束 → 继续等；不点卡、不挂等待推理
+        self.assertTrue(task.handle_shop(texts))
+        self.assertEqual(sleeps, [0.3, 0.3])
         self.assertNotIn("买「", "".join(task.logs))
+        # 名字恢复成图鉴已知 → 不再等待
+        card["name"] = "摇摆专属饮料+"
+        task.handle_shop(texts)
+        self.assertEqual(sleeps, [0.3, 0.3])
 
     def test_handle_shop_saves_shelf_stock(self):
         """2026-12-20：进店读到有效商品列表就记成待买清单（跨天/跨局前保留）。"""
