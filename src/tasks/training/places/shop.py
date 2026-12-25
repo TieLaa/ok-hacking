@@ -569,6 +569,16 @@ class ShopPlace:
         items = self.shop_stock_items()
         if not items:
             return None, "没有新品上市，待买清单为空"
+        # 冻结名单进了店里也买不了（2026-12-26 实拍：防守秘籍++冻结后在清单里
+        # 连进 4 天店都空手出来）；和 handle_shop 同一开关：低温照名单过滤，
+        # 寒冷（≥ -20℃）忽略名单。
+        frozen = getattr(self, "_shop_frozen_names", None)
+        if frozen and self.winter_temp_low(
+                getattr(self, "_shop_temp", None)) is not False:
+            kept = [i for i in items if i.get("name") not in frozen]
+            if not kept:
+                return None, "待买清单里的商品都冻结了（温度需回到 -20℃ 以上）"
+            items = kept
         pick, reason = self.pick_shop_item(
             [dict(i) for i in items], money, policy,
             stamina=stamina, stamina_max=stamina_max,

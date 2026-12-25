@@ -6407,6 +6407,22 @@ class WeekendMapRules(unittest.TestCase):
         self.assertFalse(task2.late_shop_step(task2._texts))
         self.assertEqual(task2.actions, [])
 
+    def test_wait_list_skips_frozen_item_until_temp_warm(self):
+        """2026-12-26 实拍：待买清单里的防守秘籍++已冻结，严寒仍天天进店空手出来；
+        低温按冻结名单过滤不进店，回暖（寒冷）忽略名单照常进店。"""
+        texts = self._late_page(3, "星期三", "training", money=500,
+                                stamina="40/130")
+        task = self.styled("商店流", texts)
+        task._shop_stock = {"from": (3, "三"), "items": [
+            self._stock_item("精力饮料++", 50, "紫")]}
+        task._shop_frozen_names = {"精力饮料++"}
+        task._shop_temp = {"label": "严寒", "value": -27}
+        self.assertFalse(task.late_shop_step(task._texts))
+        self.assertEqual(task.actions, [])
+        task._shop_temp = {"label": "寒冷", "value": -18}
+        self.assertTrue(task.late_shop_step(task._texts))
+        self.assertEqual(task.actions[-1][1], "商店")
+
     def test_wait_list_training_buff_skips_match_and_weekend(self):
         """比赛日 / 周末不买限时训练增益，训练日同件清单可进店。"""
         for kind, day, date in (("match", "星期一", "一"),
@@ -9856,6 +9872,48 @@ class PurchaseRules(unittest.TestCase):
         task.read_shop_details([item2], 500)
         self.assertEqual(item2["name"], "防守秘籍+")
         self.assertEqual(len(calls), 1)          # 缓存命中不再点卡
+
+    def test_shop_incomplete_card_recovers_via_detail_confirm(self):
+        """2026-12-26 第7周实拍：白神的训练手册卡名读成「白神的训练手」且没读到 0 元价，
+        卡不完整被丢出 items → 等满拍数后点详情二次确认补回名称，按免费回填 0 元并买到。"""
+        task, texts = self._shop([], money=500, week=7, day="一")
+        task._shop_try_key = (7, "一")
+        task._shop_day = (7, "一")
+        task._shop_aligned = True
+        task._shop_incomplete_ticks = task.SHOP_INCOMPLETE_WAIT_TICKS
+        task._shop_empty_ticks = task.SHOP_EMPTY_WAIT_TICKS
+        card = {"name": "白神的训练手", "price": None, "quality": "金",
+                "hue": 30, "sat": 150, "x": 356, "y": 347,
+                "sold_out": False, "complete": False, "stock": 1}
+        task._shop_parse = {
+            "complete": False, "legacy": False, "banner_over": False,
+            "banners": [], "cards": [card], "items": [],
+            "unassigned": [], "suspicious": []}
+        task.shop_items = lambda texts=None: []
+        task.shop_select = lambda item: ("白神的训练手册", [
+            box(950, 280, "白神的训练手册", 240, 50),
+            box(950, 500, "两个推荐属性+15", 240, 40)])
+        self.assertTrue(task.handle_shop(texts))
+        logs = "".join(task.logs)
+        self.assertIn("卡片未完整「白神的训练手」→ 点详情二次确认", logs)
+        self.assertIn("买「白神的训练手册」0", logs)
+
+    def test_shop_banner_over_frame_waits_instead_of_swiping(self):
+        """2026-12-26 实拍：效果提升横幅盖住防守秘籍++，只剩 5 张卡被当完整 →
+        直接上滑关店漏买。横幅盖货架时按未完整帧等下一拍，横幅消失后照常买。"""
+        task, texts = self._shop([("防守秘籍++", 130)], money=652,
+                                 week=3, day="二")
+        swipes, closed = [], []
+        task._shop_swipe = lambda up=True: swipes.append(up)
+        task.finish_shop = lambda texts=None: closed.append(True)
+        banner = box(186, 215, "效果提升", 209, 64)
+        self.assertTrue(task.handle_shop(texts + [banner]))
+        self.assertEqual(swipes, [])
+        self.assertEqual(closed, [])
+        self.assertNotIn("买「", "".join(task.logs))
+        # 下一拍横幅消失：正常买
+        self.assertTrue(task.handle_shop(texts))
+        self.assertIn("买「防守秘籍++」130", "".join(task.logs))
 
     def test_shop_banner_frame_goes_detail_confirm_without_sleep(self):
         """2026-12-25 用户口径：事件横幅休眠帧改成详情二次确认，不再 sleep 等横幅。"""
