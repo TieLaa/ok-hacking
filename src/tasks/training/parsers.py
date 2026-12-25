@@ -1233,9 +1233,7 @@ class TrainingParsersMixin:
                 continue
             if "时间" in s or "商店" in s:
                 continue
-            if (any(k in s for k in labels.SHOP_BANNER_TEXTS)
-                    or any(k in s for k in self.SHOP_NON_ITEM_WORDS)
-                    or s.endswith(("！", "!"))):
+            if any(k in s for k in labels.SHOP_BANNER_TEXTS) or s.endswith(("！", "!")):
                 continue
             if not (2 <= len(s) <= 12):
                 continue

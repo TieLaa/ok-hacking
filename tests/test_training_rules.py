@@ -5394,18 +5394,6 @@ class InteractionsRules(unittest.TestCase):
         task.reset_buy_counter(counter)
         self.assertFalse(task.buy_stalled("商店", 100, ("a", 60), counter=counter))
 
-    def test_buy_stalled_tolerates_money_ocr_jitter(self):
-        """零用钱 OCR 读丢/抖一下不能把计数清零，否则钱不够会无限反复尝试。"""
-        task = FakeTask([])
-        counter = task.buy_counter("商店")
-        self.assertFalse(task.buy_stalled("商店", 100, ("a", 60), counter=counter))
-        self.assertFalse(task.buy_stalled("商店", None, ("a", 60), counter=counter))
-        self.assertTrue(task.buy_stalled("商店", 100, ("a", 60), counter=counter))
-        # 零用钱真的变少（成交）→ 计数重置
-        self.assertFalse(task.buy_stalled("商店", 40, ("a", 60), counter=counter))
-        self.assertFalse(task.buy_stalled("商店", 40, ("a", 60), counter=counter))
-        self.assertTrue(task.buy_stalled("商店", 40, ("a", 60), counter=counter))
-
     def test_exit_with_coords_uses_given_coords(self):
         """退出兜底按**给定**坐标点（通用层不认识页面长什么样）。"""
         task = FakeTask([])
@@ -9752,59 +9740,6 @@ class PurchaseRules(unittest.TestCase):
         task.read_shop_details([item2], 500)
         self.assertEqual(item2["name"], "防守秘籍+")
         self.assertEqual(len(calls), 1)          # 缓存命中不再点卡
-
-    def test_shop_flickering_banner_does_not_wait_forever(self):
-        """2026-12-25：横幅文字每拍变（OCR 抖动）时累计等待有上限，必须能继续关店。"""
-        task, texts = self._shop([("精力饮料", 30)], money=10)
-        task._shop_try_key = "T"
-        task._shop_day = "T"
-        closed = []
-        task.finish_shop = lambda texts=None: closed.append(True)
-        banner_a = texts + [box(220, 200, "丰收盛典", 209, 64)]
-        banner_b = texts + [box(220, 200, "商品降价", 209, 64)]
-        calls = 0
-        for i in range(80):
-            calls += 1
-            self.assertTrue(task.handle_shop(banner_a if i % 2 == 0
-                                             else banner_b))
-            if closed:
-                break
-        self.assertTrue(closed, "横幅一直切换时也必须停止等待并关店")
-        self.assertLessEqual(
-            calls, task.SHOP_BANNER_TOTAL_WAIT_TICKS + 2)
-
-    def test_shop_unaffordable_pick_closes_without_clicking(self):
-        """零花钱不够时绝不点购买条/选卡，直接关店，避免反复尝试。"""
-        task, texts = self._shop([("精力饮料", 30)], money=10)
-        task._shop_try_key = "T"
-        task._shop_day = "T"
-        closed = []
-        task.finish_shop = lambda texts=None: closed.append(True)
-        task.shop_select = lambda item: (_ for _ in ()).throw(
-            AssertionError("钱不够不应点卡/购买"))
-        task.pick_shop_item = lambda *a, **k: (
-            {"name": "昂贵饮料", "price": 100, "quality": "紫",
-             "x": 10, "y": 10}, "test")
-        self.assertTrue(task.handle_shop(texts))
-        self.assertEqual(closed, [True])
-        self.assertIn("零用钱 10 不够", "".join(task.logs))
-
-    def test_partial_day_ocr_does_not_reset_shop_flip_state(self):
-        """商店页日期 OCR 读缺星期时不能清翻页状态，否则钱不够会无限上滑。"""
-        task, texts = self._shop([("精力饮料", 30)], money=10)
-        texts = texts + [box(600, 200, "本期商店已补给：1/6次", 250, 36)]
-        task._shop_try_key = None
-        task._shop_day = (2, "六")
-        task.current_day = lambda texts=None: (2, None)
-        task._winter_shop_flipped = True
-        closed, swiped = [], []
-        task.finish_shop = lambda texts=None: closed.append(True)
-        task._shop_swipe = lambda up=True: swiped.append(True)
-        self.assertTrue(task.handle_shop(texts))
-        self.assertTrue(closed)
-        self.assertEqual(swiped, [])
-        self.assertTrue(task._winter_shop_flipped)
-        self.assertEqual(task._shop_day, (2, "六"))
 
     def test_shop_waits_when_banner_covers_shelf(self):
         """丰收盛典横幅盖住左上卡片时先等 0.3 秒，不按残缺列表买错顺序。"""

@@ -127,34 +127,18 @@ class InteractionsMixin:
 
         成交一定会让页面状态变（零用钱变少、卡片消失、剩余数变化），
         所以只盯 **同一场景 + 零用钱没变 + 还是同一件（名字+价格）** 连续出现几次。
-        零用钱变少 = 上一次真花钱了，计数自然重置 → 想买几次买几次。
-
-        2026-12-25：key 不再包含 money —— 零用钱 OCR 偶尔读丢/抖动（弹窗遮住顶栏、
-        读成另一个数）时，旧 key 每次变化都会把计数清零，导致「钱不够」或「弹窗拦下」
-        时无限反复尝试。现在只有同一件 + 零用钱没减少才累计；读不到/变大不重置。
+        零用钱变了 = 上一次真花钱了，计数自然重置 → 想买几次买几次。
 
         `counter`：计数状态。**由调用方持有**（每个地点一份）——
         2026-11-01 之前这里是共享的一对 `self._buy_key/_buy_tries`，
         商店和游戏厅各自手工把对方的状态清零，漏一处就串。
         """
-        key = (scene, item[0], item[1])
+        key = (scene, money, item[0], item[1])
         if counter is None:
             counter = self._default_buy_counter()
         same = counter.get("key") == key
-        last_money = counter.get("money")
-        paid = (money is not None and last_money is not None
-                and money < last_money)
-        if not same or paid:
-            tries, base = 1, money
-        else:
-            tries = counter.get("tries", 0) + 1
-            if money is None:
-                base = last_money
-            elif last_money is None:
-                base = money
-            else:
-                base = min(last_money, money)   # 抖动读大不回写基线
-        counter["key"], counter["tries"], counter["money"] = key, tries, base
+        tries = (counter.get("tries", 0) + 1) if same else 1
+        counter["key"], counter["tries"] = key, tries
         return tries >= self.BUY_RETRY_LIMIT
 
     def buy_counter(self, scene):
@@ -163,8 +147,7 @@ class InteractionsMixin:
         if counters is None:
             counters = {}
             self._buy_counters = counters
-        return counters.setdefault(
-            scene, {"key": None, "tries": 0, "money": None})
+        return counters.setdefault(scene, {"key": None, "tries": 0})
 
     def _default_buy_counter(self):
         """默认的购买计数器（没有显式传 counter 时用）。"""
@@ -178,7 +161,7 @@ class InteractionsMixin:
         """清掉购买计数（「买成了」时调用）。"""
         if counter is None:
             counter = self._default_buy_counter()
-        counter["key"], counter["tries"], counter["money"] = None, 0, None
+        counter["key"], counter["tries"] = None, 0
         return counter
 
     # ---------- 「前往XXX」按钮（地点模块提供正则） ----------
