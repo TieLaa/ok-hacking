@@ -631,6 +631,16 @@ class WeekendHandlers:
                     title = s
                     break
         if title is None:
+            # 2026-12-25 实拍：残片名「摆专饮料」（摇摆专属饮料+掉字）与标题
+            # 差 3 字、不足 6 字窗口 → 标题是图鉴已知名且卡名字符按序包含则采信。
+            for t in title_row:
+                s = (t.name or "").strip()
+                s_clean = s.replace("补给", "").strip()
+                if (s_clean and codex.known(s_clean)
+                        and labels.name_matches_fragment(name, s_clean)):
+                    title = s
+                    break
+        if title is None:
             self.log_debug(f"商店：点「{name}」后详情标题对不上 → 不采信")
         return title, texts
 

@@ -645,6 +645,19 @@ class GachaRules(unittest.TestCase):
         self.assertTrue(labels.name_matches_loose("大乐透", "大乐边"))
         self.assertFalse(labels.name_matches_loose("意织", "意识"))
 
+    def test_shop_detail_title_accepts_subsequence_fragment(self):
+        """2026-12-25 实拍：残片「摆专饮料」→ 详情标题「摇摆专属饮料+」按有序包含采信。"""
+        from src.tasks.ui import labels
+        self.assertTrue(labels.name_matches_fragment("摆专饮料", "摇摆专属饮料+"))
+        self.assertFalse(labels.name_matches_fragment("摆专饮料", "招牌三明治"))
+        self.assertFalse(labels.name_matches_fragment("饮料", "摇摆专属饮料+"))
+        task = FakeTask([
+            box(int(1920 * 0.80) - 100, int(1080 * 0.26) - 20,
+                "摇摆专属饮料+", 260, 40),
+        ])
+        title, _ = task.shop_select({"name": "摆专饮料", "x": 400, "y": 300})
+        self.assertEqual(title, "摇摆专属饮料+")
+
     def test_shop_money_card_bought_when_name_read_wrong(self):
         """名字读错时，详情里的「零用钱」仍要把它认成现金类并买下。"""
         task = FakeTask([])

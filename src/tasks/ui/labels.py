@@ -107,6 +107,25 @@ def name_matches_loose(want, name, max_diff=1):
     return _edit_distance_le1(a, b)
 
 
+def name_matches_fragment(want, name, min_len=3):
+    """卡名是残片（掉字、少字）时：卡名去分隔后的字按顺序出现在详情标题里。
+
+    2026-12-25 实拍：卡名「摆专饮料」→ 详情标题「摇摆专属饮料+」，差 3 个字、
+    又不足 6 字窗口，`name_matches_loose` 认不出；按有序包含采信（标题需已在
+    图鉴精确命中，由调用方保证）。过短（<3 字）不猜。
+    """
+    a, b = norm_name(want), norm_name(name)
+    if len(a) < min_len or not b:
+        return False
+    pos = 0
+    for ch in a:
+        pos = b.find(ch, pos)
+        if pos < 0:
+            return False
+        pos += 1
+    return True
+
+
 def _edit_distance_le1(a, b):
     """两个字符串的编辑距离是否 ≤ 1（只允许插入/删除/替换各一次）。"""
     la, lb = len(a), len(b)
