@@ -7,6 +7,12 @@ here, it falls back to that version's commit messages.
 Format: `## <version>` starts a version, `- ` starts one change. The About page
 lists the entries of **every** version between the installed one and the target.
 
+## v0.3.13
+
+- Adapted to the winter lakeside-trail screen: walk/row/picnic are now shown as 后山鹿道/雾湖泛舟/雪见便当 while keeping the same decision rules; the page is no longer mistaken for the shop and looped.
+- Fixed the shop overlay being misread because of "出行" in the background; harvest-restock badges and effects that cover item names now wait for the banner to clear, instead of tapping cards and stalling.
+- The shop now leaves immediately when "零用钱不足" appears and skips further visits that day, instead of retrying purchases or tapping the buy bar by mistake.
+
 ## v0.3.12
 
 - Adapted to the new "雪原越冬" season: the shop splits original/current prices, skips frozen items and scrolls through pages; weekends add new locations (林中小屋/湖边步道/渔港食堂/商业街) and canteen job options.
