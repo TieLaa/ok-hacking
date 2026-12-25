@@ -372,8 +372,8 @@ class WinterSubjectScoringTest(unittest.TestCase):
         self.assertNotIn("经理", S.subject_value_text(r22, 0, "商店流"))
 
     def test_winter_temperature_building_weights(self):
-        """2026-12-25：前6周极寒/严寒（<-20℃）最高等级建筑建材×0.5、其余×1.0；
-        寒冷（≥-20℃）恢复本流派建筑×1.0、其它×0.5；第7周起不看温度。"""
+        """2026-12-25：第1~5周极寒/严寒（<-20℃）最高等级建筑建材×0.5、其余×1.0；
+        寒冷（≥-20℃）恢复本流派建筑×1.0、其它×0.5；第6周起雪灯祭一律本流派优先。"""
         from src.tasks.training.scoring import TrainingScoringMixin as S
         for style, building in (("训练流", "球场"), ("商店流", "餐车"),
                                 ("扭蛋流", "营舍"), ("小游戏流", "营舍")):
@@ -400,7 +400,14 @@ class WinterSubjectScoringTest(unittest.TestCase):
         self.assertEqual(S.winter_material_score(
             mats, "商店流", temp={"label": "极寒", "value": -30},
             buildings=tied, week=4), 17)
-        # 第7周起恢复本流派优先
+        # 第5周仍按低温均衡（最高等级球场降权）→ 19
+        self.assertEqual(S.winter_material_score(
+            mats, "商店流", temp={"label": "严寒", "value": -25},
+            buildings=blds, week=5), 19)
+        # 第6周起进入雪灯祭：即使严寒也恢复本流派优先 → 14
+        self.assertEqual(S.winter_material_score(
+            mats, "商店流", temp={"label": "严寒", "value": -25},
+            buildings=blds, week=6), 14)
         self.assertEqual(S.winter_material_score(
             mats, "商店流", temp={"label": "严寒", "value": -25},
             buildings=blds, week=7), 14)

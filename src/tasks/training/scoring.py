@@ -48,9 +48,9 @@ class TrainingScoringMixin:
             return table[n]
         return table[-1] + (n - len(table) + 1) * slope
 
-    # 雪原目标：前 6 周把营地温度保持在 -20℃以上（渡过暴风雪、进第 6 周雪灯祭）。
-    # 第 6 周后不再按温度调权，恢复本流派建筑优先。
-    WINTER_TEMP_GOAL_WEEKS = 6
+    # 雪原目标：第 1~5 周把营地温度保持在 -20℃以上（渡过暴风雪、进第 6 周雪灯祭）。
+    # 第 6 周起进入雪灯祭，不再按温度调权，一律本流派建筑优先（吃雪灯祭增益）。
+    WINTER_TEMP_GOAL_LAST_WEEK = 5
 
     @classmethod
     def winter_style_building(cls, style):
@@ -63,14 +63,14 @@ class TrainingScoringMixin:
         """雪原建材权重模式 → `(低温均衡, 最高等级建筑元组)`。
 
         2026-12-25 用户口径（直接看温度计下方文字）：
-        - 前 6 周（week<=6，读不到周数按前 6 周）极寒/严寒（低于 -20℃）：
+        - 第 1~5 周（week<=5，读不到周数按前 5 周）极寒/严寒（低于 -20℃）：
           等级最高的建筑 `+N` 建材权重 50%，其余建筑 100%，优先把温度抬回 -20℃；
         - 寒冷（-20℃以上）：本流派建筑 100%，其它建筑 50%；
-        - 第 7 周起：不再看温度，一律本流派建筑优先。
+        - 第 6 周起（雪灯祭）：不再看温度，一律本流派建筑 100%、其它 50%。
         温度文字缺失时才用数值（< -20）；都读不到按本流派口径。
         建筑等级读不全时也按本流派口径。
         """
-        if week is not None and week > cls.WINTER_TEMP_GOAL_WEEKS:
+        if week is not None and week > cls.WINTER_TEMP_GOAL_LAST_WEEK:
             return False, ()
         temp = temp or {}
         label = (temp.get("label") or "").strip()
