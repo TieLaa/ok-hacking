@@ -9943,6 +9943,27 @@ class PurchaseRules(unittest.TestCase):
         self.assertIsNone(getattr(task, "_winter_wait", None))
         self.assertIn("买「意识秘籍+」", "".join(task.logs))
 
+    def test_shop_detail_confirm_clears_stale_frozen_skip(self):
+        """2026-12-26 实拍：白神的训练手册昨天被记冻结，今天详情确认可点后要移出名单并买到。"""
+        task, texts = self._shop([("白神的训练手册", 0)], money=120, style="商店流")
+        task._shop_aligned = True
+        task._shop_try_key = (1, "三")
+        task._shop_day = (1, "三")
+        task._shop_frozen_names = {"白神的训练手册"}
+        task._shop_temp = {"label": "严寒", "value": -27}
+        card = {"name": "白神的训练手", "price": 0, "quality": "金",
+                "sold_out": False, "complete": True, "x": 300, "y": 250}
+        task._shop_parse = {
+            "complete": True, "legacy": False, "cards": [card],
+            "items": [card], "banners": [], "unassigned": [], "suspicious": []}
+        task.shop_items = lambda texts=None: task._shop_parse["items"]
+        task.shop_select = lambda item: ("白神的训练手册", [
+            box(950, 280, "白神的训练手册", 240, 50),
+            box(950, 500, "两个推荐属性+15", 240, 40)])
+        self.assertTrue(task.handle_shop(texts))
+        self.assertIn("买「白神的训练手册」", "".join(task.logs))
+        self.assertNotIn("白神的训练手册", task._shop_frozen_names)
+
     def test_shop_enters_aligns_top_once_with_down_swipe(self):
         """2026-12-25 用户口径：新版货架进店先下滑一次对齐第一位商品，只滑一次。"""
         task, texts = self._shop([("精力饮料", 30)], money=500)
@@ -9977,7 +9998,7 @@ class PurchaseRules(unittest.TestCase):
         self.assertTrue(closed)
 
     def test_shop_frozen_skip_ignored_when_temp_warm(self):
-        """2026-12-25：跳过名单不释放；寒冷时忽略名单，突然降温后名单重新生效。"""
+        """2026-12-25：跳过名单不释放；寒冷时忽略名单；确认可点后移出名单（12-26）。"""
         task, texts = self._shop([("精力饮料", 30)], money=500)
         texts.append(box(497, 121, "本期商店已补给：0/6次", 280, 30))
         task._shop_try_key = (7, "一")
@@ -9992,23 +10013,11 @@ class PurchaseRules(unittest.TestCase):
         self.assertNotIn("买「精力饮料」", "".join(task.logs))
         self.assertEqual(swipes, [True])
         self.assertIn("精力饮料", task._shop_frozen_names)
-        # 升温到寒冷：忽略名单 → 照买；名单本身仍保留
+        # 升温到寒冷：忽略名单 → 照买；标题确认可点后从名单移除
         task._shop_temp = {"label": "寒冷", "value": -8}
         task.handle_shop(texts)
         self.assertIn("买「精力饮料」", "".join(task.logs))
-        self.assertIn("精力饮料", task._shop_frozen_names)
-        # 突然降温回严寒：同一份名单重新生效
-        names = set(task._shop_frozen_names)
-        task2, texts2 = self._shop([("精力饮料", 30)], money=500)
-        texts2.append(box(497, 121, "本期商店已补给：0/6次", 280, 30))
-        task2._shop_try_key = (7, "一")
-        task2._shop_day = (7, "一")
-        task2._shop_aligned = True
-        task2._shop_frozen_names = names
-        task2._shop_temp = {"label": "严寒", "value": -22}
-        task2._shop_swipe = lambda up=True: None
-        task2.handle_shop(texts2)
-        self.assertNotIn("买「精力饮料」", "".join(task2.logs))
+        self.assertNotIn("精力饮料", task._shop_frozen_names)
 
     def test_handle_shop_saves_shelf_stock(self):
         """2026-12-20：进店读到有效商品列表就记成待买清单（跨天/跨局前保留）。"""

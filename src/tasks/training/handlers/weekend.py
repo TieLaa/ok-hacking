@@ -485,8 +485,10 @@ class WeekendHandlers:
         # 卡名是滚动截断/半边字片段时，以右侧详情标题的完整图鉴名为准。
         title_name = (title or "").replace("补给", "").strip()
         matched = codex.lookup(title_name) if title_name else None
+        self._unfreeze_shop_names(pick["name"], title_name)
         if matched and matched.get("name"):
             pick["name"] = matched["name"]
+            self._unfreeze_shop_names(matched["name"])
         # 右侧黄色购买条（实机相对位置 0.79, 0.84）
         # 购买后可能弹「购买并使用」剧情页再回店：清掉未完整/空帧计数，
         # 回店重新给满等待额度（否则旧的连续不完整计数会立刻超限）。
@@ -644,10 +646,25 @@ class WeekendHandlers:
         matched = codex.lookup(name) if name else None
         return ((matched or {}).get("name") or "").strip()
 
+    def _unfreeze_shop_names(self, *names):
+        """详情/标题已确认可点 → 从冻结跳过名单移除（同名旧误判不再拦）。
+
+        2026-12-26 实拍：白神的训练手册昨天误记冻结，今天详情确认「两个推荐属性+15」
+        正常可点，但旧名单仍把它过滤掉 → 确认即从名单删除。
+        """
+        frozen = getattr(self, "_shop_frozen_names", None)
+        if not isinstance(frozen, set):
+            return
+        for name in names:
+            clean = (name or "").replace("补给", "").strip()
+            if clean:
+                frozen.discard(clean)
+
     def _rename_shop_item(self, item, canon):
         """残片名以详情标题解析出的图鉴全名为准，同步货架累积/缓存映射。"""
         old = item.get("name")
         item["name"] = canon
+        self._unfreeze_shop_names(old, canon)
         acc = getattr(self, "_winter_shelf_acc", None)
         if isinstance(acc, dict) and old in acc:
             entry = acc.pop(old)
@@ -669,6 +686,7 @@ class WeekendHandlers:
         # 残片卡名（饮料 / 守秘籍+ / 书+）以详情标题里的图鉴全名为准：
         # unknown 判断 / 待买清单 / 购买都用规范名，不再把残片记成未识别商品。
         canon = self._shop_canonical_name(title)
+        self._unfreeze_shop_names(item.get("name"), title, canon)
         if canon and canon != item.get("name"):
             self._rename_shop_item(item, canon)
         parts = []
