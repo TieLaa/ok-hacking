@@ -55,6 +55,10 @@ GOLD_FRAME_W = (0.15, 0.26)     # 两条框边的跨度：真框 0.20~0.22，阳
 # 金框行的小人模板匹配下限（2026-12-02，48 张人工标注）：
 # 真小人 0.76~0.88，纯金框右端 0.13~0.26，0.5 是两者中线。
 MATE_ICON_MATCH_MIN = 0.5
+# 雪原科目页黄色小人（餐车）模板匹配下限（2026-12-25 实拍 108 帧）：
+# 第 4 周起科目按钮会变成金/橙色（MAX 页），黄色小人和按钮底色连成一片，
+# 颜色连通域会并进整块按钮而丢失；模板匹配真小人 0.67~1.0，其余 <0.6。
+WINTER_MATE_MATCH_MIN = 0.65
 # 金框像素的**颜色**判据（2026-11-02，用户报「最后一个意识有金框没识别到」）。
 #
 # 事故复盘（最后一局 23:59:57，日志原文）：
@@ -3528,6 +3532,24 @@ class TrainingParsersMixin:
                 if not (lo <= ww <= hi and lo <= hh <= hi and area >= 300):
                     continue
                 icons.append((float(ce[i][0]) + x0, float(ce[i][1]) + y0, color))
+        # 2026-12-25：金/橙色 MAX 科目按钮上，黄色小人（餐车）和按钮底色同色，
+        # 颜色连通域会并成整块按钮被尺寸过滤掉；模板匹配补回黄色小人。
+        size = max(1, int(round(40 * h / 900.0)))
+        tpl = self._winter_mate_template(size)
+        if (tpl is not None and roi.shape[0] >= size
+                and roi.shape[1] >= size):
+            res = cv2.matchTemplate(roi, tpl, cv2.TM_CCOEFF_NORMED)
+            while res.size:
+                _mn, mx, _ml, loc = cv2.minMaxLoc(res)
+                if mx < WINTER_MATE_MATCH_MIN:
+                    break
+                cx = loc[0] + size / 2 + x0
+                cy = loc[1] + size / 2 + y0
+                if not any(abs(cx - ix) <= 10 and abs(cy - iy) <= 10
+                           for ix, iy, _c in icons):
+                    icons.append((cx, cy, "yellow"))
+                res[max(0, loc[1] - 8):loc[1] + 9,
+                    max(0, loc[0] - 8):loc[0] + 9] = -1
         if not icons:
             return {}
         out = {}
@@ -3547,6 +3569,24 @@ class TrainingParsersMixin:
                              "building": self.WINTER_ICON_BUILDING[color],
                              "x": ix, "y": iy}
         return out
+
+    _WINTER_MATE_TPL = None
+
+    @classmethod
+    def _winter_mate_template(cls, size):
+        """雪原黄色小人模板（`assets/winter_mate_icon.png`，40x40）按分辨率缩放。"""
+        if cls._WINTER_MATE_TPL is None:
+            path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                "assets", "winter_mate_icon.png")
+            try:
+                buf = np.fromfile(path, dtype=np.uint8)
+                cls._WINTER_MATE_TPL = cv2.imdecode(buf, cv2.IMREAD_COLOR)
+            except OSError:
+                cls._WINTER_MATE_TPL = None
+        if cls._WINTER_MATE_TPL is None:
+            return None
+        return cv2.resize(cls._WINTER_MATE_TPL, (int(size), int(size)),
+                          interpolation=cv2.INTER_AREA)
 
     def _fold_winter_plus(self, value):
         """整帧 OCR 把上限残字粘在 +N 末尾（`+91`/`+81`/`+181`）时折回真值。"""

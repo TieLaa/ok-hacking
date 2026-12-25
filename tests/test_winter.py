@@ -398,6 +398,23 @@ class WinterSubjectParserTest(unittest.TestCase):
 
         return Parser()
 
+    def test_yellow_mate_icon_on_gold_pill(self):
+        """金色 MAX 科目按钮上黄色小人（餐车）与底色同色，靠模板匹配补回。"""
+        from ok import Box
+        task = self._task()
+        tpl = task._winter_mate_template(40)
+        self.assertIsNotNone(tpl)
+        task.frame[:] = (80, 170, 250)          # BGR 橙黄按钮底色
+        cx, cy = 1498, 488
+        task.frame[cy - 20:cy + 20, cx - 20:cx + 20] = tpl
+        texts = [Box(1374, 502, 90, 51, name="体能"),
+                 Box(1386, 393, 88, 51, name="防守")]
+        task.subjects_from_texts = lambda ts: {b.name: b for b in ts}
+        icons = task.read_winter_icons(texts)
+        self.assertEqual(icons.get("体能", {}).get("building"), "餐车")
+        self.assertEqual(icons["体能"]["color"], "yellow")
+        self.assertNotIn("防守", icons)
+
     def test_buildings_sum_all_plus_including_lamp(self):
         task = self._task()
         texts = [
