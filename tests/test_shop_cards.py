@@ -148,6 +148,16 @@ class ShopCardsTest(unittest.TestCase):
         self.assertEqual(info["suspicious"], [])
         self.assertIn("150140", [c["text"] for c in info["clipped"]])
 
+    def test_card_decoration_not_banner(self):
+        """2026-12-25：卡面「效果提升」装饰字不是货架横幅，不能触发横幅等待。"""
+        import numpy as np
+        task = ShopCardTask(np.full((900, 1600, 3), 40, dtype=np.uint8))
+        self.assertEqual(task._shop_banners(
+            [Box(x=185, y=323, width=212, height=61, name="效果提升")]), ())
+        self.assertEqual(task._shop_banners(
+            [Box(x=186, y=215, width=209, height=64, name="丰收盛典")]),
+            ("丰收盛典",))
+
     def test_banner_over_shelf_flagged(self):
         """丰收盛典横幅盖住货架区（左上卡片）时标记 banner_over。"""
         task = ShopCardTask.__new__(ShopCardTask)

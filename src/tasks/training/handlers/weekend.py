@@ -55,6 +55,9 @@ class WeekendHandlers:
     # 活动横幅（丰收盛典等）盖住左上卡片时名字只剩残字（神秘补给箱→箱）；
     # 每检测到一次新横幅等 0.3 秒并重置等待计数，最多约 18 秒兜底。
     SHOP_BANNER_WAIT_TICKS = 20
+    # 横幅文字 OCR 抖动/切换时「新横幅重置计数」可能一直续命（0.3.12 用户反馈：
+    # 钱不够时卡在商店反复等/试）→ 一次进店累计等待上限 ~9 秒，超了按已解析继续。
+    SHOP_BANNER_TOTAL_WAIT_TICKS = 30
 
     # 地点详情弹窗的「前往XXX」：公园点「划船」只是打开详情，还要再点这个。
     # 2026-11-01：原来是一个正则塞了 9 个地点名（住在通用层里 → 新增地点就要改
@@ -253,10 +256,23 @@ class WeekendHandlers:
         # 否则关店后这一页还会再判一次「有标签 → 进店」。
         entry_key = (getattr(self, "_shop_try_key", None)
                      or self.current_day(texts))
-        if getattr(self, "_shop_day", None) != entry_key:
+        prev_day = getattr(self, "_shop_day", None)
+
+        def _full_day(k):
+            return (isinstance(k, (tuple, list)) and len(k) == 2
+                    and k[0] is not None and k[1] is not None)
+
+        # 2026-12-25（0.3.12 用户反馈）：商店页日期 OCR 偶尔读缺周数/星期时，
+        # 不能让 entry_key 抖一下就把翻页/冻卡/等待状态全清掉 —— 那样钱不够
+        # （pick=None）时会每拍重置 `_winter_shop_flipped`、无限上滑重试不关店。
+        if prev_day is not None and entry_key != prev_day \
+                and not _full_day(entry_key):
+            entry_key = prev_day
+        if prev_day != entry_key:
             self._shop_incomplete_ticks = 0
             self._shop_empty_ticks = 0
             self._shop_banner_ticks = 0
+            self._shop_banner_total_ticks = 0
             self._shop_banner_key = None
             self._shop_frozen_names = set()
             self._winter_shop_scan_key = None
@@ -279,14 +295,19 @@ class WeekendHandlers:
                     + "」出现 → 等 0.3 秒再检查")
             ticks = getattr(self, "_shop_banner_ticks", 0) + 1
             self._shop_banner_ticks = ticks
-            if ticks <= self.SHOP_BANNER_WAIT_TICKS:
+            total = getattr(self, "_shop_banner_total_ticks", 0) + 1
+            self._shop_banner_total_ticks = total
+            if (ticks <= self.SHOP_BANNER_WAIT_TICKS
+                    and total <= self.SHOP_BANNER_TOTAL_WAIT_TICKS):
                 self.sleep(0.3)
                 return True
             self.log_warning(
-                f"商店：活动横幅连续 {ticks} 拍未消失 → 按已解析商品继续")
+                f"商店：活动横幅连续 {ticks} 拍未消失（本次累计 {total} 拍）"
+                " → 按已解析商品继续")
         else:
             self._shop_banner_key = None
             self._shop_banner_ticks = 0
+            self._shop_banner_total_ticks = 0
         ready = bool(info.get("complete"))
         if ready:
             self._shop_incomplete_ticks = 0
@@ -420,6 +441,16 @@ class WeekendHandlers:
                 self._shop_swipe(up=True)
                 return True
             self.log_info(f"商店：{reason}，关店")
+            self.finish_shop(texts)
+            return True
+
+        # 钱不够就绝不点购买条：现金类按表价、普通商品按 OCR 现价，pick 已
+        # 过滤过一次；这里再兜底，避免零花钱读错/表价不一致时在店里反复试买。
+        cost = pick.get("table_price", pick.get("price"))
+        if money is not None and cost is not None and cost > money:
+            self.log_warning(
+                f"商店：「{pick['name']}」需要 {cost}，零用钱 {money} 不够 → 关店")
+            self.reset_buy_counter(self.buy_counter("商店"))
             self.finish_shop(texts)
             return True
 
