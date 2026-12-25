@@ -1137,6 +1137,7 @@ class MatchHandlers:
         # （logs/mcp/6250c6a6…/1113-131116_第2局_百目鬼剑/debug/1113-132147_noresp3s）。
         # 地名标签都很短，长台词不算。
         place_words = ("在公园", "在餐厅", "在渔港食堂", "野餐", "散步", "划船",
+                       "雪见便当", "雾湖泛舟", "后山鹿道",
                        "当服务员", "桌游", "食堂帮厨", "渔获搬运", "扭蛋",
                        "林中小屋", "湖边步道", "渔港食堂", "商业街")
         if any(len(t.name.strip()) <= 8 and any(w in t.name for w in place_words)

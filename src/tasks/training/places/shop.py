@@ -179,8 +179,17 @@ class ShopPlace:
 
         周末首页也有「商店」两个字，但同时有「出行」—— 那是按钮不是商店页。
         还要有「上新时间/剩余/能力详情」之一才认（别把别的页面的「商店」当商店）。
+        冬季湖边步道（=旧公园）页也有「商店」按钮 + 「能力详情」，靠标题
+        「干点什么好呢」和公园三选项排除，否则会被当成商店页 → 关店兜底坐标
+        反而点到公园页的「商店」按钮，来回循环。
         """
         if self.match_text(texts, "出行") is not None:
+            return False
+        if self.match_text(texts, "干点什么好呢") is not None:
+            return False
+        if self.exact_text(
+                texts, labels.PARK_OPTIONS
+                + tuple(labels.PARK_OPTION_ALIASES)) is not None:
             return False
         if self.match_text(texts, "商店") is None:
             return False

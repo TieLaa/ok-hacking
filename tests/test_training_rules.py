@@ -5020,6 +5020,66 @@ class PlaceModulesRules(unittest.TestCase):
         self.assertEqual(task.mate_face_count(picnic), 0)
         self.assertEqual(task.park_order(texts, "扭蛋流", day="日")[0], "划船")
 
+    def test_winter_park_page_and_parallel_option_names(self):
+        """2026-12-25 雪原：湖边步道=旧公园，三圆卡改名（后山鹿道/雾湖泛舟/雪见便当）。
+
+        该页还有右上「商店」按钮和左下「能力详情」，不能被当成商店页，
+        否则会走到商店关店 → 兜底坐标反点到「商店」按钮 → 死循环。
+        """
+        from src.tasks.training.pages import classify_page
+        texts = [box(600, 140, "在湖边步道干点什么好呢?", 460, 50),
+                 box(430, 520, "后山鹿道", 160, 50),
+                 box(790, 520, "雾湖泛舟", 160, 50),
+                 box(1150, 520, "雪见便当", 160, 50),
+                 box(1379, 173, "商店", 79, 48),
+                 box(30, 830, "能力详情", 150, 50),
+                 box(30, 20, "第1周", 120, 40),
+                 box(200, 20, "星期日", 130, 40),
+                 box(380, 16, "34/130", 210, 53),
+                 box(1050, 20, "20", 60, 40)]
+        task = FakeTask(texts)
+        task._style = "训练流"
+        task.weekend_state()
+        self.assertTrue(task.park_page(texts))
+        self.assertFalse(task.shop_page(texts))
+        page, _cands = classify_page(task, texts)
+        self.assertEqual(page, "park")
+        order = task.park_order(texts, "训练流", day="日")
+        self.assertEqual(order[0], "雪见便当")   # 缺口 96 ≥ 70 → 野餐
+        self.assertEqual(order[1], "雾湖泛舟")
+        task.actions.clear()
+        self.assertTrue(task.handle_park(texts))
+        self.assertEqual(task.actions[0][1], "雪见便当")
+
+    def test_winter_park_option_boxes_find_aliases(self):
+        """冬季别名选项也能找到划船/野餐框（数队友用）。"""
+        texts = [box(150, 20, "第1周", 120, 40), box(300, 20, "星期日", 130, 40),
+                 box(430, 520, "后山鹿道", 160, 50),
+                 box(790, 520, "雾湖泛舟", 160, 50),
+                 box(1150, 520, "雪见便当", 160, 50)]
+        task = FakeTask(texts)
+        task._style = "扭蛋流"
+        task.weekend_state()
+        boat, picnic = task.park_option_boxes(texts)
+        self.assertIsNotNone(boat)
+        self.assertIsNotNone(picnic)
+        self.assertEqual(boat.name.strip(), "雾湖泛舟")
+        self.assertEqual(picnic.name.strip(), "雪见便当")
+        self.assertEqual(task.park_order(texts, "扭蛋流", day="日")[0], "雪见便当")
+
+    def test_winter_park_detail_go_button(self):
+        """冬季公园详情「前往雾湖泛舟」也要被 handle_activity_go 认出来。"""
+        from src.tasks.training.pages import classify_page
+        texts = [box(760, 80, "雾湖泛舟", 300, 50),
+                 box(1300, 700, "前往雾湖泛舟", 250, 60),
+                 box(30, 20, "第1周", 120, 40)]
+        task = FakeTask(texts)
+        page, _cands = classify_page(task, texts)
+        self.assertEqual(page, "park_detail")
+        task.actions.clear()
+        self.assertTrue(task.handle_activity_go(texts))
+        self.assertEqual(task.actions[0][1], "前往雾湖泛舟")
+
     def test_option_mate_counts_three_faces_with_narrow_name_box(self):
         """名字框只有名字宽时，3 个队友头像也要数全（2026-12-03 餐厅实跑数成 2）。"""
         frame = np.zeros((823, 1463, 3), np.uint8)

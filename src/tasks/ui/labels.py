@@ -148,6 +148,14 @@ RESTAURANT_TITLE = ("在餐厅", "桌游GM", "当服务员", "在渔港食堂", 
 RESTAURANT_OPTIONS = ("当服务员", "桌游GM", "食堂帮厨", "渔获搬运")
 PARK_TITLE = ("在公园", "干点什么好呢", "野餐")
 PARK_OPTIONS = ("野餐", "划船", "散步")
+# 2026-12-25 雪原越冬：湖边步道（=旧公园）三个圆形选项平行改名的映射，
+# 语义不变（雪见便当=精力++ 野餐，雾湖泛舟=属性+ 划船，后山鹿道=零用钱+ 散步）。
+PARK_OPTION_ALIASES = {
+    "雪见便当": "野餐",
+    "雾湖泛舟": "划船",
+    "后山鹿道": "散步",
+}
+PARK_OPTION_DISPLAY = {old: new for new, old in PARK_OPTION_ALIASES.items()}
 # 公园页「划船」选项上方的活动浮层（2026-11-15 用户口径：贴着划船选项才算）。
 # OCR 可能不带感叹号，所以按子串匹配；「位置」判据在 `park.boat_race_badge`。
 PARK_BOAT_RACE = ("划船比赛",)

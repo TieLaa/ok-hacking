@@ -77,6 +77,9 @@ class ParkPlace:
         否则地图页的对白「小澪奈总是吵着要去野餐…」会命中 `PARK_TITLE`
         里的「野餐」→ 把地图判成公园内页 → mark_visited("公园")
         → 反复点返回循环 9 拍，任务被判卡死停止（2026-10-27 事故）。
+
+        冬季雪原「湖边步道」= 旧「公园」平行替换，页标题也变成「在湖边步道
+        干点什么好呢?」；`干点什么好呢` 子串仍命中，不用单列。
         """
         if self.match_text(texts, "出行") is not None:
             return False
@@ -84,13 +87,22 @@ class ParkPlace:
 
     # ---------- 今天选哪个（纯判断） ----------
 
+    def park_option_label(self, texts, option):
+        """规范选项名 → 当前界面显示名（冬季为 雪见便当/雾湖泛舟/后山鹿道）。"""
+        display = labels.PARK_OPTION_DISPLAY.get(option)
+        if display and self.match_text(texts, (display,)) is not None:
+            return display
+        return option
+
     def park_order(self, texts, style, day=None):
         """今天点哪个公园选项？返回选项名的元组（第一个是要点的）。
 
         `day` = 星期几（"六"/"日"/…）。读不到时按「非周日」处理（划船）。
+        选项名按当前帧翻译成界面显示名（冬季与旧版平行替换）。
         """
         pick = self.park_pick(texts, style, day)
-        return (pick,) + tuple(x for x in labels.PARK_OPTIONS if x != pick)
+        order = (pick,) + tuple(x for x in labels.PARK_OPTIONS if x != pick)
+        return tuple(self.park_option_label(texts, x) for x in order)
 
     def park_pick(self, texts, style, day=None):
         """今天选哪个选项（选项名）。
@@ -192,7 +204,13 @@ class ParkPlace:
         opts = self.texts_in_region(texts, "weekend_options")
         found = {}
         for name in labels.PARK_OPTIONS:
-            box = self.exact_text(opts, (name,)) or self.match_text(opts, (name,))
+            box = None
+            for label in (name, labels.PARK_OPTION_DISPLAY.get(name)):
+                if not label:
+                    continue
+                box = self.exact_text(opts, (label,)) or self.match_text(opts, (label,))
+                if box is not None:
+                    break
             if box is not None:
                 found[name] = box
         return found.get("划船"), found.get("野餐")
