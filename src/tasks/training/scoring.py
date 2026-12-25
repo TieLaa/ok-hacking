@@ -51,6 +51,12 @@ class TrainingScoringMixin:
     # 雪原目标：第 1~5 周把营地温度保持在 -20℃以上（渡过暴风雪、进第 6 周雪灯祭）。
     # 第 6 周起进入雪灯祭，不再按温度调权，一律本流派建筑优先（吃雪灯祭增益）。
     WINTER_TEMP_GOAL_LAST_WEEK = 5
+    # 暴风雪（第2周周一 / 第3周周日 / 第6周周一）前最后升温机会：
+    # 这三天优先选能升级建筑的项目（2026-12-26 用户口径）。
+    WINTER_UPGRADE_DAYS = frozenset({(1, "五"), (3, "五"), (5, "五")})
+    # need → 建筑当前等级（三座建筑同一张表，2026-12-26 用 1370 张存图反推）。
+    WINTER_NEED_LEVEL = {10: 0, 15: 1, 20: 2, 25: 3, 30: 4,
+                         38: 5, 48: 6, 58: 7, 70: 8, 85: 9, 95: 10}
 
     @classmethod
     def winter_style_building(cls, style):
@@ -60,7 +66,7 @@ class TrainingScoringMixin:
 
     @classmethod
     def winter_temp_low(cls, temp=None):
-        """温度是否低于 -20℃：True=极寒/严寒，False=寒冷以上，None=读不到。
+        """温度是否低于 -20℃：True=极寒/严寒，False=寒冷/温暖以上，None=读不到。
 
         与 `winter_material_mode` 同一口径：温度文字优先，数值回退。
         商店冻结卡解锁门槛就是 -20℃（「提升温度至 -20°以上以解锁」）。
@@ -70,11 +76,55 @@ class TrainingScoringMixin:
         value = temp.get("value")
         if label in ("极寒", "严寒"):
             return True
-        if label == "寒冷":
+        if label in ("寒冷", "温暖"):
             return False
         if value is not None:
             return value < -20
         return None
+
+    @classmethod
+    def winter_upgrade_day(cls, week, day):
+        """是否暴风雪前最后升温日（第 1/3/5 周周五）。"""
+        return (week, day) in cls.WINTER_UPGRADE_DAYS
+
+    @classmethod
+    def _winter_need_level(cls, need):
+        """need → `(修正后的 need, 当前等级)`；粘连的 151/251/301 回退成 15/25/30。"""
+        try:
+            n = int(need)
+        except (TypeError, ValueError):
+            return None, None
+        if n in cls.WINTER_NEED_LEVEL:
+            return n, cls.WINTER_NEED_LEVEL[n]
+        if n >= 100 and n % 10 == 1:
+            cand = n // 10
+            if cand in cls.WINTER_NEED_LEVEL:
+                return cand, cls.WINTER_NEED_LEVEL[cand]
+        return n, None
+
+    @classmethod
+    def winter_upgrade_buildings(cls, buildings):
+        """科目预览里练完能升级的建筑名元组。
+
+        2026-12-26 用户口径：`当前经验 + 获得经验 >= 需要经验`。
+        预览 Lv 已把本科目升级算进去（会升时显示当前等级 +1）：公式说升但
+        预览 Lv 仍停在当前等级，多半是多个 `+N` 被 OCR 粘成一个数（如 `+141`），
+        这时不判升级。
+        """
+        out = []
+        for b, info in (buildings or {}).items():
+            if not isinstance(info, dict):
+                continue
+            cur, mat, lv = info.get("cur"), info.get("material") or 0, info.get("lv")
+            need_now, base_lv = cls._winter_need_level(info.get("need"))
+            if cur is None or need_now is None or not mat:
+                continue
+            if cur + mat < need_now:
+                continue
+            if base_lv is not None and lv is not None and lv == base_lv:
+                continue
+            out.append(b)
+        return tuple(out)
 
     @classmethod
     def winter_material_mode(cls, temp=None, buildings=None, week=None):
@@ -107,8 +157,8 @@ class TrainingScoringMixin:
                               buildings=None, week=None):
         """建筑材料加权分。
 
-        - 前 6 周低温（极寒/严寒）：最高等级建筑 ×0.5，其余 ×1.0（均衡升级升温）；
-        - 其它情况（寒冷 / 第 7 周起 / 缺数据）：本流派建筑 ×1.0，其它 ×0.5。
+        - 第 1~5 周低温（极寒/严寒）：最高等级建筑 ×0.5，其余 ×1.0（均衡升级升温）；
+        - 其它情况（寒冷/温暖 / 第 6 周起 / 缺数据）：本流派建筑 ×1.0，其它 ×0.5。
         """
         materials = materials or {}
         low, top = cls.winter_material_mode(temp, buildings, week)

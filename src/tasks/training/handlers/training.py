@@ -803,6 +803,30 @@ class TrainingHandlers:
         else:
             plain_order = False
         name = max(ranked, key=ranked.get)
+        # 暴风雪前最后升温日（第1/3/5周周五）：优先练能升级建筑的项目；
+        # 多个能升级的仍按原评分取最高，没人能升级就照常选。
+        if winter and not plain_order:
+            week = day = None
+            for _r in results.values():
+                if not _r.get("winter"):
+                    continue
+                week = week if week is not None else _r.get("winter_week")
+                day = day if day is not None else _r.get("winter_day")
+            if self.winter_upgrade_day(week, day):
+                ups = {}
+                for n in with_base:
+                    will = self.winter_upgrade_buildings(
+                        (results.get(n) or {}).get("winter_buildings") or {})
+                    if will:
+                        ups[n] = will
+                if ups:
+                    picked = max(ups, key=lambda n: ranked.get(n, 0))
+                    detail = "、".join(
+                        f"{n}({'/'.join(bs)})" for n, bs in ups.items())
+                    self.log_info(
+                        f"雪原最后升温日（第{week}周周{day}）：升级优先 "
+                        f"{detail} → 选「{picked}」")
+                    name = picked
         # 失败率只卡**第一名**（2026-11-17 用户口径）：分数最高的科目超限就休息，
         # 不再为了「不浪费一天」退而求其次去练低分科目。
         # 2026-11-18：去掉「失败率超限改休息」开关 —— 超限一律休息，不再暴露硬练选项。

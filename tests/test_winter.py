@@ -363,6 +363,8 @@ class WinterSubjectScoringTest(unittest.TestCase):
         self.assertTrue(S.winter_temp_low({"label": "极寒", "value": -30}))
         self.assertTrue(S.winter_temp_low({"value": -21}))
         self.assertFalse(S.winter_temp_low({"label": "寒冷", "value": -8}))
+        self.assertFalse(S.winter_temp_low({"label": "温暖", "value": 6}))
+        self.assertFalse(S.winter_temp_low({"label": "温暖"}))
         self.assertFalse(S.winter_temp_low({"value": -20}))
         self.assertFalse(S.winter_temp_low({"label": "寒冷"}))
         self.assertIsNone(S.winter_temp_low({}))
@@ -429,6 +431,37 @@ class WinterSubjectScoringTest(unittest.TestCase):
             mats, "商店流", temp={"label": "严寒", "value": -25},
             buildings=partial, week=4), 14)
 
+    def test_winter_last_warm_day_and_upgrade_buildings(self):
+        """第1/3/5周周五：优先能升级建筑的项目（当前经验+获得经验>=需要经验）。"""
+        from src.tasks.training.scoring import TrainingScoringMixin as S
+        for week, day, want in ((1, "五", True), (3, "五", True),
+                                (5, "五", True), (2, "五", False),
+                                (1, "四", False), (6, "五", False),
+                                (None, None, False)):
+            self.assertEqual(S.winter_upgrade_day(week, day), want, (week, day))
+
+        def b(lv, cur, need, mat):
+            return {"lv": lv, "cur": cur, "need": need, "material": mat}
+
+        # 主人给的四个实拍例都判升级：0/10+14、3/15+12、4/15+13、0/20+13+13
+        for info in (b(1, 0, 10, 14), b(2, 3, 15, 12),
+                     b(2, 4, 15, 13), b(3, 0, 20, 26)):
+            self.assertEqual(S.winter_upgrade_buildings({"球场": info}),
+                             ("球场",), info)
+        # 差 1 点不升级 / 无材料不升级
+        self.assertEqual(S.winter_upgrade_buildings(
+            {"球场": b(1, 3, 15, 11)}), ())
+        self.assertEqual(S.winter_upgrade_buildings(
+            {"球场": b(0, 5, 10, 0)}), ())
+        # 材料 +N 被 OCR 粘成 +141：公式看似升级，但预览 Lv 没升 → 不判升级
+        self.assertEqual(S.winter_upgrade_buildings(
+            {"餐车": b(6, 8, 48, 141)}), ())
+        # 预览 Lv 没读到 → 退回公式；need 被粘成 151 → 回退 15
+        self.assertEqual(S.winter_upgrade_buildings(
+            {"球场": b(None, 4, 15, 11)}), ("球场",))
+        self.assertEqual(S.winter_upgrade_buildings(
+            {"营舍": b(2, 12, 151, 13)}), ("营舍",))
+
     def test_small_lamp_counts_as_one_person(self):
         from src.tasks.training.scoring import TrainingScoringMixin as S
         r = {"winter": True, "winter_materials": {"餐车": 10},
@@ -436,6 +469,73 @@ class WinterSubjectScoringTest(unittest.TestCase):
         r2 = dict(r, mates=2)          # 小灯算进 mates 后的人数 +1
         self.assertGreater(S.subject_value(r2, 0, "商店流"),
                            S.subject_value(r, 0, "商店流"))
+
+
+class WinterLastWarmPickTest(unittest.TestCase):
+    """第1/3/5周周五：能升级建筑的科目优先于原评分第一。"""
+
+    def _task(self, week, day):
+        from tests.test_training_rules import FakeTask
+
+        def b(x, y, name, w, h):
+            return Box(x=x, y=y, width=w, height=h, name=name)
+
+        texts = [b(1150, 150, "失败率0%", 220, 40),
+                 b(1700, 300, "决定", 120, 50),
+                 b(1700, 300, "投射", 120, 40),
+                 b(1700, 420, "意识", 120, 40)]
+        task = FakeTask(texts, config={"失败率上限(%)": 50})
+        boxes = task.subjects_from_texts(texts)
+        base = {"names": [], "mates": 1, "manager": 0, "equip": 0,
+                "full": 0, "gold": 0, "crit": False, "color": 0,
+                "manager_crit": 0}
+
+        def winter_info(subject):
+            blds = {bld: {"lv": 0, "cur": 5, "need": 10, "material": 0}
+                    for bld in ("球场", "餐车", "营舍")}
+            if subject == "投射":
+                blds["球场"]["material"] = 2          # 5+2 < 10，不升级
+                mats, attr_net = {"球场": 2}, 100     # 原分远高于意识
+            else:
+                blds["营舍"] = {"lv": 2, "cur": 8,
+                                "need": 15, "material": 10}  # 8+10>=15
+                mats, attr_net = {"营舍": 10}, 1
+            return {"winter": True, "winter_buildings": blds,
+                    "winter_materials": mats,
+                    "winter_temp": {"label": "极寒", "value": -30},
+                    "winter_week": week, "winter_day": day,
+                    "winter_attr_net": attr_net}
+
+        task.is_winter_subject_page = lambda texts: True
+        task.read_winter_icons = lambda texts: {
+            "投射": {"color": "green", "building": "球场"},
+            "意识": {"color": "purple", "building": "营舍"}}
+        task.has_gold_border = lambda *a, **k: False
+        task.has_crit_border = lambda *a, **k: False
+        task.find_subject_box = lambda name: boxes.get(name)
+        task.analyze_preview = lambda t, subject=None: dict(base)
+        task.preview_stamina = lambda t: 50
+        task.read_attribute_values = lambda t: {}
+        task.stamina_gate_day = lambda t: False
+        task.analyze_winter_subject = (
+            lambda texts, subject: winter_info(subject))
+        task.probe_subject = lambda name: dict(
+            base, after=50, fail=0, **winter_info(name))
+        task.click_button = lambda name, **kw: (
+            task.actions.append(("button", name)) or True)
+        return task
+
+    def test_friday_prefers_upgradable_over_higher_score(self):
+        task = self._task(1, "五")
+        self.assertTrue(task.handle_subject_select(task._texts))
+        self.assertTrue(any("训练「意识」" in m for m in task.logs), task.logs)
+        self.assertTrue(any("升级优先" in m for m in task.logs), task.logs)
+
+    def test_other_day_keeps_score_order(self):
+        task = self._task(1, "四")
+        self.assertTrue(task.handle_subject_select(task._texts))
+        self.assertTrue(any("训练「投射」" in m for m in task.logs), task.logs)
+        self.assertFalse(any("升级优先" in m for m in task.logs), task.logs)
 
 
 class WinterSubjectParserTest(unittest.TestCase):
@@ -488,6 +588,29 @@ class WinterSubjectParserTest(unittest.TestCase):
         self.assertEqual((b["餐车"]["cur"], b["餐车"]["need"]), (26, 48))
         self.assertEqual(b["餐车"]["material"], 26)
         self.assertEqual(b["球场"]["material"], 0)
+
+    def test_temperature_accepts_warm_label(self):
+        """6℃ 显示「温暖」：解析器要认出且不能按低温把正数改成负数。"""
+        task = self._task()
+        texts = [Box(25, 234, 70, 39, name="6℃"),
+                 Box(21, 539, 82, 46, name="温暖")]
+        self.assertEqual(task.read_winter_temperature(texts),
+                         {"value": 6, "label": "温暖"})
+
+    def test_analyze_winter_subject_reads_week_and_day(self):
+        task = self._task()
+        task.read_winter_buildings = lambda texts: {
+            b: {"lv": None, "cur": None, "need": None, "material": 0}
+            for b in ("球场", "餐车", "营舍")}
+        task.read_winter_panel = lambda texts: {
+            n: {"plus": 0, "minus": 0, "net": 0}
+            for n in ("投射", "体能", "弹跳", "防守", "运控", "意识")}
+        task.read_winter_icons = lambda texts: {}
+        task.read_winter_temperature = lambda texts: {
+            "value": -25, "label": "严寒"}
+        task.current_day = lambda texts: (3, "五")
+        r = task.analyze_winter_subject([], "投射")
+        self.assertEqual((r["winter_week"], r["winter_day"]), (3, "五"))
 
     def test_panel_row_reocr_fixes_merged_plus_and_red_minus(self):
         task = self._task()

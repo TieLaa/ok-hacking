@@ -3730,14 +3730,14 @@ class TrainingParsersMixin:
         return out
 
     def read_winter_temperature(self, texts):
-        """读左侧温度计：`{value, label}`（label = 极寒/严寒/寒冷）。"""
+        """读左侧温度计：`{value, label}`（label = 极寒/严寒/寒冷/温暖）。"""
         value = label = None
         for t in texts or []:
             s = (t.name or "").replace(" ", "")
             cx = (t.x + t.width / 2) / max(self.width, 1)
             if cx > 0.35:
                 continue
-            if s in ("极寒", "严寒", "寒冷"):
+            if s in ("极寒", "严寒", "寒冷", "温暖"):
                 label = s
             m = re.search(r"(-?\d{1,2})\s*°?\s*[℃C]", s)
             if m and value is None:
@@ -3747,18 +3747,18 @@ class TrainingParsersMixin:
         return {"value": value, "label": label}
 
     def analyze_winter_subject(self, texts, subject):
-        """把新赛季科目页的建材/属性/小人/温度/周数读成预览补充字段。"""
+        """把新赛季科目页的建材/属性/小人/温度/周几读成预览补充字段。"""
         buildings = self.read_winter_buildings(texts)
         panel = self.read_winter_panel(texts)
         icons = self.read_winter_icons(texts)
         temp = self.read_winter_temperature(texts)
-        week = None
+        week = day = None
         current_day = getattr(self, "current_day", None)
         if callable(current_day):
             try:
-                week = current_day(texts)[0]
+                week, day = current_day(texts)
             except Exception:                            # noqa: BLE001
-                week = None
+                week = day = None
         materials = {b: info["material"] for b, info in buildings.items()
                      if info["material"]}
         gains = [row for row in panel.values() if row["plus"] > 0]
@@ -3772,6 +3772,7 @@ class TrainingParsersMixin:
             "winter_icons": icons,
             "winter_temp": temp,
             "winter_week": week,
+            "winter_day": day,
             "winter_attr_net": attr_net,
             "winter_net_main": main_net,
             "winter_net_sub": attr_net - main_net,
