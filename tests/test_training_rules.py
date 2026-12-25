@@ -5020,6 +5020,39 @@ class PlaceModulesRules(unittest.TestCase):
         self.assertEqual(task.mate_face_count(picnic), 0)
         self.assertEqual(task.park_order(texts, "扭蛋流", day="日")[0], "划船")
 
+    def test_shop_page_key_is_shop_title(self):
+        """2026-12-25：商店内页以「商店」为关键，辅助词不能单独当商店。
+
+        商店页是盖在主界面上的遮罩，背景台词/拼接里可能带「出行」：
+        有「上新时间」（内页独有）时不能被误杀；没有「上新时间」时只认短词「出行」。
+        """
+        from src.tasks.training.pages import classify_page
+        base = [box(300, 140, "商店", 200, 80),
+                box(1200, 860, "上新时间", 200, 30),
+                box(520, 430, "剩余:2", 100, 30),
+                box(60, 830, "能力详情", 150, 50),
+                box(30, 20, "第1周", 120, 40),
+                box(200, 20, "星期一", 130, 40),
+                box(1100, 20, "20", 80, 40)]
+        task = FakeTask(base)
+        self.assertTrue(task.shop_page(base))
+        self.assertEqual(classify_page(task, base)[0], "shop")
+        # 背景台词带「出…行…」（长句）不能误杀
+        bg = base + [box(200, 70, "请外出采购后再回来进行训练吧！", 600, 40)]
+        self.assertTrue(task.shop_page(bg))
+        self.assertEqual(classify_page(task, bg)[0], "shop")
+        # 没有「商店」二字，辅助词再多也不算商店
+        no_title = [t for t in base if t.name != "商店"]
+        self.assertFalse(task.shop_page(no_title))
+        # 周末首页：商店按钮 + 短词「出行」→ 不是商店（即使有辅助词）
+        hub = [box(1440, 200, "商店", 80, 40),
+               box(1300, 780, "出行", 120, 50),
+               box(60, 830, "能力详情", 150, 50),
+               box(30, 20, "第1周", 120, 40),
+               box(200, 20, "星期一", 130, 40)]
+        task2 = FakeTask(hub)
+        self.assertFalse(task2.shop_page(hub))
+
     def test_winter_park_page_and_parallel_option_names(self):
         """2026-12-25 雪原：湖边步道=旧公园，三圆卡改名（后山鹿道/雾湖泛舟/雪见便当）。
 

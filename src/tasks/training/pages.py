@@ -885,18 +885,21 @@ def _is_park(task, texts):
 def _is_shop(task, texts):
     """商店内页：有「商店」且有「上新时间 / 剩余 / 能力详情」之一。
 
-    冬季湖边步道（公园）页也有右上「商店」按钮和左下「能力详情」，
-    必须排除，否则被当商店页 → 关店兜底坐标反点「商店」按钮死循环。
+    商店内页以「商店」为关键（必须有）；「上新时间/剩余/能力详情」是辅助。
+    内页独有的「上新时间」优先于背景里的「出行」；没有它才用短词「出行」排除。
     """
-    if task.match_text(texts, "出行") is not None:
-        return False
     if task.match_text(texts, "干点什么好呢") is not None:
         return False
     if _is_park(task, texts):
         return False
     if task.match_text(texts, "商店") is None:
         return False
-    return task.match_text(texts, ("上新时间", "剩余", "能力详情")) is not None
+    if task.match_text(texts, "上新时间") is not None:
+        return True
+    if any("出行" in (t.name or "").strip()
+           and len((t.name or "").strip()) <= 6 for t in texts):
+        return False
+    return task.match_text(texts, ("剩余", "能力详情")) is not None
 
 
 def _is_result(task, texts):

@@ -182,9 +182,11 @@ class ShopPlace:
         冬季湖边步道（=旧公园）页也有「商店」按钮 + 「能力详情」，靠标题
         「干点什么好呢」和公园三选项排除，否则会被当成商店页 → 关店兜底坐标
         反而点到公园页的「商店」按钮，来回循环。
+
+        商店内页以「商店」为关键（必须有）；「上新时间/剩余/能力详情」是辅助。
+        内页有独有的「上新时间」时直接认，不再被遮罩背景里的「出行」误杀；
+        没有「上新时间」时才用整框短词「出行」排除周末首页（不用全页子串/拼接）。
         """
-        if self.match_text(texts, "出行") is not None:
-            return False
         if self.match_text(texts, "干点什么好呢") is not None:
             return False
         if self.exact_text(
@@ -193,7 +195,12 @@ class ShopPlace:
             return False
         if self.match_text(texts, "商店") is None:
             return False
-        return self.match_text(texts, ("上新时间", "剩余", "能力详情")) is not None
+        if self.match_text(texts, "上新时间") is not None:
+            return True
+        if any("出行" in (t.name or "").strip()
+               and len((t.name or "").strip()) <= 6 for t in texts):
+            return False
+        return self.match_text(texts, ("剩余", "能力详情")) is not None
 
     # ---------- 「新品上市」提示：第 7 周以后要不要进店 ----------
 
