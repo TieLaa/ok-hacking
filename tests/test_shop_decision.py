@@ -373,6 +373,22 @@ class ShopDecisionBaseline(unittest.TestCase):
             [item("全能饮料+", 100, "蓝")], week=7, day="日"), "全能饮料+")
 
     # ---------- 精力商品 ----------
+    def test_milk_stamina_gate_uses_60(self):
+        """2026-12-25 截图：牧场牛奶 精力+60（随机推荐属性+30），按 60 判门槛。
+
+        34/130（缺口 96）不溢出且缺口 >60 → 买；80/130 缺口 50 ≤60 → 拒；
+        90/130 立刻 90+60=150 溢出 → 拒。
+        """
+        from src.tasks.training.constants import SHOP_STAMINA_ITEMS
+        self.assertEqual(SHOP_STAMINA_ITEMS["牧场牛奶"], ("immediate", 60))
+        milk = item("牧场牛奶", 70, "金")
+        self.assertEqual(self.pick(
+            [milk], style="商店流", stamina=34, stamina_max=130), "牧场牛奶")
+        self.assertIsNone(self.pick(
+            [milk], style="商店流", stamina=80, stamina_max=130))
+        self.assertIsNone(self.pick(
+            [milk], style="商店流", stamina=90, stamina_max=130))
+
     def test_stamina_overflow_rejected(self):
         self.assertIsNone(self.pick(
             [item("精力饮料++", 50)], stamina=120, stamina_max=130))
