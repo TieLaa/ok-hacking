@@ -448,21 +448,9 @@ class WeekendHandlers:
         # 买走的是右侧的大乐透，5 次共花 300）。
         title, _texts = self.shop_select(pick)
         if title is None:
-            # 新版冻卡：点击后右侧标题不变，屏幕中间出现「该商品已冻结，将温度提升至…」
-            # 提示。记入今日跳过名单，继续挑下一件（旧逻辑会误判售罄直接关店）。
-            now_texts = self._ocr_region() or []
-            frozen = self.shop_frozen_banner(now_texts)
-            if frozen:
-                frozen_names = getattr(self, "_shop_frozen_names", None)
-                if not isinstance(frozen_names, set):
-                    frozen_names = self._shop_frozen_names = set()
-                frozen_names.add(pick["name"])
-                self.log_info(f"商店：「{pick['name']}」已冻结（{frozen}）→ 跳过不买")
-                self.ui_note("商店", f"「{pick['name']}」已冻结，跳过", "冻结")
-                return True
-            # 2026-12-25 实拍（21:57:11 本轮）：买完弹「购买并使用」回店/刚补货的
-            # 转场帧里，点「神秘补给箱」右侧详情还停着上一件（点卡被转场吞掉）；
-            # 首次对不上先重试下一拍，连续两次才对不上才按售罄/没货跳过。
+            # 2026-12-25 用户口径：首次点卡标题对不上多是点击时机不对（转场/动画/残留
+            # 冻结提示），先重试下一拍——别马上当冻结/售罄拉黑，错过可点击窗口
+            # （23:10:40 白神的馈赠就是这样被误判冻结跳过）。连续两次才对不上才判。
             miss = getattr(self, "_shop_title_miss", None)
             if not isinstance(miss, dict):
                 miss = self._shop_title_miss = {}
@@ -474,13 +462,19 @@ class WeekendHandlers:
                     f"商店：点「{key}」后右侧详情对不上（可能动画/转场中）"
                     "→ 下一拍重试")
                 return True
-            # 2026-12-25 用户口径：售罄 = 没货、冻结 = 温度太低，点也没用；
-            # 连续对不上就跳过该件（不点详情二次确认、不关店，同屏其它可买的继续挑）。
+            # 第二次仍对不上：先看屏幕中间的冻卡提示（温度太低，点也没用）；
+            # 没提示就按售罄/没货跳过该件（同屏其它可买的继续挑）。
+            now_texts = self._ocr_region() or []
+            frozen = self.shop_frozen_banner(now_texts)
             frozen_names = getattr(self, "_shop_frozen_names", None)
             if not isinstance(frozen_names, set):
                 frozen_names = self._shop_frozen_names = set()
             frozen_names.add(key)
             miss.pop(key, None)
+            if frozen:
+                self.log_info(f"商店：「{key}」已冻结（{frozen}）→ 跳过不买")
+                self.ui_note("商店", f"「{key}」已冻结，跳过", "冻结")
+                return True
             self.log_info(
                 f"商店：点「{key}」后右侧详情对不上（已售罄/没货）"
                 "→ 跳过该商品")

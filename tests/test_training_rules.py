@@ -10141,6 +10141,41 @@ class PurchaseRules(unittest.TestCase):
         self.assertNotIn("买「精力饮料」", "".join(task.logs))
         self.assertEqual(closed, [])
 
+    def test_shop_frozen_toast_does_not_skip_before_retry(self):
+        """2026-12-25 实拍：首拍标题没切出残留冻结提示 → 不能直接判白神的馈赠冻结跳过。"""
+        task, texts = self._shop([("白神的馈赠", 0)], money=530)
+        selects = []
+
+        def select(item):
+            selects.append(item["name"])
+            if len(selects) == 1:
+                return None, []
+            return "白神的馈赠", [box(950, 500, "零用钱+50", 200, 40)]
+
+        task.shop_select = select
+        task._ocr_region = lambda *a, **k: [
+            box(600, 450, "该商品已冻结，将温度提升至-20°以上以解锁", 500, 30)]
+        self.assertTrue(task.handle_shop(texts))
+        self.assertIn("下一拍重试", "".join(task.logs))
+        self.assertNotIn("已冻结", "".join(task.logs))
+        self.assertNotIn("白神的馈赠", task._shop_frozen_names)
+        task.handle_shop(texts)
+        self.assertIn("买「白神的馈赠」", "".join(task.logs))
+        self.assertNotIn("白神的馈赠", task._shop_frozen_names)
+
+    def test_shop_true_frozen_toast_skips_after_retry(self):
+        """连续两次对不上且屏幕有冻结提示 → 才判定冻结并加入跳过名单。"""
+        task, texts = self._shop([("白神的馈赠", 0)], money=530)
+        task.shop_select = lambda item: (None, [])
+        task._ocr_region = lambda *a, **k: [
+            box(600, 450, "该商品已冻结，将温度提升至-20°以上以解锁", 500, 30)]
+        self.assertTrue(task.handle_shop(texts))     # 第 1 次：重试
+        self.assertNotIn("白神的馈赠", task._shop_frozen_names)
+        self.assertTrue(task.handle_shop(texts))     # 第 2 次：确认冻结
+        self.assertIn("白神的馈赠", task._shop_frozen_names)
+        self.assertIn("已冻结", "".join(task.logs))
+        self.assertNotIn("买「白神的馈赠」", "".join(task.logs))
+
     def test_shop_skips_title_mismatch_and_buys_other(self):
         """2026-12-25：连续两次标题对不上才跳过该件，同屏其它可买的继续买。"""
         task, texts = self._shop([("精力饮料", 30), ("精力饮料+", 50)],
