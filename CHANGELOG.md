@@ -7,6 +7,13 @@ here, it falls back to that version's commit messages.
 Format: `## <version>` starts a version, `- ` starts one change. The About page
 lists the entries of **every** version between the installed one and the target.
 
+## v0.3.16
+
+- 白神特制饮料 now uses its actual 65-point stamina recovery after the character bonus; the shop adds 烤甘薯 (raises this run's stamina cap by 10), prioritized over style-exclusive attribute items.
+- Shop-style Friday post-training training now needs only 25 stamina (rest below 25); the 50-point threshold on other days stays unchanged.
+- Fixed missing one tier when same-name specially blended drinks appear on the same shop screen: same-frame cards are no longer merged by name, and cards priced above their catalog tier confirm via details with the result cached for the visit.
+- Fixed attribute items missed when a regular-customer bubble covers the card price: the right-side purchase bar price is used, occluded shelves wait for the next tick, and the same partial card is confirmed at most twice.
+
 ## v0.3.15
 
 - Winter subject selection: during weeks 1–5 in extreme/severe cold, highest-level building material weights are balanced; from week 6 the current style's building is prioritized again.
