@@ -344,20 +344,47 @@ class ShopDecisionBaseline(unittest.TestCase):
             [item("苦味饮料", 0)], stamina=76, stamina_max=130))
 
     def test_free_stamina_item_still_uses_gap_gate(self):
-        """2026-12-25 用户口径：0 元精力商品（白神特制饮料）也要判精力缺口。"""
+        """2026-12-25 用户口径：0 元精力商品（白神特制饮料）也要判精力缺口；
+        2026-12-26 按白神天赋加成后的实际值 65 判（50 × 1.3）。"""
         drink = item("白神特制饮料", 0)
         drink["detail_category"] = "stamina"
-        drink["stamina_amount"] = 50
-        # 77/130 缺口 53 ≤ 60 → 拒（+50 不溢出也拒）
+        drink["stamina_amount"] = 65
+        # 77/130 缺口 53 ≤ 60 → 拒
         self.assertIsNone(self.pick(
             [drink], week=5, style="商店流", stamina=77, stamina_max=130))
-        # 100/130 立刻 +50 溢出 → 拒
+        # 100/130 立刻 +65 溢出 → 拒
         self.assertIsNone(self.pick(
             [drink], week=5, style="商店流", stamina=100, stamina_max=130))
-        # 60/130 缺口 70 > 60 且不溢出 → 拿
+        # 66/130 缺口 64 > 60 但 66+65=131 溢出 → 拒
+        self.assertIsNone(self.pick(
+            [drink], week=5, style="商店流", stamina=66, stamina_max=130))
+        # 60/130 缺口 70 > 60 且 60+65=125 ≤ 130 → 拿
         self.assertEqual(self.pick(
             [drink], week=5, style="商店流", stamina=60, stamina_max=130),
             "白神特制饮料")
+
+    def test_stamina_max_item_above_exclusive_and_no_gate(self):
+        """2026-12-26 烤甘薯（本局精力上限+10）：非专属，但优先级高于专属/属性，
+        不按精力恢复门槛判；所有流派第 7 周前可买，第 7 周整周不买。"""
+        from src.tasks.training import codex
+        entry = codex.lookup("烤甘薯")
+        self.assertIsNotNone(entry)
+        self.assertEqual(entry.get("category"), "stamina_max")
+        self.assertFalse(entry.get("exclusive"))
+        self.assertEqual(entry.get("styles"), [])
+        self.assertEqual(
+            ShopPlace().parse_shop_detail("本局精力上限+10"), "stamina_max")
+        # 同价同品质：烤甘薯优先于专属饮料
+        self.assertEqual(self.pick(
+            [item("烤甘薯", 60), item("专属饮料", 60)],
+            money=500, week=2, style="商店流"), "烤甘薯")
+        # 满精力也不被恢复门槛拒；非商店流也能买
+        self.assertEqual(self.pick(
+            [item("烤甘薯", 60)], money=500, week=2, style="扭蛋流",
+            stamina=130, stamina_max=130), "烤甘薯")
+        # 第 7 周同精力类：不再买
+        self.assertIsNone(self.pick(
+            [item("烤甘薯", 60)], money=500, week=7, day="三", style="商店流"))
 
     # ---------- 最后一周 / 最后一场 ----------
     def test_final_week_no_milk(self):

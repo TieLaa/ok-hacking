@@ -112,7 +112,8 @@ class ShopPlace:
         ("教科书", 2),
     )
     SHOP_SLOT_BY_CATEGORY = {"training": 0, "textbook": 2,
-                             "equipment_boost": 1, "attribute": 3}
+                             "equipment_boost": 1, "attribute": 3,
+                             "stamina_max": 0}
 
     # ---------- 详情面板效果文本（2026-11-12） ----------
     # 商品卡只显示「名字 + 价格 + 品质底色」，**效果要选中卡片后看右侧详情**。
@@ -134,6 +135,7 @@ class ShopPlace:
         ("训练等级", "textbook"),         # 投射训练等级+1
         ("器材熟练度", "equipment_boost"),  # 全部器材熟练度+10
         ("器材暴击训练收益", "equipment_boost"),
+        ("精力上限", "stamina_max"),
         ("精力+", "stamina"),
         ("全属性", "attribute"),
         ("推荐属性", "attribute"),
@@ -681,7 +683,8 @@ class ShopPlace:
                      if i["price"] == 0
                      or self.item_category(i) not in ("equipment_boost",
                                                       "textbook", "milk",
-                                                      "stamina", "training")]
+                                                      "stamina", "stamina_max",
+                                                      "training")]
             if not items:
                 return None, "最后一周：店里只剩器材/教科书/牛奶/精力，关店"
         if final_match:
@@ -714,12 +717,14 @@ class ShopPlace:
                 items = [i for i in items
                          if i["price"] == 0
                          or self.item_category(i) in ("stamina",
+                                                      "stamina_max",
                                                       "equipment_boost")
                          or self._is_style_exclusive(i["name"])]
             else:
                 items = [i for i in items
                          if i["price"] == 0
-                         or self.item_category(i) == "stamina"]
+                         or self.item_category(i) in ("stamina",
+                                                      "stamina_max")]
             if not items:
                 return None, "最后一天前只买现金/精力/训练专属，关店"
 
@@ -782,7 +787,7 @@ class ShopPlace:
         for i in affordable:
             cat = self.item_category(i)
             quality = i.get("quality")
-            if (i["price"] == 0 or cat in ("milk", "stamina")
+            if (i["price"] == 0 or cat in ("milk", "stamina", "stamina_max")
                     or self._is_style_exclusive(i["name"])):
                 premium.append(i)
             elif blue_ok and quality != "白":
@@ -829,7 +834,7 @@ class ShopPlace:
             cat = self.item_category(i)
             slot = self.shop_slot(i["name"], cat)
             exclusive = self._is_style_exclusive(i["name"])
-            if cat == "stamina":
+            if cat in ("stamina", "stamina_max"):
                 tier = 0
             elif exclusive and cat == "milk":
                 tier = 1
