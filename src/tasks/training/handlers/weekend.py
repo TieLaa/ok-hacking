@@ -52,6 +52,11 @@ class WeekendHandlers:
     # 2026-12-25 实拍：购买后弹「购买并使用」剧情，回店那拍卡片不完整且
     # items 解析为空；空帧继续等几拍，不当作「本页没有可买的」去上滑/关店。
     SHOP_EMPTY_WAIT_TICKS = 3
+    # 2026-12-26 实拍：横幅「效果提升/丰收盛典」盖货架持续 1~2 秒（3~5 拍）。
+    # 横幅拍单独计数（不再吃掉卡片不完整额度），上限放宽到 10 拍（≈3 秒）防卡死。
+    SHOP_BANNER_WAIT_TICKS = 10
+    # 残缺卡点详情补全（价格/名字）：同一张卡最多试 2 次，仍缺字段就不再空转点击。
+    SHOP_RECONFIRM_MAX = 2
 
     # 地点详情弹窗的「前往XXX」：公园点「划船」只是打开详情，还要再点这个。
     # 2026-11-01：原来是一个正则塞了 9 个地点名（住在通用层里 → 新增地点就要改
@@ -253,6 +258,8 @@ class WeekendHandlers:
         if getattr(self, "_shop_day", None) != entry_key:
             self._shop_incomplete_ticks = 0
             self._shop_empty_ticks = 0
+            self._shop_banner_ticks = 0
+            self._shop_reconfirm_fail = {}
             # 2026-12-25 用户口径：冻结跳过名单不释放（跨天保留）；
             # 温度到寒冷（≥ -20℃）时忽略名单（见下方过滤处），仍低温照名单跳过。
             if not isinstance(getattr(self, "_shop_frozen_names", None), set):
@@ -279,15 +286,27 @@ class WeekendHandlers:
         items = self.shop_items(texts)
         info = getattr(self, "_shop_parse", None) or {}
         banner_over = bool(info.get("banner_over"))
-        if banner_over:
-            # 2026-12-25 用户口径：事件横幅等休眠帧兜底改为详情二次确认：
-            # 不再 sleep 等横幅消失；被横幅遮残的卡名按未识别走下方点详情确认。
-            self.log_info("商店：活动横幅「"
-                          + "、".join(info.get("banners") or ())
-                          + "」盖住货架 → 未识别商品点详情二次确认")
         # 横幅盖住货架时卡片可能整张消失（只读到 4~5 张也像「完整」）：
         # 2026-12-26 实拍防守秘籍++被「效果提升」盖住漏读 → 误判本页没可买的直接上滑关店。
-        # 按未完整帧等下一拍重识别，不拿被遮的货架做买/翻页决定。
+        # 横幅拍单独等（不消耗卡片不完整额度、不拿被遮的货架做买/翻页决定），
+        # 上限 SHOP_BANNER_WAIT_TICKS 拍防异常常驻横幅卡死。
+        if banner_over:
+            bt = getattr(self, "_shop_banner_ticks", 0) + 1
+            self._shop_banner_ticks = bt
+            if bt == 1:
+                # 2026-12-25 用户口径：事件横幅等休眠帧不再 sleep 等横幅消失。
+                self.log_info("商店：活动横幅「"
+                              + "、".join(info.get("banners") or ())
+                              + "」盖住货架 → 未识别商品点详情二次确认")
+                self.log_info("商店：横幅遮挡货架 → 等下一拍重识别")
+            if bt <= self.SHOP_BANNER_WAIT_TICKS:
+                return True
+            if bt == self.SHOP_BANNER_WAIT_TICKS + 1:
+                self.log_warning(
+                    f"商店：横幅连续 {bt} 拍仍未消失 → 按已解析商品继续"
+                    "（不更新待买清单）")
+        else:
+            self._shop_banner_ticks = 0
         ready = bool(info.get("complete")) and not banner_over
         if ready:
             self._shop_incomplete_ticks = 0
@@ -316,10 +335,14 @@ class WeekendHandlers:
             self.log_warning(
                 f"商店：连续 {ticks} 拍卡片仍不完整 → 按已解析商品继续"
                 "（不更新待买清单）")
-        # 名字/价格残缺的卡不在 items 里（如 7 字名漏字 + 0 元价没读到）：2026-12-26
-        # 第7周实拍白神的训练手册读成「白神的训练手」，每拍都被丢弃 → 买别的
-        # 多少次都不碰它。等够拍数后对残缺卡点右侧详情二次确认，用大字标题归一
-        # 名称；图鉴登记免费的回填 0 元，补回可买列表。
+        # 名字/价格残缺的卡不在 items 里（如被左侧常客气泡/横幅盖住价格：
+        # 2026-12-26 实拍弹跳秘籍++ 的「130」被粘进气泡句「件我就要送你一个神秘130」，
+        # price=None 被丢出 items → 一直只买没被遮的投射秘籍）。
+        # 对残缺卡点右侧详情补全：标题归一名称、购买条补价格、免费品回填 0 元。
+        # 同一张卡最多试 SHOP_RECONFIRM_MAX 次，仍缺价格就不再每拍空转。
+        reconfirm_fail = getattr(self, "_shop_reconfirm_fail", None)
+        if not isinstance(reconfirm_fail, dict):
+            reconfirm_fail = self._shop_reconfirm_fail = {}
         for card in (info.get("cards") or []):
             if card.get("complete") or card.get("sold_out"):
                 continue
@@ -336,14 +359,23 @@ class WeekendHandlers:
                 "stock": card.get("stock"),
                 "restocked": card.get("restocked", False),
             }
-            self.log_info(
-                f"商店：卡片未完整「{item['name'] or '?'}」→ 点详情二次确认")
+            key = (item["name"], item["x"], item["y"])
+            if reconfirm_fail.get(key, 0) >= self.SHOP_RECONFIRM_MAX:
+                continue
+            if not reconfirm_fail.get(key):
+                self.log_info(
+                    f"商店：卡片未完整「{item['name'] or '?'}」→ 点详情二次确认")
             self.read_shop_details([item], money)
             if item.get("name") and item.get("price") is not None:
                 items.append(item)
                 self.log_info(
                     f"商店：详情确认补回「{item['name']}」"
                     f"({item['price']}/{item['quality']})")
+            else:
+                reconfirm_fail[key] = reconfirm_fail.get(key, 0) + 1
+                if reconfirm_fail[key] >= self.SHOP_RECONFIRM_MAX:
+                    self.log_info(
+                        f"商店：「{item['name'] or '?'}」详情二次确认仍缺价格 → 本店不再尝试")
         # 新版商店（2026-12-24）：一页 3x2 最多 6 件。进店第一屏就是顶部 6 件，
         # 不再一进店就上下翻页（无效点击）；只有当前页没有可买的了才上滑一次翻页。
         winter_shop = (self.match_text(texts, "本期商店已补给") is not None
@@ -537,8 +569,9 @@ class WeekendHandlers:
 
     # 右侧详情面板（书页）：x1, y1, x2, y2（画面比例）。
     # 实测 1920x1080（docs/shots/2026-10-26-shop.png）：标题 y≈0.246、
-    # 效果文本 y≈0.58；下界避开数量选择器/购买条（就算读到纯数字也会被滤掉）。
-    SHOP_DETAIL_REGION = (0.55, 0.12, 0.90, 0.72)
+    # 效果文本 y≈0.58；2026-12-26 扩到下界 0.87 以包含底部购买条价格（cy≈0.82），
+    # 数量选择器/纯数字由 SHOP_DETAIL_PRICE_ROW 与解析过滤。
+    SHOP_DETAIL_REGION = (0.55, 0.12, 0.90, 0.87)
 
     # 新版商店货架翻页（2026-12-24）：一页 3x2 = 6 件，上滑可看到下一页（第7件起）。
     SHOP_GRID_SWIPE = (0.375, 0.78, 0.375, 0.29)
@@ -560,6 +593,8 @@ class WeekendHandlers:
         # 翻页后是全新一页卡片，未完整/空帧计数从 0 重新等。
         self._shop_incomplete_ticks = 0
         self._shop_empty_ticks = 0
+        self._shop_banner_ticks = 0
+        self._shop_reconfirm_fail = {}
         self.swipe(int(self.width * x1), int(self.height * y1),
                    int(self.width * x2), int(self.height * y2),
                    duration=0.5, after_sleep=0.7, settle_time=0.1)
@@ -567,12 +602,14 @@ class WeekendHandlers:
         # 这里的结果过去被 handle_shop 直接丢弃（白等约 0.45s）。
 
     def read_shop_details(self, items, money):
-        """只给**图鉴未收录**的商品点开右侧详情；catalog 已知商品直接当已缓存。
+        """缺字段的商品点开右侧详情补全：图鉴未收录的认类别，已知但缺价格的补价。
 
         2026-12-17 用户口径：图鉴 catalog 已覆盖全部已知商店商品（分类/目标数值
-        都在 catalog + SHOP_ITEMS / SHOP_STAMINA_ITEMS），没必要逐张点详情复认；
-        已知商品一律不点卡（否则每个新名字第一次都要点一次，光标来回跳）。
-        真正未收录的（`codex.known` 为假）才点详情识别类别，读到后写入
+        都在 catalog + SHOP_ITEMS / SHOP_STAMINA_ITEMS），分类已知且价格已读到
+        就不点卡（否则每个新名字第一次都要点一次，光标来回跳）。
+        2026-12-26 实拍：卡面价格被常客气泡/横幅盖住时 price=None，不能因为
+        catalog 已收录就不点 —— 这类残缺卡照走详情（标题归一 + 购买条补价）。
+        真正未收录的（`codex.known` 为假）点详情识别类别，读到后写入
         `_shop_detail_cache`（None 也缓存，避免每拍重复点同一张不认识卡）。
         未登记商品仍一律读详情（不管买不买得起），给 `unmark/shop_item` 留样本。
         """
@@ -581,14 +618,15 @@ class WeekendHandlers:
             cache = self._shop_detail_cache = {}
         # 最后一场比赛（第 7 周周日）不分品质：蓝/白商品的详情也要读，
         # 否则只能靠名字表判断类别，未登记的蓝卡会被漏掉。
-        # 已知商品一律跳过（catalog 已收录，见 docstring）。
         for item in items:
             name = item.get("name") or ""
-            if codex.known(name):
-                # catalog 已收录：分类/数值/恢复量都从表读，不点详情。
+            known = codex.known(name)
+            if known and item.get("price") is not None:
+                # catalog 已收录且价格已读到：分类/数值/恢复量都从表读，不点详情。
                 continue
-            # 未知商品即使价格读成 0 也要点开详情（年货福袋等），不能再跳过
-            if name and name in cache:
+            # 未知商品即使价格读成 0 也要点开详情（年货福袋等），不能再跳过；
+            # 已知但缺价格的残缺卡同样每次走 probe（不读 detail 缓存，缓存里没价）。
+            if not known and name and name in cache:
                 detail = cache[name]            # 上次读到的详情
                 canon = (getattr(self, "_shop_canon_names", None)
                          or {}).get(name)
@@ -600,7 +638,7 @@ class WeekendHandlers:
                 detail = self.probe_shop_detail(item)
                 if detail is None:
                     continue                    # 读不到 → 下拍再试（不缓存失败）
-                if name:
+                if name and not known:
                     cache[name] = detail        # 空名不缓存，避免多张缺名卡串用
             item["detail"] = detail
             item["detail_category"] = self.parse_shop_detail(detail)
@@ -711,6 +749,21 @@ class WeekendHandlers:
         if old:
             canon_map[old] = canon
 
+    def _shop_detail_price(self, texts):
+        """右侧详情底部购买条的价格（纯数字/免费）；数量选择器行不算。"""
+        lo, hi = self.SHOP_DETAIL_PRICE_ROW
+        for t in texts or []:
+            s = (t.name or "").strip()
+            if not s:
+                continue
+            cy = (t.y + t.height / 2) / self.height
+            if not (lo <= cy <= hi):
+                continue
+            values = self._shop_price_values(s)
+            if values:
+                return values[-1]
+        return None
+
     def probe_shop_detail(self, item):
         """点一下卡片（只选中），读右侧详情面板的效果文本；读不到 None。"""
         title, texts = self.shop_select(item)
@@ -722,15 +775,24 @@ class WeekendHandlers:
         self._unfreeze_shop_names(item.get("name"), title, canon)
         if canon and canon != item.get("name"):
             self._rename_shop_item(item, canon)
-        # 卡面没读到价格、但详情标题归一到图鉴登记的 0 元免费品（白神的训练手册）：
-        # 回填 0 元，残缺卡才算完整、能参与购买。
-        if item.get("price") is None and codex.is_free(item.get("name")):
-            item["price"] = 0
-            item["price_backfilled"] = True
+        # 卡面没读到价格：详情标题归一到图鉴登记的 0 元免费品（白神的训练手册）
+        # 回填 0 元；其余从底部购买条读现价（2026-12-26 实拍弹跳秘籍++ 卡面被气泡
+        # 遮住 130，购买条仍显示 130）。两种都让残缺卡补全、能参与购买。
+        if item.get("price") is None:
+            if codex.is_free(item.get("name")):
+                item["price"] = 0
+                item["price_backfilled"] = True
+            else:
+                price = self._shop_detail_price(texts)
+                if price is not None:
+                    item["price"] = price
+                    item["price_backfilled"] = True
         parts = []
         for t in texts:
             s = (t.name or "").strip()
             if not s or s == title or s.isdigit() or len(s) < 2:
+                continue
+            if s in ("补给", "免费"):
                 continue
             parts.append(s)
         detail = "".join(parts)
