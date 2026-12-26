@@ -964,6 +964,7 @@ class TrainingParsersMixin:
             "y": y,
             "price_backfilled": price_backfilled,
             "restocked": bool(restocked),
+            "needs_detail": False,
             "name_box": name_box,
             "price_box": price_box,
             "stock_box": stock_box,
@@ -1064,6 +1065,34 @@ class TrainingParsersMixin:
         """活动横幅是否盖住左侧货架区（被盖住的卡名 OCR 会只剩残字）。"""
         return bool(self._shop_banners(texts))
 
+    @staticmethod
+    def _shop_rect_overlap(a, b):
+        """两个卡片矩形的交叠占小矩形面积比（>0.5 = 同一卡位的重复检出）。"""
+        if not a or not b:
+            return 0.0
+        inter = (max(0, min(a[0] + a[2], b[0] + b[2]) - max(a[0], b[0]))
+                 * max(0, min(a[1] + a[3], b[1] + b[3]) - max(a[1], b[1])))
+        return inter / max(1, min(a[2] * a[3], b[2] * b[3]))
+
+    def _shop_price_above_tier(self, card):
+        """卡面价高于图鉴该名档位价 → OCR 多半丢了 +/++（如特调专属饮料配 100 元）。"""
+        name = (card.get("name") or "").strip()
+        ref = card.get("orig_price")
+        if ref is None:
+            ref = card.get("price")
+        if not name or ref is None:
+            return False
+        item = codex.lookup(name)
+        if not item or item.get("source") != "shop":
+            return False
+        entry = SHOP_ITEMS.get(item.get("name") or name) or SHOP_ITEMS.get(name)
+        try:
+            base = (int(entry[1]) if entry is not None
+                    else int(item.get("base_value")))
+        except (TypeError, ValueError):
+            return False
+        return base > 0 and ref > base
+
     def shop_cards_parse(self, texts):
         """整帧 OCR → 卡片归属结果（items 给购买，complete 给完整性门禁）。"""
         frame = getattr(self, "frame", None)
@@ -1125,30 +1154,43 @@ class TrainingParsersMixin:
             unassigned.append(t)
             if self._shop_box_role(t.name) in ("stock", "sold", "price"):
                 suspicious.append(t)
-        # 2026-12-25：同帧同名卡=错位矩形/补货动画帧（实跑 8 件而不是 6 件）。
-        # 去重（保留完整/有价格的那张）并标不完整，让 handle_shop 等下一拍；
-        # 超限后按去重列表继续，不再把同名重复商品拿去排序/购买。
-        seen_cards, unique_cards, duplicate = {}, [], False
+        # 2026-12-25：同一卡位重复检出（补货动画/检测重影）才去重，并标不完整等下一拍。
+        # 2026-12-26 实拍：同帧不同卡位同名不是重影，是 OCR 撞名（「特调专属饮料++」
+        # 与「特调专属饮料+」丢后缀读成同名）；按名字去重会吞掉其中一张（100 紫那张
+        # 从列表消失）。两张都保留并标 needs_detail，交由 handle_shop 点详情区分。
+        unique_cards, duplicate = [], False
         for c in cards:
-            nm = c.get("name")
-            if nm:
-                if nm in seen_cards:
-                    duplicate = True
-                    prev = seen_cards[nm]
-                    if ((c.get("complete") and not prev.get("complete"))
-                            or (c.get("price") is not None
-                                and prev.get("price") is None)):
-                        unique_cards[unique_cards.index(prev)] = c
-                        seen_cards[nm] = c
-                    continue
-                seen_cards[nm] = c
+            same_slot = next(
+                (prev for prev in unique_cards
+                 if self._shop_rect_overlap(prev.get("rect"), c.get("rect")) > 0.5),
+                None)
+            if same_slot is not None:
+                duplicate = True
+                if ((c.get("complete") and not same_slot.get("complete"))
+                        or (c.get("price") is not None
+                            and same_slot.get("price") is None)):
+                    unique_cards[unique_cards.index(same_slot)] = c
+                continue
             unique_cards.append(c)
+        by_name = {}
+        for c in unique_cards:
+            nm = (c.get("name") or "").strip()
+            if nm:
+                by_name.setdefault(nm, []).append(c)
+        for group in by_name.values():
+            if len(group) > 1:
+                for c in group:
+                    c["collision"] = True
+                    c["needs_detail"] = True
+        for c in unique_cards:
+            if self._shop_price_above_tier(c):
+                c["needs_detail"] = True
         complete = (len(unique_cards) >= self.SHOP_CARD_MIN_COUNT
                     and all(c["complete"] for c in unique_cards)
                     and not suspicious and not duplicate)
         items = []
         for c in unique_cards:
-            if c["complete"] and not c["sold_out"]:
+            if c["complete"] and not c["sold_out"] and not c.get("needs_detail"):
                 items.append({
                     "name": c["name"],
                     "price": c["price"],

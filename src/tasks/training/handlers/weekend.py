@@ -260,6 +260,7 @@ class WeekendHandlers:
             self._shop_empty_ticks = 0
             self._shop_banner_ticks = 0
             self._shop_reconfirm_fail = {}
+            self._shop_verified_cards = {}
             # 2026-12-25 用户口径：冻结跳过名单不释放（跨天保留）；
             # 温度到寒冷（≥ -20℃）时忽略名单（见下方过滤处），仍低温照名单跳过。
             if not isinstance(getattr(self, "_shop_frozen_names", None), set):
@@ -335,16 +336,23 @@ class WeekendHandlers:
             self.log_warning(
                 f"商店：连续 {ticks} 拍卡片仍不完整 → 按已解析商品继续"
                 "（不更新待买清单）")
-        # 名字/价格残缺的卡不在 items 里（如被左侧常客气泡/横幅盖住价格：
-        # 2026-12-26 实拍弹跳秘籍++ 的「130」被粘进气泡句「件我就要送你一个神秘130」，
-        # price=None 被丢出 items → 一直只买没被遮的投射秘籍）。
-        # 对残缺卡点右侧详情补全：标题归一名称、购买条补价格、免费品回填 0 元。
-        # 同一张卡最多试 SHOP_RECONFIRM_MAX 次，仍缺价格就不再每拍空转。
+        # 卡名/价格残缺或待档位确认的卡不在 items 里：
+        # - 残卡（缺名/缺价）：点详情补全（免费品回填 0 元、缺价从购买条回填）；
+        # - 同名碰撞 / 卡面价高于该名档位价（OCR 丢了 +/++）：点详情用标题归一档位。
+        # 重试计数键 = (卡面名, 价格)，不用位置（售罄重排会挪位）；验证成功的结果
+        # 按同键缓存到本店次，下一拍直接复用，不再每拍重复点详情。
         reconfirm_fail = getattr(self, "_shop_reconfirm_fail", None)
         if not isinstance(reconfirm_fail, dict):
             reconfirm_fail = self._shop_reconfirm_fail = {}
+        verified = getattr(self, "_shop_verified_cards", None)
+        if not isinstance(verified, dict):
+            verified = self._shop_verified_cards = {}
+        confirm_keys = {(i.get("name"), i.get("price")) for i in items}
         for card in (info.get("cards") or []):
-            if card.get("complete") or card.get("sold_out"):
+            if card.get("sold_out"):
+                continue
+            needs_detail = bool(card.get("needs_detail"))
+            if card.get("complete") and not needs_detail:
                 continue
             if card.get("x") is None or card.get("y") is None:
                 continue
@@ -359,23 +367,56 @@ class WeekendHandlers:
                 "stock": card.get("stock"),
                 "restocked": card.get("restocked", False),
             }
-            key = (item["name"], item["x"], item["y"])
-            if reconfirm_fail.get(key, 0) >= self.SHOP_RECONFIRM_MAX:
-                continue
-            if not reconfirm_fail.get(key):
-                self.log_info(
-                    f"商店：卡片未完整「{item['name'] or '?'}」→ 点详情二次确认")
-            self.read_shop_details([item], money)
-            if item.get("name") and item.get("price") is not None:
-                items.append(item)
-                self.log_info(
-                    f"商店：详情确认补回「{item['name']}」"
-                    f"({item['price']}/{item['quality']})")
+            key = (item["name"], item["price"])
+            cached = verified.get(key) if key[0] else None
+            if cached is not None:
+                if cached.get("name"):
+                    item["name"] = cached["name"]
+                if item.get("price") is None and cached.get("price") is not None:
+                    item["price"] = cached["price"]
+                    item["price_backfilled"] = True
+                for k in ("detail", "detail_category", "stamina_amount"):
+                    if cached.get(k) is not None:
+                        item[k] = cached[k]
             else:
-                reconfirm_fail[key] = reconfirm_fail.get(key, 0) + 1
-                if reconfirm_fail[key] >= self.SHOP_RECONFIRM_MAX:
+                if reconfirm_fail.get(key, 0) >= self.SHOP_RECONFIRM_MAX:
+                    continue
+                if not reconfirm_fail.get(key):
+                    if needs_detail:
+                        self.log_info(
+                            f"商店：卡片档位/同名待确认「{item['name'] or '?'}」"
+                            "→ 点详情二次确认")
+                    else:
+                        self.log_info(
+                            f"商店：卡片未完整「{item['name'] or '?'}」→ 点详情二次确认")
+                item["needs_detail"] = needs_detail
+                self.read_shop_details([item], money)
+                if (item.get("name") and item.get("price") is not None
+                        and (item.get("detail") if needs_detail else True)):
+                    verified[key] = {
+                        "name": item["name"],
+                        "price": item["price"],
+                        "detail": item.get("detail"),
+                        "detail_category": item.get("detail_category"),
+                        "stamina_amount": item.get("stamina_amount"),
+                    }
+                else:
+                    reconfirm_fail[key] = reconfirm_fail.get(key, 0) + 1
+                    if reconfirm_fail[key] >= self.SHOP_RECONFIRM_MAX:
+                        why = ("缺价格" if item.get("price") is None
+                               else "标题/档位未确认")
+                        self.log_info(
+                            f"商店：「{item['name'] or '?'}」详情二次确认仍{why} → 本店不再尝试")
+                    continue
+            ck = (item["name"], item.get("price"))
+            if (item.get("name") and item.get("price") is not None
+                    and ck not in confirm_keys):
+                confirm_keys.add(ck)
+                items.append(item)
+                if cached is None:
                     self.log_info(
-                        f"商店：「{item['name'] or '?'}」详情二次确认仍缺价格 → 本店不再尝试")
+                        f"商店：详情确认补回「{item['name']}」"
+                        f"({item['price']}/{item['quality']})")
         # 新版商店（2026-12-24）：一页 3x2 最多 6 件。进店第一屏就是顶部 6 件，
         # 不再一进店就上下翻页（无效点击）；只有当前页没有可买的了才上滑一次翻页。
         winter_shop = (self.match_text(texts, "本期商店已补给") is not None
@@ -387,7 +428,8 @@ class WeekendHandlers:
             if not isinstance(acc, dict):
                 acc = self._winter_shelf_acc = {}
             for c in (info.get("cards") or []):
-                if c.get("name") and c.get("complete"):
+                if (c.get("name") and c.get("complete")
+                        and not c.get("needs_detail")):
                     acc[c["name"]] = c
             for it in items:
                 acc.setdefault(it["name"], dict(it))
@@ -621,7 +663,8 @@ class WeekendHandlers:
         for item in items:
             name = item.get("name") or ""
             known = codex.known(name)
-            if known and item.get("price") is not None:
+            if (known and item.get("price") is not None
+                    and not item.get("needs_detail")):
                 # catalog 已收录且价格已读到：分类/数值/恢复量都从表读，不点详情。
                 continue
             # 未知商品即使价格读成 0 也要点开详情（年货福袋等），不能再跳过；

@@ -177,8 +177,9 @@ class ShopCardsTest(unittest.TestCase):
         self.assertFalse(card["complete"])
         self.assertEqual(card["price"], 100)
 
-    def test_duplicate_names_mark_incomplete_and_dedupe(self):
-        """同帧同名卡=错位矩形/补货动画：判不完整并去重，不产生重复商品。"""
+    def test_same_name_different_slots_kept_as_collision(self):
+        """同帧不同卡位同名 = OCR 撞名（特调 ++ / + 丢后缀），不能按名字去重吞掉一张：
+        两张卡位都保留并标 collision + needs_detail，留给详情确认区分。"""
         import numpy as np
 
         class Task(ShopCardTask):
@@ -194,20 +195,79 @@ class ShopCardsTest(unittest.TestCase):
                 return "紫", 30, 150
 
         task = Task(np.full((900, 1600, 3), 40, dtype=np.uint8))
-        names = ("奇妙体能秘籍", "奇妙体能秘籍", "特调专属饮料",
-                 "防守秘籍", "投射秘籍", "偶然饮料")
+        names = ("特调专属饮料+", "特调专属饮料+", "神之庇佑+",
+                 "防守秘籍", "投射秘籍", "精力饮料")
+        prices = ("130", "100", "100", "45", "45", "30")
         texts = []
-        for i, name in enumerate(names):
+        for i, (name, price) in enumerate(zip(names, prices)):
             x = 276 + (i % 3) * 212
             y = 264 + (i // 3) * 245
             texts.append(Box(x=x, y=y, width=160, height=32, name=name))
             texts.append(Box(x=x + 34, y=y + 150, width=80, height=32,
-                             name="50"))
+                             name=price))
+        info = task.shop_cards_parse(texts)
+        self.assertTrue(info["complete"])
+        self.assertEqual(len(info["cards"]), 6)
+        collisions = [c for c in info["cards"] if c.get("collision")]
+        self.assertEqual(len(collisions), 2)
+        self.assertTrue(all(c["needs_detail"] for c in collisions))
+        self.assertNotIn("特调专属饮料+", [i["name"] for i in info["items"]])
+        self.assertEqual(len(info["items"]), 4)
+
+    def test_same_slot_duplicate_rect_still_deduped(self):
+        """同一卡位重复检出（矩形重叠）仍按重复去重并判不完整。"""
+        import numpy as np
+
+        class Task(ShopCardTask):
+            def shop_card_rects(self):
+                return [(256, 256, 202, 243), (256, 256, 202, 243)]
+
+            def _shop_fill_grid_rects(self, rects, texts):
+                return rects
+
+            def card_quality(self, name_box, price_box):
+                return "紫", 30, 150
+
+        task = Task(np.full((900, 1600, 3), 40, dtype=np.uint8))
+        texts = [Box(x=276, y=264, width=160, height=32, name="投射秘籍"),
+                 Box(x=310, y=414, width=80, height=32, name="100")]
         info = task.shop_cards_parse(texts)
         self.assertFalse(info["complete"])
-        self.assertEqual(len(info["cards"]), 5)
-        self.assertEqual(len(info["items"]), 5)
-        self.assertEqual(len({i["name"] for i in info["items"]}), 5)
+        self.assertEqual(len(info["cards"]), 1)
+
+    def test_price_above_table_marks_needs_detail(self):
+        """卡面名是已知基础款却标更高档位价（特调专属饮料 100 > 60）→ 丢后缀，
+        要详情确认；名字与表价相符的卡不误标。"""
+        import numpy as np
+
+        class Task(ShopCardTask):
+            def shop_card_rects(self):
+                return [(256, 256, 202, 243), (470, 256, 202, 243),
+                        (684, 256, 202, 243), (256, 501, 202, 243)]
+
+            def _shop_fill_grid_rects(self, rects, texts):
+                return rects
+
+            def card_quality(self, name_box, price_box):
+                return "紫", 30, 150
+
+        task = Task(np.full((900, 1600, 3), 40, dtype=np.uint8))
+        texts = []
+        pairs = (("特调专属饮料", "100"), ("特调专属饮料+", "100"),
+                 ("神之庇佑+", "100"), ("精力饮料", "30"))
+        for i, (name, price) in enumerate(pairs):
+            x = 276 + (i % 3) * 212
+            y = 264 + (i // 3) * 245
+            texts.append(Box(x=x, y=y, width=160, height=32, name=name))
+            texts.append(Box(x=x + 34, y=y + 150, width=80, height=32,
+                             name=price))
+        info = task.shop_cards_parse(texts)
+        self.assertTrue(info["complete"])
+        by_name = {c["name"]: c for c in info["cards"]}
+        self.assertTrue(by_name["特调专属饮料"]["needs_detail"])
+        self.assertFalse(by_name["特调专属饮料+"]["needs_detail"])
+        self.assertNotIn("特调专属饮料", [i["name"] for i in info["items"]])
+        self.assertIn("特调专属饮料+", [i["name"] for i in info["items"]])
 
     def test_card_quality_frozen_thresholds(self):
         """2026-12-25 雪原冰冻：H≈110/V≈230 是冰冻紫、H≈89/V≈202 是冻金。"""

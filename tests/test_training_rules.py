@@ -9994,11 +9994,90 @@ class PurchaseRules(unittest.TestCase):
                 box(1150, 560, "弹跳+60", 160, 40)]   # 购买条没读到数字
 
         task.shop_select = select
-        for _ in range(5):
+        for i in range(5):
+            # 售罄重排会让同一张卡换位置：重试计数不能按 (x, y) 走，仍只点 2 次。
+            card["x"] = 356 + i * 120
+            card["y"] = 347 - i * 20
+            task._shop_parse["cards"] = [dict(card)]
             self.assertTrue(task.handle_shop(texts))
         self.assertEqual(len(calls), task.SHOP_RECONFIRM_MAX)
         self.assertNotIn("买「", "".join(task.logs))
         self.assertIn("详情二次确认仍缺价格", "".join(task.logs))
+
+    def test_shop_collision_cards_kept_and_confirmed_via_detail(self):
+        """同帧不同卡位两张撞名卡（特调专属饮料+ 130 金 / 100 紫）：不合并成一张；
+        各点详情按右侧标题归一成 ++ / +，两件都进可买列表，按金优先先买 ++。"""
+        task, texts = self._shop([], money=500, week=7, day="一")
+        task._shop_try_key = (7, "一")
+        task._shop_day = (7, "一")
+        task._shop_aligned = True
+        base = {"hue": 30, "sat": 150, "sold_out": False,
+                "complete": True, "needs_detail": True,
+                "collision": True, "stock": 1}
+        c1 = dict(base, name="特调专属饮料+", price=130, quality="金",
+                  x=356, y=347)
+        c2 = dict(base, name="特调专属饮料+", price=100, quality="紫",
+                  x=784, y=347, stock=2)
+        task._shop_parse = {
+            "complete": True, "legacy": False, "banner_over": False,
+            "banners": [], "cards": [c1, c2], "items": [],
+            "unassigned": [], "suspicious": []}
+        task.shop_items = lambda texts=None: []
+        calls = []
+
+        def select(item):
+            calls.append((item["name"], item["price"]))
+            if item["price"] == 130:
+                return "特调专属饮料++", [
+                    box(1150, 280, "特调专属饮料++", 240, 50),
+                    box(1150, 560, "随机1个推荐属性+60", 220, 40),
+                    box(1250, 860, "130", 110, 46)]
+            return "特调专属饮料+", [
+                box(1150, 280, "特调专属饮料+", 240, 50),
+                box(1150, 560, "随机1个推荐属性+40", 220, 40),
+                box(1250, 860, "100", 110, 46)]
+
+        task.shop_select = select
+        self.assertTrue(task.handle_shop(texts))
+        logs = "".join(task.logs)
+        # 前两次是逐张确认（130 先、100 后），第三次是买 ++ 的购买前校验
+        self.assertEqual(calls[:2], [("特调专属饮料+", 130),
+                                     ("特调专属饮料+", 100)])
+        self.assertIn("特调专属饮料++(130/金)", logs)
+        self.assertIn("特调专属饮料+(100/紫)", logs)
+        self.assertIn("买「特调专属饮料++」130", logs)
+
+        # 下一拍：两张撞名卡的确认结果缓存命中，不再重点详情（只剩购买前校验）
+        calls.clear()
+        task.logs.clear()
+        self.assertTrue(task.handle_shop(texts))
+        self.assertEqual(calls, [("特调专属饮料++", 130)])
+        self.assertNotIn("卡片档位/同名待确认", "".join(task.logs))
+
+    def test_shop_known_name_price_above_table_confirms_tier(self):
+        """卡面名是已知基础款（特调专属饮料）却标 100（表价 60）→ 丢了 + 档：
+        点详情归一成「特调专属饮料+」并买到。"""
+        task, texts = self._shop([], money=500, week=7, day="一")
+        task._shop_try_key = (7, "一")
+        task._shop_day = (7, "一")
+        task._shop_aligned = True
+        card = {"name": "特调专属饮料", "price": 100, "quality": "紫",
+                "hue": 30, "sat": 150, "x": 356, "y": 347,
+                "sold_out": False, "complete": True,
+                "needs_detail": True, "stock": 2}
+        task._shop_parse = {
+            "complete": True, "legacy": False, "banner_over": False,
+            "banners": [], "cards": [card], "items": [],
+            "unassigned": [], "suspicious": []}
+        task.shop_items = lambda texts=None: []
+        task.shop_select = lambda item: ("特调专属饮料+", [
+            box(1150, 280, "特调专属饮料+", 240, 50),
+            box(1150, 560, "随机1个推荐属性+40", 220, 40)])
+        self.assertTrue(task.handle_shop(texts))
+        logs = "".join(task.logs)
+        self.assertIn("卡片档位/同名待确认「特调专属饮料」", logs)
+        self.assertIn("详情确认补回「特调专属饮料+」(100/紫)", logs)
+        self.assertIn("买「特调专属饮料+」100", logs)
 
     def test_shop_banner_frame_goes_detail_confirm_without_sleep(self):
         """2026-12-25 用户口径：事件横幅休眠帧改成详情二次确认，不再 sleep 等横幅。"""
