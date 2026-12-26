@@ -846,6 +846,7 @@ class TrainingHandlers:
             return True
         # 第4周周三 / 商店流周五（`stamina_gate_day`）：第一名还要满足「训练后精力 ≥ 阈值」，
         # 不满足就休息，**不换第二名**（换人就是凑数）。
+        # 商店流周五（2026-12-26 用户口径）：训练后精力 ≥ 25 就练；第4周周三仍是 ≥ 50。
         if self.stamina_gate_day(texts):
             gate_day = "周五" if self.day_name(texts) == "五" else "第4周周三"
             limit = self.rest_threshold(self.day_name(texts))

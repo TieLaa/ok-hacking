@@ -7639,8 +7639,11 @@ class StylePlanRules(unittest.TestCase):
             self.assertEqual(limit(style, "四"), 50, style)
         for style in ("训练流", "商店流", "扭蛋流", "小游戏流"):
             self.assertEqual(limit(style, "二"), 50, style)
-            self.assertEqual(limit(style, "五"), 50, style)
             self.assertEqual(limit(style, "一"), 50, style)
+        # 2026-12-26 用户口径：商店流周五训练后精力 ≥ 25 即可（单列参数），其它流派周五不动。
+        self.assertEqual(limit("商店流", "五"), 25)
+        for style in ("训练流", "扭蛋流", "小游戏流"):
+            self.assertEqual(limit(style, "五"), 50, style)
         # 参数调得更高时以参数为准（取 max，不能因为周四就下调）；
         # 只覆盖基础阈值，周四的按流派表保持不变。
         # 2026-11-15：flow 改成属性式访问（params.rest.*），这里要换掉整个 rest 节点。
@@ -7666,6 +7669,7 @@ class StylePlanRules(unittest.TestCase):
         """
         from src.tasks.training import params
         self.assertEqual(int(params.get("rest.stamina_threshold")), 50)
+        self.assertEqual(int(params.get("rest.friday_after_threshold")), 25)
         # 旧配置里还留着 40：不能影响运行
         task = FakeTask([], config={"休息精力阈值": 40})
         self.assertEqual(task.rest_threshold("一"), 50)
@@ -8007,11 +8011,11 @@ class StylePlanRules(unittest.TestCase):
         self.assertTrue(task._force_rest)
         self.assertIn("训练后精力", task._force_reason)
 
-    def test_shop_style_friday_rests_when_after_training_below_50(self):
-        """商店流周五：科目页训练后精力 < 50（或读不到）→ 休息；≥ 50 照常训练。"""
+    def test_shop_style_friday_rests_when_after_training_below_25(self):
+        """商店流周五（2026-12-26 口径）：训练后精力 < 25（或读不到）→ 休息；≥ 25 照常训练。"""
         base = {"names": [], "mates": 1, "manager": 0, "equip": 0, "full": 0,
                 "gold": 0, "crit": False, "color": 0, "manager_crit": 0}
-        for after, want_rest in ((49, True), (None, True), (50, False)):
+        for after, want_rest in ((24, True), (None, True), (25, False), (26, False)):
             task = self._subject_page_task({"投射": 0, "意识": 0})
             del task.stamina_gate_day          # 用真实门槛（夹具默认钉成 False）
             task._style = "商店流"

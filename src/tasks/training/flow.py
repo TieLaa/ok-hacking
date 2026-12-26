@@ -1363,8 +1363,8 @@ class TrainingFlowMixin:
           1. **周四硬阈值**：扭蛋流 / 小游戏流 50 —— 低精力休息是为了保证
              周五能进出行地图（`training_day_action` 的例外分支）；
           2. **第4周周三挑科目**：要求「训练后精力 ≥ 这个值」（`stamina_gate_day`）；
-          3. **商店流周五**：同样要求训练后精力 ≥ 阈值（`Style.friday_after_gate`）。
-
+          3. **商店流周五**：要求训练后精力 ≥ `rest.friday_after_threshold`
+             （2026-12-26 用户口径：≥25 就练，<25 休息）。
         2026-11-17 用户口径：周四硬阈值 60 → 50（与基础阈值相同，等于周四
         不再比平时早休息 10 点）。
         用户 2026-11-04：**扭蛋流 / 小游戏流**在周四有硬阈值 **50**
@@ -1375,8 +1375,11 @@ class TrainingFlowMixin:
         有硬阈值时取 max(策略参数, 硬阈值)，参数调高时以参数为准。
         """
         base = int(params.rest.stamina_threshold)
-        if day == "四" and styles.style_spec(self.style).thursday_rest:
+        style = styles.style_spec(self.style)
+        if day == "四" and style.thursday_rest:
             return max(base, int(params.rest.thursday_threshold))
+        if day == "五" and style.friday_after_gate:
+            return int(params.rest.friday_after_threshold)
         return base
 
     def stamina_gate_day(self, texts=None):
@@ -1387,10 +1390,11 @@ class TrainingFlowMixin:
             是全队友参与的训练（收益最高），周三练完精力掉到 50 以下就只能休息
             （1115 实跑：周三 73 → 练完 33 → 周四休息）；
           - **商店流每周五**（`Style.friday_after_gate`，2026-12-19）：保住周末
-            探卡池 + 餐厅打工的精力。
+            探卡池 + 餐厅打工的精力；门槛 2026-12-26 起单列为 `rest.friday_after_threshold` = 25
+            （≥ 25 即可，和打工只需 25 精力对齐）。
 
         只看排第一的科目（2026-11-17 用户口径：不换第二名凑数，也不为这一天
-        额外全探六个科目）；调用方判「训练后精力 < 阈值或读不到 → 休息」。
+        额外全探六个科目）；调用方判「训练后精力不达标或读不到 → 休息」。
         """
         week, day = self.current_day(texts)
         if week == 4 and day == "三":
