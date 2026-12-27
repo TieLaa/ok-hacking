@@ -2787,24 +2787,64 @@ class TrainingParsersMixin:
             ix > cx and (abs(iy - old_ui_y) < tol_old or abs(iy - cy) < tol_new)
             for ix, iy in icons)
 
-    def probe_subject(self, subject):
+    # 雪原科目页六行槽位（1600x900 实测 3101 帧 100% 固定顺序）：
+    # 科目 -> (未选中文字行 cy, 未选中文字左沿 x)。选中后该行标签左移约 95px。
+    WINTER_SLOT_POS = {
+        "投射": (197, 1381), "弹跳": (307, 1389), "防守": (419, 1385),
+        "体能": (528, 1374), "运控": (635, 1354), "意识": (748, 1322),
+    }
+
+    def _winter_subject_selected(self, texts, name):
+        """雪原科目页当前是否已选中 `name`（只用传入的 text，零额外 OCR）。
+
+        - 「决定」旁读出了明确选中科目：以它为准（不是 `name` 就是没切过去）；
+        - 「决定」没读出来：用左移兜底——该行出现比未选中基准左沿左移 ≥50px 的
+          中文标签框（不看认成哪两个字，兼容 `弾跳`/`防寺` 这类花字）。
+        """
+        cur = self.current_subject(texts)
+        if cur == name:
+            return True
+        if cur is not None:
+            return False
+        pos = self.WINTER_SLOT_POS.get(name)
+        if not pos:
+            return False
+        base_cy, base_x = pos
+        w, h = self.width or 1600, self.height or 900
+        ry = base_cy * h / 900.0
+        y_tol = 35 * h / 900.0
+        x_limit = (base_x - 50) * w / 1600.0
+        for t in texts or []:
+            s = (t.name or "").strip().replace(" ", "")
+            if not s or len(s) > 4 or s.isascii():
+                continue
+            if any(k in s for k in ("决定", "快定", "決定", "败率", "℃")):
+                continue
+            if abs((t.y + t.height / 2) - ry) <= y_tol \
+                    and 0.75 * w <= t.x <= x_limit and (t.x + t.width / 2) < 0.89 * w:
+                return True
+        return False
+
+    def probe_subject(self, subject, box=None, cached_icons=None, retry=False):
         """点开一个科目，返回预览信息：队友数 / 装备数 / 满经验数 / 彩虹边框。
 
-        `subject` = 科目名。点之前**用新帧定位**这一行：每点一科，列表会整体
-        上移，上一拍的坐标会点偏/点空 —— 点空时面板仍是上一个科目，这正是
-        「弹跳和运控读出同一组 31+12」的来源（用户 2026-11-16 实测：面板是
-        瞬间切换的，慢不了，所以只能是这一下没点中）。读不出这一行就返回
-        None，由调用方跳过，不拿旧坐标盲点。
+        `subject` = 科目名。非雪原页照旧点之前用新帧定位（列表会整体上移）；
+        雪原页六行槽位固定（3101 帧实测 100% 顺序不变），`handle_subject_select`
+        首拍已 OCR 定位过，第一轮直接传 `box` 复用（`retry=True` 回头补点时仍重新定位），
+        省掉每次点击前的 1 次全屏 OCR 抓帧。
+        雪原页点完若未确认选中（第一下被换背景色动效吞掉），**不补点、不拿旧科目
+        面板冒充**，直接返回 None，交给 `handle_subject_select` 在第一轮后统一补一次。
 
         另外带 `after` = 科目页顶栏读到的**训练后精力**（见 `preview_stamina`），
         `fail` = **这个科目自己**的失败率（见 `read_fail_rate`）——每科各一个数，
         不能拿进页第一帧那个科目的数字代表全部（2026-11-16 实跑）。
         """
         name = subject.strip()
-        self.next_frame()
-        box = self.subjects_from_texts(self._ocr_region()).get(name)
-        if box is None:
-            return None
+        if box is None or retry:
+            self.next_frame()
+            box = self.subjects_from_texts(self._ocr_region()).get(name)
+            if box is None:
+                return None
         self.click_box(box, after_sleep=0.15)
         # 点完取一帧（F2，t≈0.15）：**面板增量、失败率都读这一帧**。
         # 2026-11-17 用户口径：0.1 秒时横幅偶尔还没画出来（实测差 0.05 秒），
@@ -2813,12 +2853,17 @@ class TrainingParsersMixin:
         self.next_frame()
         texts = self._ocr_region()
         if self.is_winter_subject_page(texts):
+            if not self._winter_subject_selected(texts, name):
+                self.log_debug(
+                    f"雪原探测「{name}」后未确认选中（可能背景色动效未结束），"
+                    "本次不采数" + ("（补点）" if retry else "（待统一补点）"))
+                return None
             self.log_debug(f"场上角色名：{self.scene_names(texts)}")
             self.dump_subject_frame(name, texts)
             preview = self.analyze_preview(texts, subject=name)
             preview["after"] = self.preview_stamina(texts)
             preview["fail"] = self.read_fail_rate(texts, subject=name)
-            preview.update(self.analyze_winter_subject(texts, name))
+            preview.update(self.analyze_winter_subject(texts, name, icons=cached_icons))
             self.dump_panel_crop(name)
             return preview
         # 2026-12-12：六维文本从整帧 OCR 里取，不再单独裁一块 `attr_gains`
@@ -3870,11 +3915,16 @@ class TrainingParsersMixin:
             return pre
         return None
 
-    def analyze_winter_subject(self, texts, subject):
-        """把新赛季科目页的建材/属性/小人/温度/周几读成预览补充字段。"""
+    def analyze_winter_subject(self, texts, subject, icons=None):
+        """把新赛季科目页的建材/属性/小人/温度/周几读成预览补充字段。
+
+        `icons` 可由调用方传入首拍已算好的小人表复用（小人归属在建筑等级不变时
+        不随选中变化），None 时才现场重跑识别。
+        """
         buildings = self.read_winter_buildings(texts)
         panel = self.read_winter_panel(texts)
-        icons = self.read_winter_icons(texts)
+        if icons is None:
+            icons = self.read_winter_icons(texts)
         temp = self.read_winter_temperature(texts)
         week = day = None
         current_day = getattr(self, "current_day", None)

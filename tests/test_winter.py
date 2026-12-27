@@ -519,8 +519,9 @@ class WinterLastWarmPickTest(unittest.TestCase):
         task.stamina_gate_day = lambda t: False
         task.analyze_winter_subject = (
             lambda texts, subject: winter_info(subject))
-        task.probe_subject = lambda name: dict(
-            base, after=50, fail=0, **winter_info(name))
+        task.probe_subject = (
+            lambda name, **_kw: dict(
+                base, after=50, fail=0, **winter_info(name)))
         task.click_button = lambda name, **kw: (
             task.actions.append(("button", name)) or True)
         return task
@@ -892,6 +893,217 @@ class WinterOutingPickTest(unittest.TestCase):
                 hits.append(h.__name__)
         self.assertTrue(hits)
         self.assertEqual(hits[0], "handle_winter_outing_pick")
+
+
+class WinterProbeRetryTest(unittest.TestCase):
+    """雪原科目页：首拍复用坐标 + 未取到数字的候选统一回头补 1 次。"""
+
+    def _texts(self, selected="投射", garbled=None):
+        """雪原科目页 OCR：selected 在选中位左移，其余在未选中位。"""
+        rows = [("投射", 173, 1286, 1382),
+                ("弹跳", 281, 1293, 1389),
+                ("防守", 391, 1285, 1382),
+                ("体能", 500, 1279, 1373),
+                ("运控", 608, 1254, 1353),
+                ("意识", 721, 1227, 1321)]
+        out = [Box(1141, 108, 139, 43, name="失败率0%", confidence=1.0),
+               Box(98, 247, 150, 50, name="球场 Lv.6", confidence=1.0),
+               Box(100, 358, 146, 47, name="餐车Lv.5", confidence=1.0),
+               Box(103, 470, 144, 47, name="营舍Lv.9", confidence=1.0)]
+        for name, y, sx, ux in rows:
+            label = (garbled or {}).get(name, name)
+            x = sx if name == selected else ux
+            out.append(Box(x, y, 88, 48, name=label, confidence=0.95))
+        sel_y = next(y for n, y, _sx, _ux in rows if n == selected)
+        out.append(Box(1486, sel_y - 10, 96, 62, name="决定", confidence=0.99))
+        # 底部面板六行 + 精力，供 analyze_preview / analyze_winter_subject 消费
+        for n, yy in (("投射", 694), ("体能", 693), ("弹跳", 758), ("防守", 755),
+                      ("运控", 822), ("意识", 824)):
+            out.append(Box(183, yy, 75, 43, name=n, confidence=0.99))
+            out.append(Box(326, yy - 2, 160, 43, name="1200/+12", confidence=0.99))
+        out.append(Box(386, 17, 100, 39, name="79/130", confidence=1.0))
+        return out
+
+    def _parser_task(self):
+        from src.tasks.training.parsers import TrainingParsersMixin
+        from src.tasks.BaseGirlsTask import BaseGirlsTask
+
+        class Parser(TrainingParsersMixin):
+            width, height = 1600, 900
+            texts_in_region = BaseGirlsTask.texts_in_region
+            match_text = staticmethod(BaseGirlsTask.match_text)
+
+            def __init__(self):
+                self.frame = np.ones((900, 1600, 3), dtype=np.uint8)
+                self.evidence = FakeEvidence()
+                self.logs = []
+                self.clicked = []
+                self.ocr_queue = []
+                self.next_frame_calls = 0
+                self.info = {}
+
+            def log_debug(self, msg, **kw):
+                self.logs.append(str(msg))
+
+            log_info = log_warning = log_debug
+
+            def _ocr_region(self, region_name=None, box=None):
+                if self.ocr_queue:
+                    return self.ocr_queue.pop(0)
+                return []
+
+            def next_frame(self):
+                self.next_frame_calls += 1
+                return self.frame
+
+            def click_box(self, b, **kw):
+                self.clicked.append((b.name, int(b.x + b.width / 2),
+                                     int(b.y + b.height / 2)))
+
+        task = Parser()
+        # 关掉解析器内部重 OCR 的外部依赖，聚焦选中确认与返回值逻辑
+        task.read_winter_panel = lambda t: {
+            n: {"plus": 12, "minus": 0, "net": 12}
+            for n in ("投射", "体能", "弹跳", "防守", "运控", "意识")}
+        task.read_winter_buildings = lambda t: {}
+        task.read_winter_temperature = lambda t: {"value": -20, "label": "严寒"}
+        task.analyze_preview = lambda t, subject=None: dict(
+            names=[], mates=1, manager=0, equip=0, full=0, gold=0,
+            crit=False, color=0, manager_crit=0)
+        task.preview_stamina = lambda t: 79
+        task.read_fail_rate = lambda t, subject=None: 0
+        task.dump_subject_frame = lambda *a, **kw: None
+        task.dump_panel_crop = lambda *a, **kw: None
+        return task
+
+    def test_first_probe_uses_initial_box_without_extra_locate_frame(self):
+        """传了首拍 box 时不先抓帧定位：点 1 次、只抓 1 次预览帧即返回数据。"""
+        task = self._parser_task()
+        task.ocr_queue = [self._texts("防守")]
+        box = Box(1382, 391, 88, 48, name="防守")
+        r = task.probe_subject("防守", box=box, cached_icons={})
+        self.assertIsNotNone(r)
+        self.assertEqual(task.clicked, [("防守", 1426, 415)])
+        self.assertEqual(task.next_frame_calls, 1, "只该抓点击后那一帧预览")
+
+    def test_first_click_swallowed_returns_none_without_retry_inside(self):
+        """第一下被吞（仍选中投射，防守未左移）→ 返回 None，不在 probe 内部连点第 2 次。"""
+        task = self._parser_task()
+        task.ocr_queue = [self._texts("投射")]
+        box = Box(1382, 391, 88, 48, name="防守")
+        r = task.probe_subject("防守", box=box, cached_icons={})
+        self.assertIsNone(r)
+        self.assertEqual(len(task.clicked), 1, "没点中绝不能自动补点，防双击开练")
+
+    def test_garbled_selected_label_still_confirmed_by_shift(self):
+        """选中标签被 OCR 读成「防寺」：靠左移确认已选中，不误判没切过去。"""
+        task = self._parser_task()
+        task.ocr_queue = [self._texts("防守", garbled={"防守": "防寺"})]
+        r = task.probe_subject("防守", box=Box(1382, 391, 88, 48, name="防守"),
+                               cached_icons={})
+        self.assertIsNotNone(r, "花字标签已左移，不应误判未选中")
+
+    def test_handler_collects_missing_then_retries_once_after_pass(self):
+        """第一轮缺「防守」的数字 → 第一轮结束后统一回头补 1 次拿到并参与打分。"""
+        from tests.test_training_rules import FakeTask
+
+        texts = self._texts("投射")
+        task = FakeTask(texts, config={"失败率上限(%)": 50})
+        task.is_winter_subject_page = lambda t: True
+        task.read_winter_icons = lambda t: {
+            "防守": {"color": "green", "building": "球场"},
+            "体能": {"color": "yellow", "building": "餐车"}}
+        task.has_gold_border = lambda *a, **k: False
+        task.has_crit_border = lambda *a, **k: False
+        task.analyze_preview = lambda t, subject=None: dict(
+            names=[], mates=1, manager=0, equip=0, full=0, gold=0,
+            crit=False, color=0, manager_crit=0)
+        task.preview_stamina = lambda t: 90
+        task.read_attribute_values = lambda t: {}
+        task.stamina_gate_day = lambda t: False
+        task.find_subject_box = lambda name: next(
+            (b for b in texts if b.name == name), None)
+        task.analyze_winter_subject = lambda texts, subject, icons=None: dict(
+            winter=True,
+            winter_materials={"球场": 20 if subject == "防守" else 1},
+            winter_buildings={},
+            winter_temp={"label": "温暖", "value": -10},
+            winter_week=6, winter_day="一", winter_attr_net=20)
+
+        calls = []
+
+        def fake_probe(name, box=None, cached_icons=None, retry=False):
+            calls.append((name, retry))
+            if name == "防守" and not retry:
+                return None      # 第一轮第一下被吞
+            if name == "投射":
+                return dict(names=[], mates=0, manager=0, equip=0, full=0,
+                            gold=0, crit=False, color=0, manager_crit=0,
+                            after=90, fail=0, winter=True,
+                            winter_materials={"球场": 2}, winter_buildings={},
+                            winter_temp={"label": "温暖", "value": -10},
+                            winter_week=6, winter_day="一", winter_attr_net=2)
+            return dict(names=[], mates=1, manager=0, equip=0, full=0, gold=0,
+                        crit=False, color=0, manager_crit=0, after=85, fail=0,
+                        winter=True, winter_materials={"球场": 20},
+                        winter_buildings={},
+                        winter_temp={"label": "温暖", "value": -10},
+                        winter_week=6, winter_day="一", winter_attr_net=20)
+
+        task.probe_subject = fake_probe
+        task.click_button = lambda name, **kw: task.actions.append(
+            ("button", name)) or True
+
+        self.assertTrue(task.handle_subject_select(texts))
+        defense_calls = [r for n, r in calls if n == "防守"]
+        self.assertEqual(defense_calls, [False, True],
+                         "缺数字的候选应在第一轮后补 1 次（retry=True），且只补 1 次")
+        self.assertTrue(any("训练「防守」" in m for m in task.logs), task.logs)
+
+    def test_retry_still_missing_is_excluded_from_scoring(self):
+        """补点后仍没取到数字 → 最多点 2 次、不进入打分池，绝不拿投射数据冒充。"""
+        from tests.test_training_rules import FakeTask
+
+        texts = self._texts("投射")
+        task = FakeTask(texts, config={"失败率上限(%)": 50})
+        task.is_winter_subject_page = lambda t: True
+        task.read_winter_icons = lambda t: {
+            "防守": {"color": "green", "building": "球场"},
+            "体能": {"color": "yellow", "building": "餐车"}}
+        task.has_gold_border = lambda *a, **k: False
+        task.has_crit_border = lambda *a, **k: False
+        task.analyze_preview = lambda t, subject=None: dict(
+            names=[], mates=1, manager=0, equip=0, full=0, gold=0,
+            crit=False, color=0, manager_crit=0)
+        task.preview_stamina = lambda t: 90
+        task.read_attribute_values = lambda t: {}
+        task.stamina_gate_day = lambda t: False
+        task.analyze_winter_subject = lambda texts, subject, icons=None: dict(
+            winter=True, winter_materials={}, winter_buildings={},
+            winter_temp={"label": "温暖", "value": -10},
+            winter_week=6, winter_day="一", winter_attr_net=0)
+
+        calls = []
+
+        def fake_probe(name, box=None, cached_icons=None, retry=False):
+            calls.append((name, retry))
+            if name == "防守":
+                return None
+            return dict(names=[], mates=1, manager=0, equip=0, full=0, gold=0,
+                        crit=False, color=0, manager_crit=0, after=85, fail=0,
+                        winter=True, winter_materials={"球场": 10},
+                        winter_buildings={},
+                        winter_temp={"label": "温暖", "value": -10},
+                        winter_week=6, winter_day="一", winter_attr_net=15)
+
+        task.probe_subject = fake_probe
+        task.click_button = lambda name, **kw: task.actions.append(
+            ("button", name)) or True
+
+        self.assertTrue(task.handle_subject_select(texts))
+        defense_calls = [r for n, r in calls if n == "防守"]
+        self.assertEqual(defense_calls, [False, True], "最多只点 2 次")
+        self.assertFalse(any("训练「防守」" in m for m in task.logs), task.logs)
 
 
 if __name__ == "__main__":

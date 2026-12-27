@@ -685,17 +685,17 @@ class TrainingHandlers:
                 f"{base_info}")
 
         last_probed = None
-        for name in candidates:
-            if name == current:
-                continue
-            # 2026-10-29 度假页：候选里有「防守」，但重新 OCR 时那一行被读成
-            # 「防 + MAX」、「守」丢了 → 找不到就跳过（并告警），把没探测到的
-            # 从候选池剔除。2026-12-03：定位收口到 probe_subject（它用最新帧），
-            # 这里不再先 OCR 一遍。
-            preview = self.probe_subject(name)
+
+        def probe_one(name, is_retry=False):
+            """探测一个候选并返回 preview（未取到返回 None），日志统一在这里打。"""
+            nonlocal last_probed
+            if winter:
+                preview = self.probe_subject(
+                    name, box=boxes.get(name), cached_icons=wicons, retry=is_retry)
+            else:
+                preview = self.probe_subject(name)
             if preview is None:
-                self.log_warning(f"找不到「{name}」的按钮框，跳过（未参与打分）")
-                continue
+                return None
             results[name] = preview
             last_probed = name
             r = results[name]
@@ -710,6 +710,28 @@ class TrainingHandlers:
                 f"｜训练后精力 {r['after'] if r['after'] is not None else '?'}"
                 f"｜失败率 {r.get('fail') if r.get('fail') is not None else '?'}%"
                 f"{base_info}")
+            return preview
+
+        pending_retry = []
+        for name in candidates:
+            if name == current:
+                continue
+            # 非雪原页列表上移需每轮重定位（probe_subject 内部完成）；雪原页复用首拍框。
+            # 2026-12-27：雪灯祭进页第一下有背景色切换动效会吞点击，若当场连点同一标签，
+            # 一旦延迟生效会凑成双击直接开练。所以雪原页本轮只点一次，没取到数字的
+            # 候选放进 pending_retry，等第一轮全部探完后再统一回头补 1 次。
+            if probe_one(name) is None:
+                if winter:
+                    pending_retry.append(name)
+                    self.log_info(f"本轮未取到「{name}」有效预览，待本轮探完后回头补 1 次")
+                else:
+                    self.log_warning(f"找不到「{name}」的按钮框，跳过（未参与打分）")
+
+        for name in pending_retry:
+            # 回头补点时 retry=True：probe_subject 内部会重新抓帧定位按钮，不拿旧坐标盲点。
+            if probe_one(name, is_retry=True) is None:
+                results.pop(name, None)
+                self.log_warning(f"补点后仍未取到「{name}」的有效预览，跳过（未参与打分）")
 
         # 失败率是每个科目各一个数。2026-11-17 起**不再用它筛候选池**：
         # 分数排第一的科目失败率 > 上限就休息，不再为了「不浪费一天」
