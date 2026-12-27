@@ -3791,6 +3791,85 @@ class TrainingParsersMixin:
             value = -value                 # OCR 常吃掉负号
         return {"value": value, "label": label}
 
+    # 出行建材预选浮层三卡的横向范围与标题纵向位置（2026-12-27 1600x900 实拍）：
+    # 左球场 cx≈0.187、中餐车 cx≈0.493、右营舍 cx≈0.800，标题 cy≈0.40、经验 cy≈0.47、获得 cy≈0.71。
+    _WINTER_OUTING_COLS = (
+        ("球场", 0.07, 0.31), ("餐车", 0.37, 0.63), ("营舍", 0.68, 0.93))
+    # 每张卡外侧四角黄角标的四个小窗（x1, y1, x2, y2 归一化）：
+    # 卡片外框约 x: 球场[0.072,0.316] 餐车[0.378,0.622] 营舍[0.684,0.928]，y: 0.209~0.775。
+    _WINTER_OUTING_CARD_X = {"球场": (0.072, 0.316),
+                             "餐车": (0.378, 0.622),
+                             "营舍": (0.684, 0.928)}
+
+    def read_winter_outing_cards(self, texts):
+        """读「出行建材预选」三卡：`{建筑: {lv, cur, need, gain}}`，读不到的字段为 None。"""
+        out = {b: {"lv": None, "cur": None, "need": None, "gain": 0}
+               for b in self.WINTER_BUILDINGS}
+        w, h = max(self.width, 1), max(self.height, 1)
+        for b, x1, x2 in self._WINTER_OUTING_COLS:
+            col = [t for t in (texts or [])
+                   if x1 <= (t.x + t.width / 2) / w < x2
+                   and h * 0.28 <= (t.y + t.height / 2) <= h * 0.76]
+            gains = []
+            for t in sorted(col, key=lambda o: (o.y, o.x)):
+                s = (t.name or "").replace(" ", "")
+                if b in s:
+                    m = re.search(r"Lv\.?\s*(\d+)", s, re.I)
+                    if m:
+                        out[b]["lv"] = int(m.group(1))
+                m = re.fullmatch(r"(\d+)\s*/\s*(\d+)", s)
+                if m:
+                    out[b]["cur"], out[b]["need"] = int(m.group(1)), int(m.group(2))
+                gains.extend(int(g) for g in re.findall(r"\+\s*(\d{1,3})", s))
+            out[b]["gain"] = sum(gains)
+        return out
+
+    def winter_outing_card_selected(self, building):
+        """目标建筑卡的四角黄角标是否点亮（选中=黄角框，未选=0，2026-12-27 实测）。"""
+        frame = getattr(self, "_tick_frame", None)
+        if frame is None:
+            frame = self.frame
+        if frame is None:
+            return False
+        h, w = frame.shape[:2]
+        xl, xr = self._WINTER_OUTING_CARD_X.get(building, (0, 0))
+        if not xl:
+            return False
+        hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
+        strips = (
+            (xl - 0.013, 0.178, xl + 0.025, 0.235),
+            (xr - 0.025, 0.178, xr + 0.013, 0.235),
+            (xl - 0.013, 0.753, xl + 0.025, 0.808),
+            (xr - 0.025, 0.753, xr + 0.013, 0.808),
+        )
+        pixels = 0
+        for x1, y1, x2, y2 in strips:
+            roi = hsv[int(y1 * h):int(y2 * h), int(x1 * w):int(x2 * w)]
+            if roi.size == 0:
+                continue
+            mask = cv2.inRange(roi, np.array([18, 150, 180]), np.array([38, 255, 255]))
+            pixels += int(np.count_nonzero(mask))
+        # 1600x900 实测：选中卡四角约 1940 黄像素，未选为 0。
+        return pixels >= int(300 * (w * h) / (1600 * 900))
+
+    def winter_preselect_target(self, texts):
+        """底部「预选」黄按钮的点击目标 Box（未点亮返回 None）。
+
+        必须「预选」文字落在底部黄色大按钮框内才算亮，避免点到背景地图上的黄色控件。
+        """
+        pre = self.exact_text(texts, labels.BUTTONS["preselect"])
+        if pre is None:
+            return None
+        from src.tasks.training import pages as page_registry
+        btn = page_registry.bottom_advance_button(self)
+        if btn is None:
+            return None
+        bx, by, bw, bh = btn
+        cx, cy = pre.x + pre.width / 2, pre.y + pre.height / 2
+        if bx <= cx <= bx + bw and by <= cy <= by + bh:
+            return pre
+        return None
+
     def analyze_winter_subject(self, texts, subject):
         """把新赛季科目页的建材/属性/小人/温度/周几读成预览补充字段。"""
         buildings = self.read_winter_buildings(texts)

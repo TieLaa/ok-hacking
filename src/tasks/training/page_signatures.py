@@ -129,6 +129,8 @@ def any_of(words):
 
 
 SIGNATURES = {
+    # 雪原「出行建材预选」浮层：独有横幅或底部提示词任一命中
+    "winter_outing_pick": any_of(labels.WINTER_OUTING_PICK_MARKS),
     # 商店内页：右上「上新时间」/ 左下「能力详情」/ 列表「剩余」任一出现
     "shop": (("上新时间",), ("能力详情",), ("剩余",)),
     # 训练科目页：右上独立的「决定」按钮（整框）

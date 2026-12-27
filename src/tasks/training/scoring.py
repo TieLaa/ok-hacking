@@ -127,6 +127,39 @@ class TrainingScoringMixin:
         return tuple(out)
 
     @classmethod
+    def winter_outing_card_pick(cls, cards, temp=None, style=""):
+        """雪原「出行建材预选」选卡 → `(建筑名, 理由)`。
+
+        2026-12-27 用户口径：
+        - 温度够（寒冷/温暖，即 ≥ -20℃）→ 选本流派建筑；
+        - 温度不够（极寒/严寒，即 < -20℃）→ 优先选能升级的卡（当前经验 + 获得 >= 需要），
+          多张能升时本流派能升选本流派、否则取左起第一张能升的，没有能升的回退本流派；
+        - 温度读不到 → 回退本流派。
+        这页卡片上的 Lv 就是当前等级（不像科目预览会预加一级），直接按数值判升级。
+        """
+        cards = cards or {}
+        order = ("球场", "餐车", "营舍")
+        current = cls.winter_style_building(style)
+
+        def upgradable(b):
+            info = cards.get(b) or {}
+            cur, gain, need = info.get("cur"), info.get("gain"), info.get("need")
+            need_now, _base_lv = cls._winter_need_level(need)
+            return (cur is not None and need_now is not None
+                    and bool(gain) and cur + gain >= need_now)
+
+        low = cls.winter_temp_low(temp)
+        if low is not True:
+            why = "温度够→本流派" if low is False else "温度读不到→本流派"
+            return current, why
+        ups = [b for b in order if b in cards and upgradable(b)]
+        if not ups:
+            return current, "温度不够、没有能升级的建筑→本流派"
+        if current in ups:
+            return current, "温度不够→能升级的含本流派→本流派"
+        return ups[0], "温度不够→本流派不能升→左起第一个能升级的建筑"
+
+    @classmethod
     def winter_material_mode(cls, temp=None, buildings=None, week=None):
         """雪原建材权重模式 → `(低温均衡, 最高等级建筑元组)`。
 

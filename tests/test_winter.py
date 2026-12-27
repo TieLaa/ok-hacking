@@ -699,5 +699,200 @@ class WinterSubjectParserTest(unittest.TestCase):
         self.assertEqual(panel["防守"]["net"], 4)
 
 
+class WinterOutingPickTest(unittest.TestCase):
+    """雪原「出行建材预选」浮层：温度/流派选卡规则 + 先选卡再点「预选」（2026-12-27）。"""
+
+    @staticmethod
+    def _texts():
+        from ok import Box
+        raw = [
+            ("第1周", 55, 19, 88, 36), ("星期五", 181, 18, 91, 36),
+            ("今日出行可额外获得建筑材料！", 659, 109, 401, 35),
+            ("-2℃", 23, 272, 75, 37), ("寒冷", 16, 535, 89, 55),
+            ("球场 Lv.2", 183, 325, 233, 72), ("餐车 Lv.2", 672, 324, 234, 75),
+            ("营舍Lv.4", 1164, 324, 231, 72),
+            ("0/20", 259, 401, 98, 46), ("0/20", 750, 401, 97, 45),
+            ("3/30", 1238, 400, 100, 48),
+            ("获得", 201, 615, 87, 46), ("+23", 341, 619, 78, 38),
+            ("获得", 692, 616, 87, 45), ("+23", 829, 620, 78, 37),
+            ("获得", 1181, 615, 88, 46), ("+23", 1319, 620, 79, 37),
+            ("零用钱+", 275, 737, 114, 37), ("预选", 754, 766, 84, 50),
+            ("商业街", 977, 767, 125, 48),
+            ("确认出行前可以随时进行调整", 629, 837, 344, 34),
+            ("随机增益+", 988, 831, 141, 36),
+        ]
+        return [Box(x, y, w, h, name=s, confidence=0.99)
+                for s, x, y, w, h in raw]
+
+    def _task(self, style="扭蛋流"):
+        import time
+
+        from tools.check_handlers import DryRunTask
+
+        frame = np.full((900, 1600, 3), 40, dtype=np.uint8)
+        texts = self._texts()
+        task = DryRunTask(frame, texts)
+        task._style = style
+        task._tick_frame = frame
+
+        def tracked_click(x=-1, y=-1, **kwargs):
+            task.actions.append(("click", int(x), int(y)))
+            task._last_click_at = time.time()
+
+        task.click = tracked_click
+
+        def tracked_click_box(box, **kwargs):
+            task.actions.append(("click_box", box.name,
+                                 int(box.x + box.width / 2),
+                                 int(box.y + box.height / 2)))
+
+        task.click_box = tracked_click_box
+        return task
+
+    def _draw_corner_marks(self, frame, building):
+        xl, xr = {"球场": (0.072, 0.316), "餐车": (0.378, 0.622),
+                  "营舍": (0.684, 0.928)}[building]
+        h, w = frame.shape[:2]
+        strips = (
+            (xl - 0.013, 0.178, xl + 0.025, 0.235),
+            (xr - 0.025, 0.178, xr + 0.013, 0.235),
+            (xl - 0.013, 0.753, xl + 0.025, 0.808),
+            (xr - 0.025, 0.753, xr + 0.013, 0.808),
+        )
+        for x1, y1, x2, y2 in strips:
+            frame[int(y1 * h):int(y2 * h), int(x1 * w):int(x2 * w)] = (40, 225, 250)
+
+    def test_card_pick_by_temperature_and_style(self):
+        from src.tasks.training.scoring import TrainingScoringMixin as S
+
+        # 实拍这组：球场/餐车能升，营舍 Lv.4 差 4 点不能升
+        cards = {
+            "球场": {"lv": 2, "cur": 0, "need": 20, "gain": 23},
+            "餐车": {"lv": 2, "cur": 0, "need": 20, "gain": 23},
+            "营舍": {"lv": 4, "cur": 3, "need": 30, "gain": 23},
+        }
+        # 温度够（寒冷/温暖）：不看升级，一律选本流派
+        self.assertEqual(S.winter_outing_card_pick(
+            cards, {"value": -2, "label": "寒冷"}, "扭蛋流")[0], "营舍")
+        self.assertEqual(S.winter_outing_card_pick(
+            cards, {"value": 6, "label": "温暖"}, "商店流")[0], "餐车")
+        self.assertEqual(S.winter_outing_card_pick(
+            cards, {"value": -20, "label": ""}, "训练流")[0], "球场")
+        # 温度不够（极寒/严寒 或 < -20）：优先能升级的，多张能升本流派优先
+        self.assertEqual(S.winter_outing_card_pick(
+            cards, {"value": -23, "label": "严寒"}, "扭蛋流")[0], "球场")
+        self.assertEqual(S.winter_outing_card_pick(
+            cards, {"value": -23, "label": "严寒"}, "商店流")[0], "餐车")
+        self.assertEqual(S.winter_outing_card_pick(
+            cards, {"value": -30, "label": "极寒"}, "训练流")[0], "球场")
+        # 本流派在能升的里面 → 选本流派（即使顺序靠后）
+        cards2 = dict(cards, 营舍={"lv": 4, "cur": 10, "need": 30, "gain": 23})
+        self.assertEqual(S.winter_outing_card_pick(
+            cards2, {"value": -23, "label": "严寒"}, "扭蛋流")[0], "营舍")
+        # 一张都不能升 → 回退本流派
+        cards3 = {b: dict(v, gain=1) for b, v in cards.items()}
+        self.assertEqual(S.winter_outing_card_pick(
+            cards3, {"value": -23, "label": "严寒"}, "扭蛋流")[0], "营舍")
+        # need 粘连成 151 → 回退 15；温度读不到 → 本流派
+        cards4 = dict(cards3, 球场={"lv": 1, "cur": 4, "need": 151, "gain": 12})
+        self.assertEqual(S.winter_outing_card_pick(
+            cards4, {"value": -23, "label": "严寒"}, "扭蛋流")[0], "球场")
+        self.assertEqual(S.winter_outing_card_pick(
+            cards, {"value": None, "label": None}, "扭蛋流")[0], "营舍")
+
+    def test_parser_reads_three_columns_and_selected_state(self):
+        task = self._task()
+        cards = task.read_winter_outing_cards(task._texts)
+        self.assertEqual(cards["球场"], {"lv": 2, "cur": 0, "need": 20, "gain": 23})
+        self.assertEqual(cards["餐车"], {"lv": 2, "cur": 0, "need": 20, "gain": 23})
+        self.assertEqual(cards["营舍"], {"lv": 4, "cur": 3, "need": 30, "gain": 23})
+        self.assertEqual(task.read_winter_temperature(task._texts),
+                         {"value": -2, "label": "寒冷"})
+        # 灰按钮状态 → 没点亮
+        self.assertIsNone(task.winter_preselect_target(task._texts))
+        # 画黄按钮但未画选中角标：按钮已点亮、卡未选中（两者独立判断）
+        task._executor.frame[760:825, 620:978] = (30, 220, 245)
+        target = task.winter_preselect_target(task._texts)
+        self.assertIsNotNone(target)
+        self.assertEqual(target.name, "预选")
+        self.assertFalse(task.winter_outing_card_selected("营舍"))
+        # 再画上营舍四角黄角标 → 卡和按钮都就绪
+        self._draw_corner_marks(task._executor.frame, "营舍")
+        self.assertTrue(task.winter_outing_card_selected("营舍"))
+        self.assertFalse(task.winter_outing_card_selected("球场"))
+
+    def test_two_step_handler_clicks_card_then_preselect(self):
+        task = self._task("扭蛋流")
+        texts = self._texts()
+        # 第一拍：淡入期只等不点
+        self.assertTrue(task.handle_winter_outing_pick(texts))
+        self.assertEqual(task.actions, [])
+        # 第二拍：目标营舍未选中 → 点营舍卡片区域，不点预选
+        self.assertTrue(task.handle_winter_outing_pick(texts))
+        self.assertEqual(len(task.actions), 1)
+        kind, cx, cy = task.actions[0]
+        self.assertEqual(kind, "click")
+        self.assertAlmostEqual(cx / 1600, 0.800, places=2)
+        self.assertAlmostEqual(cy / 900, 0.57, places=2)
+
+        # 玩家/上一拍已选中别的卡（球场）→ 仍点营舍纠正回来
+        task.actions.clear()
+        frame = np.full((900, 1600, 3), 40, dtype=np.uint8)
+        frame[760:825, 620:978] = (30, 220, 245)
+        self._draw_corner_marks(frame, "球场")
+        task._executor.frame = task._tick_frame = frame
+        self.assertTrue(task.handle_winter_outing_pick(texts))
+        self.assertTrue(any(a[0] == "click" and a[1] > 1200 for a in task.actions))
+        self.assertFalse(any(a[0] == "click_box" for a in task.actions))
+
+        # 选中目标营舍且预选变黄 → 点「预选」按钮
+        task.actions.clear()
+        frame = np.full((900, 1600, 3), 40, dtype=np.uint8)
+        frame[760:825, 620:978] = (30, 220, 245)
+        self._draw_corner_marks(frame, "营舍")
+        task._executor.frame = task._tick_frame = frame
+        self.assertTrue(task.handle_winter_outing_pick(texts))
+        self.assertEqual(len(task.actions), 1)
+        self.assertEqual(task.actions[0][0:2], ("click_box", "预选"))
+        self.assertEqual(task.actions[0][2:], (796, 791))
+
+    def test_low_temperature_selects_upgradable_card(self):
+        task = self._task("扭蛋流")
+        texts = self._texts()
+        # 把温度改成严寒 -23℃ → 温度不够 → 球场/餐车能升 → 左起球场
+        for t in texts:
+            if t.name == "-2℃":
+                t.name = "-23℃"
+            elif t.name == "寒冷":
+                t.name = "严寒"
+        task.handle_winter_outing_pick(texts)  # 头一拍淡入
+        task.actions.clear()
+        task.handle_winter_outing_pick(texts)
+        self.assertEqual(task.actions[0][0], "click")
+        self.assertAlmostEqual(task.actions[0][1] / 1600, 0.187, places=2)
+
+    def test_claims_page_before_match_result_and_hub(self):
+        from tools.check_handlers import DryRunTask
+        from src.tasks.training import pages as page_registry
+        from src.tasks.training.handlers import HANDLERS
+
+        frame = np.full((900, 1600, 3), 40, dtype=np.uint8)
+        frame[760:825, 620:978] = (30, 220, 245)   # 最容易误判成 match_result 的状态
+        texts = self._texts()
+        self._draw_corner_marks(frame, "营舍")
+        t = DryRunTask(frame, texts)
+        page, candidates = page_registry.classify_page(t, texts)
+        self.assertEqual(page, "winter_outing_pick", candidates)
+
+        hits = []
+        for h in HANDLERS:
+            probe = DryRunTask(frame, texts)
+            probe._style = "扭蛋流"
+            if h(probe, texts):
+                hits.append(h.__name__)
+        self.assertTrue(hits)
+        self.assertEqual(hits[0], "handle_winter_outing_pick")
+
+
 if __name__ == "__main__":
     unittest.main()

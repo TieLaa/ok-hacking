@@ -29,6 +29,10 @@ HANDLERS = (
     # 雪原越冬纯展示页：天气页/营地说明弹窗/功能建筑详情（各有唯一出口）。
     # 必须排在 event_choice / match_result 等之前，否则天气页会被当事件选项误点。
     EntryHandlers.handle_winter_static,
+    # 雪原「出行建材预选」三选一浮层：盖在出行地图上，未选卡有「球场/餐车/营舍」
+    # 会被 handle_training_hub 当休息室过渡帧空等；选中后「获得 + 背景零用钱 + 黄按钮」
+    # 会被 handle_match_result 当比赛结算。必须排在它们两个之前认领。
+    WeekendHandlers.handle_winter_outing_pick,
     # 一局结束的「训练评分」弹层（`训练评分 7728 SS 点击屏幕继续`）：
     # 刷到目标分的**达标判据**就靠它读个人评分（2026-11-04 实跑漏读导致「7700 分了还在跑」）。
     # 必须排在 handle_popup / handle_tap_to_continue 之前 —— 它们会直接点「点击屏幕继续」翻页，
@@ -182,6 +186,8 @@ HANDLERS = (
 LEAVE_RESETS = {
     # 跳过比赛只试一次：换个界面就重来
     "handle_prepare": {"_skip_tries": 0},
+    # 雪原出行建材预选浮层：离开浮层后下次遇到重新等淡入。
+    "handle_winter_outing_pick": {"_winter_outing_ticks": 0},
     # 比赛内的「手动修正/快进」标记：离开比赛界面就清空
     "handle_in_match": {
         "_match_flags": new_match_flags,
@@ -251,6 +257,7 @@ LEAVE_RESETS = {
 # 所以给「点了就该翻页」的 handler 单独声明一个上限（合法会长跑在同一个 handler 上的
 # **不要写进来**：比赛快进、赛前准备、科目页选择都会连续命中几十上百拍）。
 STALL_LIMITS = {
+    "handle_winter_outing_pick": 12,
     "handle_breath_difficulty": 12,
     "handle_stamina_recover": 60,     # 喝饮料：每次 +30/+60，最多几十拍
 }

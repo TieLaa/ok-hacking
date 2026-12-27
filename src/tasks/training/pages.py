@@ -53,6 +53,9 @@ PRIORITY = {
     "game_title": 10,
     "construction": 20,
     "register_player": 25,
+    # 雪原「出行建材预选」盖在出行地图上：背景有地点名/零用钱，选中卡后还有黄按钮，
+    # 必须排在 result(30)、match_result(65)、weekend_map(66) 之前，避免路由抢走。
+    "winter_outing_pick": 28,
     "result": 30,
     # --- 独有整句标题 ---
     "boost_training": 35,
@@ -120,6 +123,10 @@ EXPECTED_OVERLAPS = {
     # 钓鱼结算页本身带「点击屏幕继续」，popup 的判据也会命中它。
     frozenset(("fishing_result", "popup")),
     frozenset(("park", "park_detail")),
+    # 出行建材预选浮层盖在出行地图上：背景漏出的地点名可能让地图/事件锚点同时命中，
+    # 浮层优先级更高，由它先认领处理。
+    frozenset(("winter_outing_pick", "weekend_map")),
+    frozenset(("winter_outing_pick", "event_choice")),
 }
 
 
@@ -310,6 +317,20 @@ def _is_manuscript_submit(task, texts):
     if task.match_text(texts, "WARD文档") is None:
         return False
     return task.match_text(texts, "收集到的idea") is not None
+
+
+def _is_winter_outing_pick(task, texts):
+    """雪原「出行建材预选」三选一浮层：独有横幅/底部提示 + 三座建筑名 + 整词「预选」。
+
+    三座建筑名单独不够（休息室/科目页也有），两条独有提示文案才是这页的身份；
+    整词「预选」确保底部按钮已画出来（未淡入时宁可不抢）。
+    """
+    if task.match_text(texts, labels.WINTER_OUTING_PICK_MARKS) is None:
+        return False
+    if task.exact_text(texts, labels.BUTTONS["preselect"]) is None:
+        return False
+    return all(task.match_text(texts, b) is not None
+               for b in ("球场", "餐车", "营舍"))
 
 
 def _is_announcement(task, texts):
@@ -959,6 +980,7 @@ def _is_story_arrow(task, texts):
 
 
 _ANCHORS = {
+    "winter_outing_pick": _is_winter_outing_pick,
     "game_title": _is_game_title,
     "construction": _is_construction,
     "register_player": _is_register_player,

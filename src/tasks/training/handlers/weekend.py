@@ -12,6 +12,7 @@ import time
 
 from src.tasks.ui import labels
 from src.tasks.training import attributes, codex, config_spec, params, roster, winter_review
+from src.tasks.training import pages as page_registry
 from src.tasks.training.constants import SHOP_SEASON_WEEKS
 from src.tasks.training.places import activities
 from src.tasks.training.places import shop
@@ -1358,6 +1359,51 @@ class WeekendHandlers:
 
         self.log_warning("游戏厅：没有「确定」按钮 → 退出")
         self.exit_page()
+        return True
+
+    WINTER_OUTING_SETTLE_TICKS = 1     # 头一拍只等淡入，不点卡也不点按钮
+
+    def handle_winter_outing_pick(self, texts):
+        """雪原「出行建材预选」三选一浮层：按温度选目标卡，再点「预选」。
+
+        2026-12-27 用户口径（与科目页 1/3/5 周周五规则无关，这里只看温度）：
+        - 温度够（寒冷/温暖，≥ -20℃）→ 选本流派建筑（扭蛋/小游戏→营舍，训练→球场，商店→餐车）；
+        - 温度不够（极寒/严寒，< -20℃）→ 优先选能升级的卡（cur + 获得 >= 需要），
+          多张能升本流派优先、否则左起第一张，没有能升的回退本流派。
+
+        交互是两步：先点卡片选中（四角亮黄角框、「预选」由灰变黄），再点「预选」。
+        每拍重算当前选中态，不缓存「我点过了」，选错卡会自己纠正回来。
+        """
+        if not page_registry.is_page(self, texts, "winter_outing_pick"):
+            return False
+        ticks = getattr(self, "_winter_outing_ticks", 0) + 1
+        self._winter_outing_ticks = ticks
+        if ticks <= self.WINTER_OUTING_SETTLE_TICKS:
+            self.sleep(0.3)
+            return True
+        cards = self.read_winter_outing_cards(texts)
+        # 三座建筑的数值一个都没读出来 = 卡片还在淡入，再等一拍，别盲点固定位置。
+        if not any(c["cur"] is not None and c["need"] is not None
+                   and c["gain"] for c in cards.values()):
+            self.log_debug("出行建材预选：卡片数值还没读全 → 等下一拍")
+            self.sleep(0.3)
+            return True
+        temp = self.read_winter_temperature(texts)
+        target, why = self.winter_outing_card_pick(cards, temp, self.style)
+        pre_target = self.winter_preselect_target(texts)
+        selected = self.winter_outing_card_selected(target)
+        if selected and pre_target is not None:
+            self.log_info(f"出行建材预选：{why} → 目标「{target}」已选中、"
+                          f"「预选」已点亮，点击「预选」")
+            self.click_button("preselect", texts=texts, after_sleep=0.8, must=False)
+            self.info_set("预选建材", target)
+            return True
+        # 点目标卡卡片中部（避开顶部标题和底部数字，点实心卡身）。
+        col_x = {"球场": 0.187, "餐车": 0.493, "营舍": 0.800}[target]
+        cx, cy = int(self.width * col_x), int(self.height * 0.57)
+        self.log_info(f"出行建材预选：{why} → 选「{target}」"
+                      f"（当前选中={selected}，预选已亮={pre_target is not None}）")
+        self.click(cx, cy, after_sleep=0.5)
         return True
 
     def handle_go_out(self, texts):

@@ -56,6 +56,8 @@
   "2026-12-10-trpg-dice-result.png": "handle_trpg_dice",
   "2026-12-10-trpg-dice-roll.png": "handle_trpg_dice",
   "2026-12-12-note-study-two-card.png": "handle_note_study",
+  "2026-12-27-winter-outing-pick-gray.png": "handle_winter_outing_pick",
+  "2026-12-27-winter-outing-pick-selected.png": "handle_winter_outing_pick",
   "park_boat_mates.png": "handle_park",
   "restaurant_cards.png": "handle_restaurant",
   "restaurant_detail_blocked.png": "handle_activity_go"

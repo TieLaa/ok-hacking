@@ -21,6 +21,7 @@ handler；**跑不到才退回全量顺序遍历**。
 
 # 页面 ID → handler 名
 PAGE_HANDLERS = {
+    "winter_outing_pick": "handle_winter_outing_pick",
     "announcement": "handle_announcement",
     "game_title": "handle_game_title",
     "training_score": "handle_training_score",
