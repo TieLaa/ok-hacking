@@ -2751,7 +2751,7 @@ class TrainingParsersMixin:
                 variants.append((wrong, style))
         best, best_len, tie = None, 0, False
         for full, style in variants:
-            f = labels.norm_name(full)
+            f = labels.norm_name(full, aliases=False)
             if s == f:
                 return style
             if not (f.startswith(s) or s.startswith(f)):

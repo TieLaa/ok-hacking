@@ -4,6 +4,8 @@ import os
 
 import cv2
 
+from src.tasks.ui import labels
+
 # 项目根目录：constants.py 在 src/tasks/training/ 下，向上 4 层。
 # 不要在各处用 dirname 数层数——重构目录时一定会数错（2026-10-26 踩过：
 # dump_unknown 写到 src/logs/unknown，导致存证"消失"）。
@@ -30,19 +32,13 @@ CAPTAIN_DROPDOWN_STYLES = ("训练流", "商店流", "扭蛋流")
 
 
 
-# 角色名的**错字别名** → 游戏里显示的名字。
+# 角色名的**错字别名** → 游戏里显示的名字（唯一来源 `labels.NAME_ALIASES`）。
 #
 # 为什么不直接把它们写进角色表：下拉的数据源也是那张表
 # （MonitorTab._captains），同一个角色两个键 → 下拉里出现两条几乎一样的
 # 名字（2026-11-03 用户发现「羽漱川湊 / 羽濑川湊」）。
-# 查询一律走 parsers.style_for_name，它在比对前先过这层映射。
-STYLE_ALIASES = {
-    # 采集脚本把「濑」认成了「漱」；游戏卡片/日历/队长页都是「羽濑川湊」
-    # （logs/ok-script.log 2026-11-03 09:15、09:20 都是「羽濑川湊」）。
-    "羽漱川湊": "羽濑川湊",
-    # 2026-12-20 选队长/匹配页 OCR 偶尔把「洺瑶」读成「洛瑶」，真实角色名是「洺瑶」。
-    "洛瑶": "洺瑶",
-}
+# 查询一律走 labels.norm_name（name_matches / parsers.style_for_name 都过它）。
+STYLE_ALIASES = labels.NAME_ALIASES
 
 # 周四的休息硬阈值已进策略参数表（`strategy/params.json` 的
 # `rest.thursday_threshold`）+ 流派表（`strategy/styles.py` 的 `thursday_rest`）：

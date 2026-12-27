@@ -72,11 +72,26 @@ def norm_digits(s):
     return s if s.isdecimal() else None
 
 
-def norm_name(name):
-    """角色名归一化：去稀有度前缀、去间隔点/空格/括号，只留可比对的主体。"""
+# OCR 错字别名 → 角色表规范名。比较/查表统一在 `norm_name` 里归一，
+# 不写进角色表（那张表同时是监控页下拉的数据源，会多出重复角色）。
+NAME_ALIASES = {
+    # 采集脚本把「濑」认成了「漱」；游戏卡片/日历/队长页都是「羽濑川湊」。
+    "羽漱川湊": "羽濑川湊",
+    # 选队长/匹配页 OCR 偶尔把「洺瑶」读成「洛瑶」，真实角色名是「洺瑶」。
+    "洛瑶": "洺瑶",
+}
+
+
+def norm_name(name, aliases=True):
+    """角色名归一化：去稀有度前缀、去间隔点/空格/括号，错字别名归到规范名。
+
+    `aliases=False` 只做基础清洗：`style_for_name` 用错字姓氏（「羽漱川」）匹配
+    前缀时不能被提前改成规范全名（「羽濑川湊」→ 前缀对不上）。
+    """
     s = (name or "").strip()
     s = NAME_RARITY_RE.sub("", s)
-    return NAME_SEPARATORS_RE.sub("", s)
+    s = NAME_SEPARATORS_RE.sub("", s)
+    return NAME_ALIASES.get(s, s) if aliases else s
 
 
 def name_matches(want, name):

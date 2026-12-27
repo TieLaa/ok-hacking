@@ -645,6 +645,23 @@ class GachaRules(unittest.TestCase):
         self.assertTrue(labels.name_matches_loose("大乐透", "大乐边"))
         self.assertFalse(labels.name_matches_loose("意织", "意识"))
 
+    def test_shop_detail_title_tolerates_wrong_char_with_suffix_dropped(self):
+        """2026-12-26 实拍：丰收补货残名「运拉秘籍」→ 详情「运控秘籍+」（1 字错 + 缺 +）。"""
+        from src.tasks.ui import labels
+        self.assertTrue(labels.name_matches_loose("运拉秘籍", "运控秘籍+"))
+        task = FakeTask([
+            box(int(1920 * 0.80) - 100, int(1080 * 0.26) - 20,
+                "运控秘籍+", 260, 40),
+            box(int(1920 * 0.80) - 100, int(1080 * 0.58) - 20,
+                "运控+40", 220, 36),
+        ])
+        item = {"name": "运拉秘籍", "price": 100, "quality": "紫",
+                "x": 561, "y": 346}
+        title, _ = task.shop_select(item)
+        self.assertEqual(title, "运控秘籍+")
+        detail = task.probe_shop_detail(dict(item))
+        self.assertEqual(detail, "运控+40")
+
     def test_shop_detail_title_accepts_subsequence_fragment(self):
         """2026-12-25 实拍：残片「摆专饮料」→ 详情标题「摇摆专属饮料+」按有序包含采信。"""
         from src.tasks.ui import labels
@@ -8361,6 +8378,15 @@ class CaptainRoster(unittest.TestCase):
         from src.tasks.training.parsers import TrainingParsersMixin
         self.assertEqual(TrainingParsersMixin.style_for_name("羽漱川湊"), "扭蛋流")
         self.assertEqual(TrainingParsersMixin.style_for_name("羽濑川湊"), "扭蛋流")
+
+    def test_ocr_typo_matches_captain_and_roster(self):
+        """选队长页把「洺瑶」读成「SSR洛瑶」也得认成同一个人（2026-12-26 实跑）。"""
+        from src.tasks.training import roster
+        from src.tasks.ui import labels
+        self.assertTrue(labels.name_matches("洺瑶", "SSR洛瑶"))
+        self.assertEqual(labels.norm_name("SSR洛瑶"), "洺瑶")
+        self.assertEqual(roster.position_of("洛瑶"), roster.position_of("洺瑶"))
+        self.assertTrue(roster.lookup("洛瑶"))
 
     def test_every_roster_character_has_a_style(self):
         """docs/roster 里的 SSR / SR / R 全部要能查到流派，否则当队长会掉回训练流。
