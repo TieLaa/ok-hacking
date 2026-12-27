@@ -68,6 +68,15 @@ class _FakeExecutor:
         """生产里是「重新截一帧」；回归没有新画面，原样返回同一帧即可。"""
         return self.frame
 
+    def nullable_frame(self):
+        """ok-script 3.0.35 新增的 API（`task.py` 的 mouse/ocr 等处会调它）。
+
+        2026-12-27：没补它 → `handle_shop` 在路由回放里抛 AttributeError，
+        6 帧被算成「路由行为异常」而不是正常差异，差异白名单对不上。
+        回归夹具要跟着 SDK 的接口演进补齐，否则夹具缺口会伪装成业务 bug。
+        """
+        return self.frame
+
 
 class _NullEvidence:
     """回归跑**不落盘**：存证调用全部是空操作（2026-11-10 落盘归口后统一在这里挡）。
@@ -267,26 +276,38 @@ def load_boxes(path, ocr_holder, use_cache=True):
 
 
 def probe(path, ocr_holder, use_cache=True, verbose=False):
-    """返回 (path, [(handler_name, actions), ...])，按优先级列出**所有**命中。
+    """返回 (path, [(handler_name, actions), ...], [(handler_name, 异常), ...])。
 
-    每个 handler 用独立的 DryRunTask，避免前面的命中污染后面的判据。
+    命中的 handler 按优先级列出**所有**命中；每个 handler 用独立的 DryRunTask，
+    避免前面的命中污染后面的判据。
+
+    **第三项是崩溃列表**（2026-12-27 新增）：handler 抛异常时以前只 `except` 掉、
+    最多在 `--verbose` 时打印一行 —— 结果「handler 崩了」和「没命中」在报告里
+    完全一样，夹具缺口/业务 bug 都能悄悄潜伏几天。
+    2026-12-27 的实例：`handle_shop` 用了 ok-script 3.0.35 新增的
+    `executor.nullable_frame()`，夹具没实现 → 抛 AttributeError，
+    在路由回放里被当成「路由行为异常」，白名单对不上，很难查。
+    现在崩溃单独收集、由 main() 当红项报出来。
     """
     frame = cv2.imread(path)
     if frame is None:
-        return path, []
+        return path, [], []
     boxes = load_boxes(path, ocr_holder, use_cache)
     if boxes is None:
-        return path, []
+        return path, [], []
     hits = []
+    crashes = []
     for handler in TrainingTask.HANDLERS:
         task = DryRunTask(frame, boxes)
         try:
             if handler(task, boxes):
                 hits.append((handler.__name__, task.actions))
-        except Exception as e:
+        except Exception as e:                       # noqa: BLE001
+            crashes.append((handler.__name__,
+                            "%s: %s" % (type(e).__name__, e)))
             if verbose:
                 print(f"    ! {handler.__name__} 抛异常: {type(e).__name__}: {e}")
-    return path, hits
+    return path, hits, crashes
 
 
 EXPECTED_PATH = os.path.join(ROOT, "docs", "shots", "expected.json")
@@ -907,14 +928,16 @@ def main():
     expected = load_expected()
     ocr_holder = {"ocr": None}
     fails, misses, new_shots, conflicts = [], [], [], []
+    crashes = []
 
     print(f"{'图片':<38} {'实际':<24} 期望 / 动作")
     print("-" * 96)
     for path in paths:
-        name, hits = probe(path, ocr_holder, use_cache, verbose)
+        name, hits, crashed = probe(path, ocr_holder, use_cache, verbose)
         base = os.path.basename(name)
         first = hits[0][0] if hits else None
         want = expected.get(base)
+        crashes.extend((base, hname, err) for hname, err in crashed)
 
         if update:
             # 期望值 "-" 表示「这张图不该被任何 handler 认领」（防误判的回归样例）
@@ -957,6 +980,11 @@ def main():
     if fails:
         print(f"抢错（{len(fails)}）：" + "、".join(
             f"{b} 期望 {w} 实际 {a}" for b, w, a in fails))
+    if crashes:
+        # handler 崩了 ≠ 没命中：以前被 except 静默吞掉，夹具缺口能潜伏几天。
+        print(f"handler 崩溃（{len(crashes)}）：" + "、".join(
+            f"{base} 的 {hname}（{err}）" for base, hname, err in crashes))
+        print("  崩溃的 handler 不会认领这一帧 —— 先修崩溃（多半是夹具缺 SDK 新接口）")
     if new_shots:
         print(f"未登记（{len(new_shots)}）：" + "、".join(new_shots))
         print("  确认结果正确后跑：python tools/check_handlers.py --update-expected")
@@ -975,7 +1003,7 @@ def main():
     moji_problems = check_mojibake()
     name_problems = check_undefined_names()
 
-    failed = bool(fails or misses or arch_problems or label_problems
+    failed = bool(fails or misses or crashes or arch_problems or label_problems
                   or date_problems or place_problems or inter_problems
                   or config_problems or roster_problems or moji_problems
                   or name_problems)
@@ -984,6 +1012,8 @@ def main():
              f"结果：{'失败' if failed else '通过'}",
              "# 图片\t实际\t期望\t动作",
              *report]
+    if crashes:
+        lines += ["# handler 崩溃", *[f"{b}\t{h}\t{e}" for b, h, e in crashes]]
     report_path = write_report("check_handlers.txt", "\n".join(lines) + "\n")
     print(f"report={report_path}")
 

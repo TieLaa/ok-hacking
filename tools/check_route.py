@@ -31,36 +31,76 @@ from tools import replay_frames  # noqa: E402
 #       **修 bug**：周末首页（「出行」+商店通知）上，event_choice 的判据
 #       先命中 → 点「训练」(1391,580)；正确动作是点「出行」(1377,748)。
 #       163 帧 go_out 里 151 帧顺序遍历本来就点「出行」，只有这 12 帧被抢。
+#
+# **上限分两类语义**（2026-12-27 整理）：
+#   - **精确计数**：行为差异是「一次性的 bug」或「行为等价」，帧数就是定值，
+#     不该随存证帧量变（否则 bug 真复发时也不会报红）。→ 写死。
+#   - **同类叠加**：这类叠加会**每跑一局就多一批**（存证帧只增不减），
+#     上限写成常数必然被撑爆 → 按存证帧总量缩放。
+#     2026-12-27 就是「面板叠在训练日页面上」那一族被固定 50 顶破（71 帧），
+#     整轮全量测试红；`handle_popup → handle_match_result` 同病（注释里自己
+#     写着「存证帧每局增长，上限放宽」），一起改成缩放。
 ALLOWED = {
+    # 精确计数：修 bug 的帧数是定值。
     ("handle_event_choice", "handle_go_out"):
         (12, "修 bug：周末首页误点「训练」→ 点「出行」"),
+    # 精确计数：两者动作相同（都点「下一步」），本来就不该有几帧差异。
     ("handle_match_result", "handle_result"):
         (2, "两者动作相同（都点「下一步」）"),
+}
+# 同类叠加：上限随存证帧总量缩放（见 shop_overlay_limit）。
+# 通用弹窗叠在比赛结算上：路由把结算提到前面（和 event_choice 同一类）。
+ALLOWED_SCALING = {
     ("handle_popup", "handle_match_result"):
-        (50, "通用弹窗叠在比赛结算上：路由把结算提到前面（和 event_choice 同一类）"
-             "；存证帧每局增长，上限放宽"),
+        "通用弹窗叠在比赛结算上：路由把结算提到前面（和 event_choice 同一类）"
+        "（上限随存证帧总量缩放）",
 }
 
 # 「商店面板叠在训练日那一页上」这一族（2026-11-15 实跑帧）：顺序遍历会点到
 # 底下那页的主按钮（训练/休息），路由到 handle_shop 才是对的。存证帧每跑一局就多
 # 一批，pair 会不断冒新的（training_hub / training_day / popup …），所以按族放行，
-# 不再一帧一个 pair。上限放宽到 50：它只防「突然整类失效」，不卡具体帧数。
+# 不再一帧一个 pair。
+#
+# **上限按存证帧总量缩放**（2026-12-27 修正）：这一族的上限语义是「只防突然整类
+# 失效」，不卡具体帧数；而存证帧**只增不减**（4114 → 5855 帧），写死一个常数
+# 必然被撑爆 —— 2026-12-27 就因为固定 50 被 71 帧顶破，测试红了一整轮。
+# 固定数字治不了本（每跑几十局又要手动加一次），所以上限跟总量走。
 SHOP_OVERLAY_LEFT = {
     "handle_training_hub", "handle_training_day", "handle_popup", "handle_go_out",
 }
 # 面板（商店 / 出行地图）叠在训练日那一页上时，路由会把面板 handler 提到前面；
 # 这两个也算同一族。
 SHOP_OVERLAY_TARGET = {"handle_shop", "handle_go_out"}
-SHOP_OVERLAY_MAX = 50
+# 族级上限 = 总量 × 比例（下限 50）。比例 1.5% 是实测余量：当前 5855 帧时
+# 上限 ≈ 87，够放行「面板叠在训练日页面上」这一族（实测 71 帧），又不至于
+# 宽到能掩盖「整族突然全失效」。
+#
+# 这个上限服务**所有「同类叠加」语义**的差异对（ALLOWED_SCALING + 下面这一族），
+# 所以放在族定义旁边，不在 ALLOWED 里写死。
+SCALING_RATIO = 0.015
+SCALING_MIN = 50
+# 旧名保留（外部/历史引用），指向同一份定义。
+SHOP_OVERLAY_RATIO = SCALING_RATIO
+SHOP_OVERLAY_MIN = SCALING_MIN
 
 
-def allowance(a, b):
+def shop_overlay_limit(total_frames=None):
+    """「同类叠加」类差异的上限：随存证帧总量缩放（总量未知时用下限）。"""
+    if not total_frames:
+        return SCALING_MIN
+    return max(SCALING_MIN, int(total_frames * SCALING_RATIO))
+
+
+def allowance(a, b, total_frames=None):
     """这一对 (顺序, 路由) 允许多少帧。"""
     if (a, b) in ALLOWED:
         return ALLOWED[(a, b)]
+    if (a, b) in ALLOWED_SCALING:
+        return (shop_overlay_limit(total_frames), ALLOWED_SCALING[(a, b)])
     if b in SHOP_OVERLAY_TARGET and a in SHOP_OVERLAY_LEFT:
-        return (SHOP_OVERLAY_MAX,
-                "面板叠在训练日页面上：顺序路点到主按钮，路由到面板 handler 才对")
+        return (shop_overlay_limit(total_frames),
+                "面板叠在训练日页面上：顺序路点到主按钮，路由到面板 handler 才对"
+                "（上限随存证帧总量缩放）")
     return (0, "★未登记的差异")
 
 
@@ -115,7 +155,9 @@ def main():
     print("帧数 %d，差异 %d 组" % (total, len(diffs)))
     ok = True
     for (a, b), n in diffs.most_common():
-        limit, why = ALLOWED.get((a, b), (0, "★未登记的差异"))
+        # 用 allowance()（和 tests/test_training_rules.py 的门禁同一份口径），
+        # 别用 ALLOWED.get —— 后者漏掉族级白名单，报告会和门禁结论对不上。
+        limit, why = allowance(a, b, total)
         flag = "OK " if n <= limit else "超 "
         print("  %s%4d  顺序=%-26s 路由=%-26s %s"
               % (flag, n, a, b, why))

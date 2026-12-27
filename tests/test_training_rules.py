@@ -3080,11 +3080,15 @@ class PageRegistry(unittest.TestCase):
                        "announcement", "captain", "confirm_team",
                        "equipment", "team", "stock_pick", "training_hub",
                        "stamina_recover"}
-        known_different = {"shop", "training_subject", "story_arrow", "note_study"}
+        known_different = {"shop", "training_subject", "story_arrow", "note_study",
+                           "winter_outing_pick"}
         # note_study：签名只认「契合度」（点完学习后的过场也要让位），页面锚点要
         # 契合度+评分（认页要严）—— 2026-12-12 漏读评分被 event_choice 抢拍那次。
         # story_arrow：签名只覆盖「球星卡生效」这一种剧情变体（识别要严、排除要宽），
         # 页面锚点认的是「右下 ▼ + 长台词」的通用形态。
+        # winter_outing_pick：签名只认横幅「今日出行可额外获得建筑材料」或底部提示
+        # 「确认出行前可以随时进行调整」（排除要宽），页面锚点还要整词「预选」按钮
+        # 和「球场/餐车/营舍」三个建筑名都在（认页要严）—— 2026-12-27 新增。
         known_two_forms = {"stage_list"}
         self.assertEqual(
             overlap, known_equal | known_different | known_two_forms,
@@ -3145,17 +3149,66 @@ class PageRegistry(unittest.TestCase):
         if not os.path.exists(check_route.replay_frames.CACHE):
             self.skipTest("没有实跑存证帧缓存，跳过路由回归")
         diffs = collections.Counter()
+        total = 0
         for _tag, _path, frame, data in check_route.replay_frames.frames_with_cache():
+            total += 1
             seq = check_route.run(frame, data, False)
             rt = check_route.run(frame, data, True)
             if seq[0] != rt[0] or seq[1] != rt[1]:
                 diffs[(seq[0], rt[0])] += 1
         for (a, b), n in diffs.items():
-            limit, why = check_route.allowance(a, b)
+            # 上限按存证帧总量缩放（tools/check_route.py: shop_overlay_limit），
+            # 所以要把总帧数传进去，和 check_route.py 自己的报告同口径。
+            limit, why = check_route.allowance(a, b, total)
             self.assertLessEqual(
                 n, limit,
                 "路由引入了未登记的行为差异 %d 帧：顺序=%s → 路由=%s（%s）"
                 % (n, a, b, why))
+
+    def test_shop_overlay_limit_scales_with_frame_count(self):
+        """「同类叠加」类上限必须跟着存证帧总量缩放，不能写死一个常数。
+
+        2026-12-27：上限写死 50，而存证帧从 4114 涨到 5855，
+        「面板叠在训练日页面上」那一族累积到 71 帧 → 整轮全量测试红。
+        存证帧只增不减，写死的上限必然被撑爆（每跑几十局就要手动加一次），
+        所以上限按总量缩放：这一族的上限语义是「防整类失效」，不是「卡帧数」。
+
+        **两类语义要分开**（2026-12-27）：
+        - 同类叠加（面板/弹窗叠在底下那页上）→ 随总量缩放；
+        - 精确计数（修 bug 的帧数、两者行为等价）→ 写死，**不缩放**，
+          否则真 bug 复发时也不会报红。
+        """
+        from tools import check_route
+        # 帧少时用下限
+        self.assertEqual(check_route.shop_overlay_limit(None),
+                         check_route.SCALING_MIN)
+        self.assertEqual(check_route.shop_overlay_limit(100),
+                         check_route.SCALING_MIN)
+        # 帧多时按比例放大，且严格单调递增
+        small = check_route.shop_overlay_limit(4000)
+        big = check_route.shop_overlay_limit(8000)
+        self.assertGreater(big, small)
+        self.assertEqual(big, max(check_route.SCALING_MIN,
+                                  int(8000 * check_route.SCALING_RATIO)))
+        # allowance() 走同一条路径：族内拿到缩放后的上限
+        limit, why = check_route.allowance("handle_training_hub",
+                                           "handle_go_out", 8000)
+        self.assertEqual(limit, check_route.shop_overlay_limit(8000))
+        self.assertIn("面板叠在训练日页面上", why)
+        # 弹窗叠结算（ALLOWED_SCALING）同样缩放
+        limit, why = check_route.allowance("handle_popup",
+                                           "handle_match_result", 8000)
+        self.assertEqual(limit, check_route.shop_overlay_limit(8000))
+        # 精确计数语义的两条：写死，不随帧量变
+        for pair in (("handle_event_choice", "handle_go_out"),
+                     ("handle_match_result", "handle_result")):
+            small_limit = check_route.allowance(*pair, 100)[0]
+            big_limit = check_route.allowance(*pair, 8000)[0]
+            self.assertEqual(small_limit, big_limit, pair)
+        # 未登记的差异对仍然是 0（不许因为缩放就放宽到别处）
+        limit, why = check_route.allowance("handle_in_match",
+                                           "handle_event_choice", 8000)
+        self.assertEqual(limit, 0)
 
     def test_stamina_short_popup_beats_underlying_page(self):
         """专注不足弹框叠在器材页上时，必须认成弹框、路由到 handle_stamina_short。

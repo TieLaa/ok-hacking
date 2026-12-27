@@ -214,6 +214,24 @@ runtime，reload_tasks 只刷新已注册任务模块。
 - 根因：两个界面 UI 完全一样（三个白底横条 + 右上跳过），只能靠文字特征区分。
 - 提示词里应该加的那句：**「放宽 handler 判据后必须跑全量回归；如果两个界面 UI 相同，先确认它们的行为是否应该一致，再决定是改判据还是改期望表。」**
 
+### 白名单上限写成常数 = 迟早被存证帧撑爆
+
+- 现象：`tests/test_training_rules.py: test_route_matches_sequence_scan` 突然红，报「71 not less than or equal to 50：顺序=handle_training_hub → 路由=handle_go_out」。
+- 根因：`tools/check_route.py` 的差异白名单里，「面板叠在底下那页上」那一族（`SHOP_OVERLAY_LEFT` × `SHOP_OVERLAY_TARGET`）上限写死 50，而**存证帧只增不减**（4114 → 5855 帧），同类叠加每跑一局就多一批 → 累积 71 帧顶破上限。注释里早就写了「存证帧每局增长，上限放宽」，但放宽只是把数字变大，病根没除。
+- 提示词里应该加的那句：**「只增不减的输入（存证帧、样本数）不该配写死的上限；上限要么按总量缩放，要么改成『防整类失效』的语义判据。把 50 改成 100 只是把问题推后几十局。」** 另外：**「上限要分语义 —— 精确计数（修 bug 的帧数、行为等价）写死不缩放；同类叠加才随总量缩放。」**
+
+### 回归夹具不抛异常 = 「handler 崩了」和「没命中」长得一模一样
+
+- 现象：路由回放里出现 `顺序=handle_training_hub → 路由=ERR:AttributeError`，白名单对不上，很难查是谁的问题。
+- 根因：ok-script 升级到 3.0.35 后 `handle_shop` 用了新增的 `executor.nullable_frame()`，而回归夹具 `tools/check_handlers.py` 的 `_FakeExecutor` 没实现 → 抛 AttributeError；`probe()` 里 `except Exception` 只在 `--verbose` 时打印一行，报告里「崩了」和「没命中」完全一样，夹具缺口潜伏了好几天。
+- 提示词里应该加的那句：**「夹具（fake/mock）要跟着 SDK 的接口演进补齐；更重要的是**不许把 handler 的异常静默吞掉** —— 崩溃要单独收集、当红项报出来，否则夹具缺口会伪装成业务 bug。」** 另外：**「SDK 升级后先跑一遍全量回归，看有没有 `ERR:` 开头的差异对 —— 那是夹具没跟上，不是业务差异。」**
+
+### 两张「页面清单」同名必须登记
+
+- 现象：`test_two_page_tables_do_not_collide` 报「Items in the first set but not the second: 'xxx'」。
+- 根因：项目有两张页面表 —— `pages.py: PRIORITY`（认界面要**严**，能独立认出这一页）和 `page_signatures.py: SIGNATURES`（排除要**宽**，像这一页就排掉）。同一个界面名同时进两张表时，必须登记进测试里的 `known_equal` / `known_different` / `known_two_forms` 之一，否则这张表的重名会被当成「有人忘了登记」。
+- 提示词里应该加的那句：**「新增界面时如果它同时出现在 `PRIORITY` 和 `SIGNATURES` 里，记得在 `test_two_page_tables_do_not_collide` 的三个名单里登记一个，并写清两张表的判据为什么等价/不等价（宽严不同就是 `known_different`）。」**
+
 ### 二级确认页
 
 - 现象：点完「划船」后停在详情页，每拍点中央都没反应。
