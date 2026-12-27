@@ -322,6 +322,31 @@
       "note": "本局精力上限+10；非专属商品，购买优先级高于专属/属性商品",
       "slot": 0,
       "review": "confirmed"
+    },
+    {
+      "name": "拉丝昆布汁",
+      "source": "shop",
+      "season": "winter",
+      "category": "attribute",
+      "layer": "color",
+      "styles": [],
+      "exclusive": false,
+      "rank": 0,
+      "attr_kind": "random",
+      "attr_target": "",
+      "late": false,
+      "target_rank": 0,
+      "config_gate": "",
+      "money": false,
+      "free": false,
+      "week_min": 0,
+      "base_value": 50,
+      "origin": "observed",
+      "inferred_from": "图鉴「商品」页实拍：随机一个属性+30~80，基础价值 50",
+      "confidence": "high",
+      "note": "随机一个属性+30~80；基础价值 50（图鉴定价，非效果点数）",
+      "slot": 3,
+      "review": "confirmed"
     }
   ]
 }

@@ -147,6 +147,23 @@ class CodexCatalogGate(unittest.TestCase):
         self.assertTrue(codex.is_free("神秘补给箱"))
         self.assertFalse(codex.is_free("专属饮料+"))
 
+    def test_winter_lasi_kunbu_ju_registered(self):
+        """2026-12-27 图鉴「商品」页实拍：拉丝昆布汁 = 随机一个属性+30~80（基础价值 50）。"""
+        from src.tasks.training import codex
+        from src.tasks.training.places.shop import ShopPlace
+        item = codex.lookup("拉丝昆布汁")
+        self.assertIsNotNone(item)
+        self.assertEqual(item.get("category"), "attribute")
+        self.assertEqual(item.get("attr_kind"), "random")
+        self.assertFalse(item.get("exclusive"))
+        self.assertEqual(item.get("base_value"), 50)
+        # 随机效果 → 属性类里排最后（attr_sub=5）
+        place = ShopPlace()
+        self.assertTrue(place.item_category({"name": "拉丝昆布汁"}) == "attribute")
+        self.assertEqual(
+            place.parse_shop_detail("随机一个属性+30~80"), "attribute")
+        self.assertFalse(codex.is_free("拉丝昆布汁"))
+
     def test_shop_long_name_windows_only_for_detail_title(self):
         """2026-12-25：7/8 字窗口容错只给详情标题校验（shop_select），不再 lookup 分类。"""
         from src.tasks.training import codex
