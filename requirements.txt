@@ -63,7 +63,7 @@ numpy==2.5.2
     #   shapely
 ok-d3dshot==0.1.5
     # via ok-script
-ok-script==3.0.34
+ok-script==3.0.35
     # via ok-hacking (pyproject.toml)
 onnxocr-ppocrv6==0.0.1
     # via ok-script
