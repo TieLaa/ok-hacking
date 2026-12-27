@@ -1,7 +1,7 @@
 import os
 
 import numpy as np
-from ok import ConfigOption
+from ok import ConfigOption, Logger
 
 from src.interaction.GirlsInteraction import GirlsInteraction
 from src.util.log_noise import install_quiet_filters
@@ -36,6 +36,48 @@ try:
     _ONNXPaddleOcr.__init__ = _ocr_init_with_det_limit
 except ImportError:
     pass
+
+# ok-script 3.0.34（2026-12-27 核对上游 master 就是该 tag）未修：DeviceManager 只要有
+# windows 段就把默认 capture 定成 'windows'，而 do_start 的非 windows 设备分支仍按
+# capture == 'windows' 走窗口抓帧（WGC）。用 MuMu/ADB 模拟器的新装用户因此去抓模拟器窗口，
+# 窗口没有新帧时启动报 `Capture failed`（2026-12-26 用户实报）。
+# 这里在每次 do_start 前把不属于当前设备的 capture 回退成该设备可用列表的第一个
+# （MuMu → adb；手动选过的 ipc 保留；PC 窗口设备不动）。上游修了以后可删。
+from ok.device.DeviceManager import DeviceManager as _DeviceManager  # noqa: E402
+
+_logger = Logger.get_logger(__name__)
+
+
+def fallback_capture(preferred, capture, available):
+    """非 windows 设备不接受别的设备残留的 capture 值（如新装默认的 windows）。"""
+    if preferred and preferred.get('device') != 'windows' and available and capture not in available:
+        return available[0]
+    return capture
+
+
+def _fix_device_capture(device_manager):
+    preferred = device_manager.get_preferred_device()
+    if preferred is None and device_manager.device_dict:
+        device_manager.set_preferred_device()
+        preferred = device_manager.get_preferred_device()
+    if preferred is None or preferred.get('device') == 'windows':
+        return
+    current = device_manager.config.get('capture')
+    fixed = fallback_capture(preferred, current, device_manager.available_capture_methods(preferred))
+    if fixed != current:
+        _logger.info(f'capture {current!r} -> {fixed!r} for {preferred.get("device")} device')
+        device_manager.config['capture'] = fixed
+
+
+_orig_device_do_start = _DeviceManager.do_start
+
+
+def _do_start_with_capture_fix(self, *args, **kwargs):
+    _fix_device_capture(self)
+    return _orig_device_do_start(self, *args, **kwargs)
+
+
+_DeviceManager.do_start = _do_start_with_capture_fix
 
 version = "dev"
 #不需要修改version, Github Action打包会自动修改

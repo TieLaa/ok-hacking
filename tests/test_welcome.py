@@ -1,0 +1,34 @@
+"""欢迎说明的文案与首见标记（界面构造在 GUI 里，这里只测纯逻辑）。"""
+
+import os
+import sys
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+
+from src.ui import welcome  # noqa: E402
+
+
+class WelcomeTest(unittest.TestCase):
+    def test_text_covers_first_run_pitfalls(self):
+        text = welcome.welcome_message()
+        for word in ("ADB", "最小化", "指定流派", "自动重开", "全国大赛", "试炼赛", "Tasks", "Log"):
+            self.assertIn(word, text)
+
+    def test_due_until_marked_seen(self):
+        state = {}
+        self.assertTrue(welcome.welcome_due(state))
+        welcome.mark_welcome_done(state)
+        self.assertFalse(welcome.welcome_due(state))
+        self.assertTrue(state["seen"])
+
+    def test_already_seen_skips(self):
+        self.assertFalse(welcome.welcome_due({"seen": True}))
+
+    def test_about_entry_ignores_window_without_about_tab(self):
+        welcome.add_about_entry(object(), lambda: None)  # 不应抛异常
+
+
+if __name__ == '__main__':
+    unittest.main()
