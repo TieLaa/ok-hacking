@@ -112,7 +112,11 @@ def name_matches_loose(want, name, max_diff=1):
     只用于**商品/卡片名**这种短词：编辑距离 ≤ 1 且长度 ≥ 3 才算命中，
     避免「意识」和「意织」这种短词误配。
     """
-    a, b = norm_name(want), norm_name(name)
+    # 2026-12-26 实拍：丰收补货残名「运拉秘籍」→ 详情标题「运控秘籍+」——
+    # 1 字 OCR 错 + 末尾 +/++ 丢了同时出现，只差 1 字容错会被算成 2 处差异。
+    # 比较前去掉末尾 +/＋（层级后缀由详情标题回填规范名）。
+    a = norm_name(want).rstrip("+＋ ")
+    b = norm_name(name).rstrip("+＋ ")
     if not a or not b:
         return False
     if a in b or b in a:
