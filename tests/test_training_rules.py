@@ -805,6 +805,22 @@ class GachaRules(unittest.TestCase):
             task = FakeTask(texts)
             self.assertTrue(task.street_page(texts), title)
 
+    def test_street_page_accepts_extra_gacha_banner(self):
+        """2026-12-28：额外扭蛋页页头是「带来额外的扭蛋收益！」，漏认会被兜底乱买。"""
+        for title in ("带来额外的扭蛋收益！", "请选1个扭蛋", "个扭蛋"):
+            texts = gacha_texts(
+                [("弹跳增加+++", "主力弹跳+100+57，队友属性巨幅提升"),
+                 ("精力恢复", "立刻恢复40精力，之后每天恢复10点，持续4天"),
+                 ("弹跳增加+", "主力弹跳+48，队友属性大幅提升")],
+                stamina="130/130", money="552", price=["120", "60", "80"])
+            texts[0] = box(760, 80, title, 400, 70)
+            task = FakeTask(texts, qualities=["彩", "蓝", "紫"])
+            self.assertTrue(task.street_page(texts), title)
+            cards = task.read_gacha_cards(texts)
+            self.assertEqual([(c["quality"], c["price"]) for c in cards],
+                             [("彩", 120), ("蓝", 60), ("紫", 80)], title)
+            self.assertTrue(task.handle_street(texts), title)
+
     def test_mate_card_beats_stamina_recovery(self):
         """2026-11-03 10:11 实跑：三张卡全带「增强款」，买错了中间那张恢复卡。
 
