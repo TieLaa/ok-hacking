@@ -48,6 +48,8 @@ from src.tasks.training.constants import (LATE_SHOP_FROM_WEEK,
                                           SHOP_SEASON_WEEKS,
                                           SHOP_STAMINA_ITEMS,
                                           SHOP_STAMINA_UNKNOWN_ASSUME,
+                                          SHOP_TRADE_ATTRIBUTE,
+                                          SHOP_TRADE_STAMINA_MAX_FLOOR,
                                           STAMINA_RECOVER_GAP_MIN)
 from src.tasks.training.strategy import styles
 from typing import NamedTuple
@@ -135,6 +137,10 @@ class ShopPlace:
         ("训练等级", "textbook"),         # 投射训练等级+1
         ("器材熟练度", "equipment_boost"),  # 全部器材熟练度+10
         ("器材暴击训练收益", "equipment_boost"),
+        # 2026-12-28：苦荞茶「本局精力上限-10，随机一个属性+100」是换上限的
+        # 负收益商品，必须排在「精力上限」之前归属性，不能当 stamina_max。
+        ("精力上限-", "attribute"),
+        ("精力上限－", "attribute"),
         ("精力上限", "stamina_max"),
         ("精力+", "stamina"),
         ("全属性", "attribute"),
@@ -328,6 +334,28 @@ class ShopPlace:
                         f"（{stamina}/{stamina_max}）")
             return None
         return None
+
+    # ---------- 换精力上限的商品（苦荞茶，2026-12-28） ----------
+
+    @staticmethod
+    def is_trade_item(name):
+        """名字命中「换精力上限」名单（`constants.SHOP_TRADE_ATTRIBUTE`）。"""
+        return any(w in (name or "") for w in SHOP_TRADE_ATTRIBUTE)
+
+    def shop_trade_gate(self, name, stamina_max, week):
+        """换精力上限的属性商品：上限 >130 或第 7 周起才买，否则负收益。
+
+        2026-12-28 用户口径：苦荞茶「本局精力上限-10」负收益明显，必须特别限制。
+        上限/周数读不到都按保守拒；买后上限降 10，同一局自然不会再买。
+        """
+        if not self.is_trade_item(name):
+            return None
+        if stamina_max is not None and stamina_max > SHOP_TRADE_STAMINA_MAX_FLOOR:
+            return None
+        if week is not None and week >= LATE_SHOP_FROM_WEEK:
+            return None
+        return (f"换精力上限（上限 {stamina_max if stamina_max is not None else '?'}"
+                f" 需 >{SHOP_TRADE_STAMINA_MAX_FLOOR} 或第 {LATE_SHOP_FROM_WEEK} 周起）")
 
     # ---------- 商品表 / 流派优先级 ----------
 
@@ -632,6 +660,20 @@ class ShopPlace:
         if policy == "不买":
             return None, "策略是只逛不买"
 
+        # 2026-12-28 用户口径：换精力上限的商品（苦荞茶）负收益明显，
+        # 只有精力上限 >130（有余量）或第 7 周起才买；读不到按保守拒。
+        trade_rejected, trade_kept = [], []
+        for i in items:
+            why = self.shop_trade_gate(i["name"], stamina_max, week)
+            if why:
+                i["reject"] = why
+                trade_rejected.append("%s（%s）" % (i["name"], why))
+            else:
+                trade_kept.append(i)
+        if trade_rejected and not trade_kept:
+            return None, "换精力上限商品现在不划算，关店：" + "、".join(trade_rejected)
+        items = trade_kept
+
         # 现金类：必拿。价格以**表里登记的售价**为准（OCR 把 0 元读成 200
         # 也照拿）；表里没有的才看 OCR 价格。
         cash = [i for i in items if self.item_category(i) == "cash"]
@@ -672,9 +714,12 @@ class ShopPlace:
                     or i.get("detail_category") == "attribute"
                     or self.shop_known(i["name"])]
             else:
+                # 换精力上限的商品（苦荞茶）第 7 周起全流派可买，
+                # 是否真买由 `shop_trade_gate` 再判（2026-12-28 用户口径）。
                 items = [i for i in items
                          if i["price"] == 0
-                         or self.item_category(i) != "attribute"]
+                         or self.item_category(i) != "attribute"
+                         or self.is_trade_item(i["name"])]
         # 2026-11-17 用户口径：第 7 周**周六起**不再留 120 —— 最后一次出行就在周六，
         # 留着也买不到下一张「笔记继承/球员位置」，反而挡住当天的金/彩卡。
         late_no_reserve = week == SHOP_SEASON_WEEKS and day in ("六", "日")
@@ -719,12 +764,14 @@ class ShopPlace:
                          or self.item_category(i) in ("stamina",
                                                       "stamina_max",
                                                       "equipment_boost")
-                         or self._is_style_exclusive(i["name"])]
+                         or self._is_style_exclusive(i["name"])
+                         or self.is_trade_item(i["name"])]
             else:
                 items = [i for i in items
                          if i["price"] == 0
                          or self.item_category(i) in ("stamina",
-                                                      "stamina_max")]
+                                                      "stamina_max")
+                         or self.is_trade_item(i["name"])]
             if not items:
                 return None, "最后一天前只买现金/精力/训练专属，关店"
 

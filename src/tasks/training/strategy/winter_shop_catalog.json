@@ -347,6 +347,31 @@
       "note": "随机一个属性+30~80；基础价值 50（图鉴定价，非效果点数）",
       "slot": 3,
       "review": "confirmed"
+    },
+    {
+      "name": "苦荞茶",
+      "source": "shop",
+      "season": "winter",
+      "category": "attribute",
+      "layer": "color",
+      "styles": [],
+      "exclusive": false,
+      "rank": 0,
+      "attr_kind": "random",
+      "attr_target": "",
+      "late": false,
+      "target_rank": 0,
+      "config_gate": "",
+      "money": false,
+      "free": false,
+      "week_min": 0,
+      "base_value": 100,
+      "origin": "observed",
+      "inferred_from": "商店实拍详情：本局精力上限-10，随机一个属性+100（+43 为额外收益）",
+      "confidence": "high",
+      "note": "本局精力上限-10，随机一个属性+100（+43 额外）；负收益商品，仅精力上限>130 或第 7 周起购买",
+      "slot": 3,
+      "review": "confirmed"
     }
   ]
 }

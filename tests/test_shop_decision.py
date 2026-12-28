@@ -386,6 +386,49 @@ class ShopDecisionBaseline(unittest.TestCase):
         self.assertIsNone(self.pick(
             [item("烤甘薯", 60)], money=500, week=7, day="三", style="商店流"))
 
+    def test_parse_detail_stamina_max_minus_goes_attribute(self):
+        """2026-12-28：苦荞茶「本局精力上限-10」必须归属性，不能当 stamina_max 最高档。"""
+        place = ShopPlace()
+        self.assertEqual(
+            place.parse_shop_detail("本局精力上限-10，随机一个属性+100+43"),
+            "attribute")
+        self.assertEqual(
+            place.parse_shop_detail("本局精力上限－10，随机一个属性+100"),
+            "attribute")
+        self.assertEqual(place.parse_shop_detail("本局精力上限+10"), "stamina_max")
+
+    def test_trade_stamina_max_item_gated(self):
+        """2026-12-28 用户口径：苦荞茶换精力上限（-10），只有上限 >130 或第 7 周起才买。"""
+        from src.tasks.training import codex
+        from src.tasks.training.constants import (SHOP_TRADE_ATTRIBUTE,
+                                                  SHOP_TRADE_STAMINA_MAX_FLOOR)
+        self.assertEqual(SHOP_TRADE_ATTRIBUTE, ("苦荞茶",))
+        self.assertEqual(SHOP_TRADE_STAMINA_MAX_FLOOR, 130)
+        entry = codex.lookup("苦荞茶")
+        self.assertIsNotNone(entry)
+        self.assertEqual(entry.get("category"), "attribute")
+        self.assertEqual(entry.get("attr_kind"), "random")
+        tea = item("苦荞茶", 100)
+        # 上限正好 130（没有余量）第 5 周：负收益，拒买
+        self.assertIsNone(self.pick(
+            [tea], week=5, style="商店流", stamina=47, stamina_max=130))
+        # 上限 140 有余量：第 5 周也买（所有流派同一口径）
+        for style in ("商店流", "扭蛋流", "训练流"):
+            self.assertEqual(self.pick(
+                [tea], week=5, style=style, stamina=47, stamina_max=140),
+                "苦荞茶", style)
+        # 第 7 周起上限 130 也买，周中不用等周日
+        for style in ("商店流", "扭蛋流", "训练流"):
+            self.assertEqual(self.pick(
+                [tea], week=7, day="三", style=style,
+                stamina=47, stamina_max=130), "苦荞茶", style)
+        # 上限 / 周数读不到 → 保守拒
+        self.assertIsNone(self.pick([tea], week=5, style="商店流"))
+        # 同屏有其他商品时只丢苦荞茶，别的照买
+        self.assertEqual(self.pick(
+            [tea, item("投射秘籍", 60)], week=5, style="商店流",
+            stamina=47, stamina_max=130), "投射秘籍")
+
     # ---------- 最后一周 / 最后一场 ----------
     def test_final_week_no_milk(self):
         self.assertIsNone(self.pick([item("特训牛奶", 50)], week=7, day="三"))
