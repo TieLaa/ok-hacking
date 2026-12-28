@@ -7,6 +7,17 @@ here, it falls back to that version's commit messages.
 Format: `## <version>` starts a version, `- ` starts one change. The About page
 lists the entries of **every** version between the installed one and the target.
 
+## v0.3.17
+
+- Winter outing adds building-material pre-selection: when warm enough (cold/warm) the current style's building is chosen first; when too cold, a building that can be upgraded now is chosen first, and a wrong card is corrected automatically.
+- Semi-automatic preparation now waits 1 second after all slots are filled before tapping Next, leaving time to change selections; automatic mode and MCP are unaffected.
+- The two bottom-right main-screen buttons now use precise position detection, so shop panels and the winter outing home no longer get mistaken for the rest-room transition.
+- Fixed MuMu emulator start failing with Capture failed; the first launch now shows a usage guide, reopenable from About.
+- Fixed the winter subject page recording the previous subject's data when the first tag tap is swallowed by the game.
+- Fixed detail-title verification failing when a shop item name fragment lacks the "+" suffix; added 拉丝昆布汁 to the codex.
+- Fixed the captain page misreading 洺瑶 as 洛瑶 and failing to find the captain.
+- Upgraded ok-script to 3.0.35 for more stable capture and runtime.
+
 ## v0.3.16
 
 - 白神特制饮料 now uses its actual 65-point stamina recovery after the character bonus; the shop adds 烤甘薯 (raises this run's stamina cap by 10), prioritized over style-exclusive attribute items.
