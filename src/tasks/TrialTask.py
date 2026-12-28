@@ -20,7 +20,7 @@ import re
 
 from src.tasks.BaseGirlsTask import BaseGirlsTask
 from src.tasks.training.handlers.match import MATCH_HANDLERS, MatchHandlers
-from src.tasks.training.pages import is_page
+from src.tasks.training.pages import is_page, skip_transition_waiting, win_banner_skip
 from src.tasks.training.parsers import TrainingParsersMixin
 from src.tasks.training.scoring import TrainingScoringMixin
 from src.tasks.training.systemui import SystemUIHandlers
@@ -174,6 +174,11 @@ class TrialTask(MatchHandlers, TrainingParsersMixin, TrainingScoringMixin,
                 self.sleep(0.5)
                 continue
 
+            # 跳过比赛后的赛前残影：整拍让路等干净横幅，不计入重复点击限流。
+            if skip_transition_waiting(self, texts):
+                self.sleep(0.5)
+                continue
+
             sig = self._screen_sig(texts)
             if self._is_muted(sig):
                 self.sleep(0.5)
@@ -181,7 +186,8 @@ class TrialTask(MatchHandlers, TrainingParsersMixin, TrainingScoringMixin,
 
             acted = False
             auto_pick = self.config.get("比赛内自动选技能和事件", True)
-            in_match = self._in_match or self._has_match_hud(texts)
+            in_match = ((self._in_match or self._has_match_hud(texts))
+                        and win_banner_skip(self, texts) is None)
             for handler in self.HANDLERS:
                 if (not auto_pick
                         and handler in (MatchHandlers.handle_skill_select,

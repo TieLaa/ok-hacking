@@ -31,6 +31,8 @@
 剩下认不出的是过渡态（悬停浮层、剧情开场），本来就没有稳定的页面身份。
 """
 
+import time
+
 from src.tasks.ui import Defs, labels
 
 # 页面 ID → 优先级（数字越小越先；和 HANDLERS 的顺序保持同一口径）
@@ -543,6 +545,62 @@ def settlement_reward(task, texts):
             and bottom_advance_button(task) is not None)
 
 
+def _bottom_right_skip(task, texts):
+    """右下角的整词「跳过」（cx≥0.7、cy≥0.78，实测胜利横幅跳过中心约 0.83, 0.89）。
+
+    右上剧情「跳过」（cy≈0.13）和结算中部偏右的「跳过」（cx≈0.63）都不算。
+    """
+    for t in texts:
+        if t.name.strip() != "跳过":
+            continue
+        cx = (t.x + t.width / 2) / max(task.width, 1)
+        cy = (t.y + t.height / 2) / max(task.height, 1)
+        if cx >= 0.7 and cy >= 0.78:
+            return t
+    return None
+
+
+def win_banner_skip(task, texts):
+    """干净胜利横幅上的右下「跳过」按钮（没有赛前准备标题/赛前按钮残影）。
+
+    为什么排除赛前残影：横幅「跳过」（1600x900 中心约 1331,803）正好叠在赛前页
+    「开始比赛」按钮（中心约 1378,805）上方；背景赛前按钮还没退干净时点下去，
+    点到的是「开始比赛」。干净横幅才直接点，残影交给 `skip_transition_waiting` 等。
+    """
+    skip = _bottom_right_skip(task, texts)
+    if skip is None:
+        return None
+    if task.match_text(texts, "赛前准备") is not None:
+        return None
+    if task.match_text(texts, labels.BUTTONS["skip_match"] + ("前往比赛",)) is not None:
+        return None
+    return skip
+
+
+def skip_transition_waiting(task, texts):
+    """点过「跳过比赛」后的确认窗内，画面仍是带赛前标题的残影 → 各 handler 让路等待。
+
+    实测（2026-12-28 全量日志）：跳过成功后赛前残影最晚约 3.16s 退净，窗内纯横幅
+    一出来（win_banner_skip 非空）立即放行去点，不等窗口结束；真跳不过的局一直停在
+    原赛前页（有「赛前准备」），窗口到期后照常降级开赛。
+    「支援效果选择」面板、只有「跳过比赛/开始比赛」的中间页、胜利预测「确认」页
+    都不是残影，不拦。
+    """
+    requested_at = getattr(task, "_skip_requested_at", 0.0)
+    if not requested_at:
+        return False
+    seconds = getattr(task, "SKIP_CONFIRM_SECONDS", 3.5)
+    if time.monotonic() - requested_at >= seconds:
+        return False
+    if win_banner_skip(task, texts) is not None:
+        return False
+    if task.match_text(texts, "赛前准备") is None:
+        return False
+    return task.match_text(
+        texts, labels.BUTTONS["skip_match"] + ("前往比赛",) + labels.BUTTONS["start_match"]
+    ) is not None
+
+
 def _is_match_result(task, texts):
     """比赛结算页：比分大字 + 统计表头 + 奖励弹层。
 
@@ -564,6 +622,10 @@ def _is_match_result(task, texts):
     「失败」不能用：训练科目页的「失败率 27%」含「失败」
     （docs/shots/2026-10-26-subject-crit.png 就是这样被抢走的）。
     """
+    if skip_transition_waiting(task, texts):
+        return False
+    if win_banner_skip(task, texts) is not None:
+        return True
     if task.match_text(texts, "失败率") is not None:
         return False
     # 赛前准备（含胜利预测确认页）不是比赛结算页，「胜利」大字会误命中。
@@ -605,7 +667,10 @@ def _is_prepare(task, texts):
 
     两个词同时出现才算 —— 单看「跳过比赛」会撞活动赛赛程页。
     「赛前准备 + 胜利 + 确认」（跳过比赛后的战力预测页）也归这一页。
+    跳过确认窗内的赛前残影和干净胜利横幅都不算赛前页。
     """
+    if skip_transition_waiting(task, texts) or win_banner_skip(task, texts) is not None:
+        return False
     if task.match_text(texts, "赛前准备") is None:
         return False
     if task.match_text(texts, ("跳过比赛", "前往比赛")) is not None:

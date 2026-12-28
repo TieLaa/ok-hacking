@@ -9111,6 +9111,310 @@ class PrepareVictoryConfirm(unittest.TestCase):
         self.assertEqual(task.actions[-1][1], "确认")
 
 
+class TrialSkipTransition(unittest.TestCase):
+    """2026-12-28 试炼赛刷第三章第6关：跳过比赛后的转场残影与胜利横幅。
+
+    现场（logs/ok-script.log 10:37:30 / 10:46:07 / 10:48:55）：
+    1. 点「跳过比赛」成功后，黑场转场中（约 1.2~3.0s）会透出赛前准备背景残影
+       （赛前准备 + 跳过比赛 + 开始比赛，常带 NBA / 胜利S，有时已透出右下「跳过」）。
+    2. 残影里 handle_match_start 见 _skip_tries=1 误点背景「开始比赛」，置上
+       _match_intro_at；随后纯「胜利 + 跳过」横幅出来，handle_in_match 排在
+       handle_match_result 前面，每拍点左下角 ▶▶ 卡 90 秒，星数页也被抢点。
+    3. 横幅「跳过」（1600x900 中心 1331,803）与赛前页「开始比赛」（中心 1378,805）
+       位置重叠：背景残影还没退干净时不能提前点右下「跳过」，必须等干净横幅。
+    4. 真跳不过（未通关支援未配 / 人数未满）从未离开赛前页，一直停在原页，
+       确认窗过后仍须正常降级点「开始比赛」。
+    """
+
+    # 坐标按现场 1600x900 OCR 等比 ×1.2 到 1920x1080（FakeTask 画布）
+    PURE_BANNER = [
+        box(198, 120, "1", 24, 40),
+        box(810, 278, "胜利", 824, 551),
+        box(1547, 936, "跳过", 101, 55),
+    ]
+    GHOST_WITH_SKIP = [
+        box(162, 46, "赛前准备", 173, 60),
+        box(173, 120, "挑战情况口", 171, 38),
+        box(887, 301, "胜利S", 148, 89),
+        box(1063, 403, "SS", 44, 44),
+        box(910, 620, "VS", 101, 82),
+        box(1093, 938, "跳过比赛", 187, 55),
+        box(1547, 936, "跳过", 101, 55),
+    ]
+    GHOST_NO_SKIP = [
+        box(162, 46, "赛前准备", 173, 60),
+        box(173, 120, "挑战情况", 171, 38),
+        box(700, 160, "NBA", 120, 50),
+        box(92, 318, "首发", 115, 65),
+        box(593, 319, "48281", 156, 61),
+        box(887, 403, "VS", 101, 82),
+        box(263, 414, "控卫", 40, 23),
+        box(1093, 938, "跳过比赛", 187, 55),
+        box(1562, 938, "开始比赛", 180, 56),
+    ]
+    FULL_PREP = [
+        box(162, 46, "赛前准备", 173, 60),
+        box(173, 120, "挑战情况", 171, 38),
+        box(92, 318, "首发", 115, 65),
+        box(90, 566, "二队", 115, 66),
+        box(910, 620, "VS", 101, 82),
+        box(146, 947, "清空", 91, 49),
+        box(1093, 938, "跳过比赛", 187, 55),
+        box(1562, 938, "开始比赛", 180, 56),
+    ] + [box(200 + i * 120, 414, name, 40, 23)
+         for i, name in enumerate(("控卫", "分卫", "小前", "大前", "中锋",
+                                   "控卫", "分卫", "小前", "大前", "中锋"))]
+    BLOCKED_PREP = FULL_PREP + [
+        box(600, 510, "请配置完成所有队伍的支援效果！", 578, 30)]
+    SUPPORT_PANEL = [
+        box(200, 40, "支援效果选择", 200, 50),
+        box(100, 200, "弱化增强", 120, 40),
+        box(100, 300, "每支队伍必须各配置1个支援效果", 380, 32),
+        box(1335, 781, "确认", 85, 51),
+        box(1093, 938, "跳过比赛", 187, 55),
+        box(1562, 938, "开始比赛", 180, 56),
+    ]
+
+    @staticmethod
+    def _fake(texts):
+        task = FakeTask(list(texts))
+        task.sleep = lambda *a, **k: None
+        task.blind_fallback = lambda *a, **k: None
+        task.ensure_speed = lambda *a, **k: False
+        return task
+
+    def test_pure_banner_not_eaten_by_in_match(self):
+        """纯胜利横幅 + 残留 _match_intro_at：handle_in_match 让路，结算 handler 点跳过。"""
+        from src.tasks.training.handlers.match import MatchHandlers
+
+        task = self._fake(self.PURE_BANNER)
+        task._match_intro_at = time.monotonic()
+        self.assertFalse(task.handle_in_match(task._texts))
+        self.assertEqual(task.actions, [])
+        self.assertEqual(task._match_intro_at, 0.0)
+        self.assertFalse(task.handle_match_intro(task._texts))
+        self.assertTrue(task.handle_match_result(task._texts))
+        self.assertEqual(task.actions, [("click_box", "跳过", 1597, 963)])
+        self.assertEqual(task._match_intro_at, 0.0)
+
+        # 顺序表扫描时第一个认领的必须是 handle_match_result（TrainingTask 顺序）
+        from src.tasks.TrainingTask import TrainingTask
+        task2 = self._fake(self.PURE_BANNER)
+        task2._match_intro_at = time.monotonic()
+        hit = None
+        for handler in TrainingTask.HANDLERS:
+            if handler in (MatchHandlers.handle_skill_select,
+                           MatchHandlers.handle_event_choice):
+                continue
+            if handler(task2, task2._texts):
+                hit = handler.__name__
+                break
+        self.assertEqual(hit, "handle_match_result")
+        self.assertEqual(task2.actions, [("click_box", "跳过", 1597, 963)])
+
+    def test_ghost_with_skip_waits_and_clicks_nothing(self):
+        """残影里已透出右下「跳过」，但赛前按钮还在：所有 handler 零点击、安静等干净横幅。"""
+        from src.tasks.training.pages import is_page
+
+        task = self._fake(self.GHOST_WITH_SKIP)
+        task._skip_tries = 1
+        task._skip_requested_at = time.monotonic()
+        task._match_intro_at = time.monotonic()
+        self.assertFalse(is_page(task, task._texts, "prepare"))
+        for fn in (task.handle_in_match, task.handle_match_intro,
+                   task.handle_prepare, task.handle_match_start,
+                   task.handle_match_result, task.handle_event_choice):
+            self.assertFalse(fn(task._texts), f"{fn.__name__} 不该在残影帧认领")
+        self.assertEqual(task.actions, [])
+
+    def test_ghost_without_skip_not_started_during_confirm(self):
+        """跳过确认窗内，转场残影里的「开始比赛」不是真跳不过，不能点。"""
+        task = self._fake(self.GHOST_NO_SKIP)
+        task._skip_tries = 1
+        task._skip_requested_at = time.monotonic()
+        self.assertFalse(task.handle_prepare(task._texts))
+        self.assertFalse(task.handle_match_start(task._texts))
+        self.assertEqual(task.actions, [])
+
+    def test_confirm_window_prepare_no_repeat_skip_when_flag_reset(self):
+        """确认窗内即使 _skip_tries 被其它过场 handler 清回 0，也不重复点残影「跳过比赛」。"""
+        texts = [box(162, 46, "赛前准备", 173, 60),
+                 box(1093, 938, "跳过比赛", 187, 55)]
+        task = self._fake(texts)
+        task._skip_tries = 0
+        task._skip_requested_at = time.monotonic()
+        self.assertFalse(task.handle_prepare(task._texts))
+        self.assertEqual(task.actions, [])
+
+    def test_real_skip_blocked_falls_back_to_start_after_window(self):
+        """真跳不过一直停在赛前页：确认窗内不乱点，确认窗过后正常降级点开始比赛。"""
+        task = self._fake(self.BLOCKED_PREP)
+        task._skip_tries = 1
+        task._skip_requested_at = time.monotonic()
+        self.assertFalse(task.handle_match_start(task._texts))
+        self.assertEqual(task.actions, [])
+
+        task._skip_requested_at = (time.monotonic()
+                                   - task.SKIP_CONFIRM_SECONDS - 0.5)
+        self.assertTrue(task.handle_match_start(task._texts))
+        self.assertEqual(task.actions[-1][1], "开始比赛")
+        self.assertEqual(task._skip_requested_at, 0.0)
+
+    def test_support_panel_not_blocked_by_confirm_window(self):
+        """「支援效果选择」面板是降级开赛中间页，点开始比赛不被确认窗拦。"""
+        task = self._fake(self.SUPPORT_PANEL)
+        task._skip_tries = 1
+        task._skip_requested_at = time.monotonic()
+        self.assertTrue(task.handle_match_start(task._texts))
+        self.assertEqual(task.actions[-1][1], "开始比赛")
+
+    def test_intro_at_cleared_on_legacy_result_and_star_full(self):
+        """点掉胜利横幅跳过、星数页满星继续时，都要清掉上一局 _match_intro_at。"""
+        task = self._fake(VictorySkipAnimation.TEXTS)
+        task._match_intro_at = time.monotonic()
+        self.assertTrue(task.handle_match_result(task._texts))
+        self.assertEqual(task._match_intro_at, 0.0)
+
+        star = self._fake(EventStarPage.TEXTS)
+        star.match_stars = lambda: (5, 0)
+        star._match_intro_at = time.monotonic()
+        self.assertTrue(star.handle_match_star_result(star._texts))
+        self.assertEqual(star.actions[-1][1], "继续")
+        self.assertEqual(star._match_intro_at, 0.0)
+
+    def test_top_right_story_skip_is_not_win_banner(self):
+        """右上角剧情「跳过」（cy≈0.13）不算胜利横幅跳过。"""
+        from src.tasks.training.pages import win_banner_skip
+
+        texts = [box(1560, 115, "跳过", 100, 44),
+                 box(400, 300, "比赛胜利后触发剧情台词", 300, 40)]
+        task = self._fake(texts)
+        self.assertIsNone(win_banner_skip(task, task._texts))
+
+    def test_clean_banner_not_delayed_by_skip_confirm_window(self):
+        """跳过确认窗内出现干净胜利横幅（无赛前残影）：立即点跳过，不等窗口结束。"""
+        from src.tasks.training.pages import skip_transition_waiting
+
+        task = self._fake(self.PURE_BANNER)
+        task._skip_tries = 1
+        task._skip_requested_at = time.monotonic()
+        self.assertFalse(skip_transition_waiting(task, task._texts))
+        self.assertTrue(task.handle_match_result(task._texts))
+        self.assertEqual(task.actions, [("click_box", "跳过", 1597, 963)])
+        self.assertEqual(task._skip_requested_at, 0.0)
+
+        ghost = self._fake(self.GHOST_NO_SKIP)
+        ghost._skip_requested_at = time.monotonic()
+        self.assertTrue(skip_transition_waiting(ghost, ghost._texts))
+
+    def test_trial_run_end_to_end_transition(self):
+        """用 TrialTask.run 真循环跑现场序列：点一次跳过 → 两类残影 → 纯横幅 → 星数页。"""
+        from src.tasks.TrialTask import TrialTask
+        from tools.check_handlers import _FakeExecutor
+
+        star_page = list(EventStarPage.TEXTS)
+
+        class ScriptedTrial(TrialTask):
+            width = 1920
+            height = 1080
+
+            def __init__(self, script):
+                self._executor = _FakeExecutor(
+                    np.zeros((1080, 1920, 3), dtype=np.uint8))
+                self.config = {
+                    "比赛日处理": "自动（先跳过，跳不了就进比赛加速）",
+                    "比赛内自动选技能和事件": True,
+                    "空闲等待(秒)": 0,
+                }
+                self.name = "试炼赛"
+                self.info = {}
+                self.actions = []
+                self.logs = []
+                self.script = [list(frame) for frame in script]
+                self._run_enabled = True
+                self.init_match_state()
+                self._in_match = False
+                self._repeat_sig = None
+                self._repeat_count = 0
+                self._mute_sig = None
+                self._mute_ticks = 0
+                self._steps = 0
+                self._page_id = None
+                self._result_wait_since = 0.0
+                self._tap_count = 0
+                self._max_steps = len(self.script)
+                self._tap_sig = None
+                self._tap_step = -99
+
+            @property
+            def enabled(self):
+                return self._run_enabled
+
+            @enabled.setter
+            def enabled(self, value):
+                self._run_enabled = value
+
+            def begin_attempt(self):
+                pass
+
+            def apply_user_idle_wait(self, *a, **k):
+                pass
+
+            def is_lobby_subpage(self, *a, **k):
+                return False
+
+            def is_loading(self, *a, **k):
+                return False
+
+            def ensure_speed(self, *a, **k):
+                return False
+
+            def match_stars(self, frame=None):
+                return (4, 1)
+
+            def sleep(self, *a, **k):
+                pass
+
+            def dump_debug_once(self, *a, **k):
+                pass
+
+            def dump_debug(self, *a, **k):
+                pass
+
+            def click_box(self, b, **kwargs):
+                self.actions.append(
+                    ("click_box", b.name.strip(),
+                     int(b.x + b.width / 2), int(b.y + b.height / 2)))
+
+            def click(self, x=-1, y=-1, **kwargs):
+                self.actions.append(("click", int(x), int(y)))
+
+            def log_info(self, msg, **kwargs):
+                self.logs.append(str(msg))
+
+            log_debug = log_info
+            log_warning = log_info
+            log_error = log_info
+
+            def _ocr_region(self, *a, **k):
+                if len(self.script) > 1:
+                    return list(self.script.pop(0))
+                return list(self.script[0])
+
+        task = ScriptedTrial([
+            self.FULL_PREP, self.GHOST_NO_SKIP, self.GHOST_WITH_SKIP,
+            self.PURE_BANNER, star_page,
+        ])
+        result = task.run()
+        self.assertEqual(result["stopped"], "max_steps")
+        self.assertEqual(task.actions, [
+            ("click_box", "跳过比赛", 1186, 965),
+            ("click_box", "跳过", 1597, 963),
+            ("click_box", "重新挑战", 771, 715),
+        ], f"实际动作流水：{task.actions}；日志：{task.logs[-8:]}")
+        self.assertEqual(task._match_intro_at, 0.0)
+
+
 class NationalCupTapCounter(unittest.TestCase):
     """2026-12-15 全国大赛实跑：每局 MVP 页的「点击屏幕继续」第 4 次触发停任务。
 

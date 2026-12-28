@@ -29,6 +29,11 @@ def new_match_flags():
 
 class MatchHandlers:
 
+    # 点「跳过比赛」后的确认窗（秒）：窗内赛前页/赛前按钮残影一律不点，等干净横幅。
+    # 实测跳过成功后赛前残影最晚约 3.16s 退净，纯横幅一出立即点（不等窗）；
+    # 真跳不过一直停在原赛前页，窗口到期后照常降级点「开始比赛」。
+    SKIP_CONFIRM_SECONDS = 3.5
+
     # --- 左下角 ▶▶ 快进按钮的像素判据（见 Defs.MATCH_FF_ROI）---
     # 标定：历史 4895 帧（docs/shots + logs/unknown）只有 18 帧过，
     # 全是「准备跳球 / 对位 / 比赛内二选一」这些比赛画面，无一误判（2026-10-31）。
@@ -112,6 +117,10 @@ class MatchHandlers:
         2026-10-31：左下角要是有 ▶▶（VS/开场页 OCR 有时会读成 VS），
         让给 handle_in_match 去点，别在这里干等 0.4 秒。
         """
+        if pages.win_banner_skip(self, texts) is not None:
+            return False
+        if pages.skip_transition_waiting(self, texts):
+            return False
         if self.match_ff_visible():
             return False
         names = {t.name.strip() for t in texts}
@@ -135,6 +144,11 @@ class MatchHandlers:
         （跳过比赛后游戏自己进场、用户手动点进场、外部战斗脚本接管），
         只靠时间戳会漏（2026-10-31 用户现场复现：整段开场没点）。
         """
+        if pages.win_banner_skip(self, texts) is not None:
+            self._match_intro_at = 0.0
+            return False
+        if pages.skip_transition_waiting(self, texts):
+            return False
         hud = self.texts_in_region(texts, "match_hud")
         intro = bool(self._match_intro_at) and time.monotonic() - self._match_intro_at < 90
         ff = self.match_ff_visible()
@@ -176,16 +190,31 @@ class MatchHandlers:
         RESULT_TITLE_RE 认成结算页，然后掉进兜底 —— 点不动。
         所以「继续匹配」必须在这条兜底之前认领，且优先级最高。
         """
+        # 跳过确认窗内的赛前残影统一让路等干净横幅。
+        if pages.skip_transition_waiting(self, texts):
+            return False
         # 活动赛：只有一个可靠的推进按钮。放在最前，别让任何其它判据抢先。
         resume = self.exact_text(texts, labels.BUTTONS["continue_match"])
         if resume is not None:
             self.click_box(resume, after_sleep=1.2)
             self.log_info("活动赛：继续匹配")
             self._match_intro_at = 0.0          # 上一局的开场窗口作废
+            self._skip_requested_at = 0.0
             return True
         # 「赛前准备」胜利预测页（跳过比赛后两队战力对比 + 确认）：不是结算页，交给 handle_prepare。
         if pages.is_page(self, texts, "prepare"):
             return False
+        # 干净胜利横幅（右下角「跳过」，无赛前残影）：RESULT_TITLE_RE 可能被「胜利S」漏掉，
+        # 且 must 点横幅的「跳过」框本身（不能点右下角重叠位置以外的坐标）。
+        banner_skip = pages.win_banner_skip(self, texts)
+        if banner_skip is not None:
+            self._skip_tries = 0
+            self._skip_requested_at = 0.0
+            self._match_intro_at = 0.0
+            self._result_wait_since = 0.0
+            self.click_box(banner_skip, after_sleep=0.6)
+            self.log_info("结算：跳过胜利动画")
+            return True
         # 排除「关卡列表页」（关卡加成 + 奖励预览）。
         # 2026-11-14 改名：签名表里这一条原来叫 `match_result`，
         # 和 `pages.py` 的 `match_result`（比赛结算页）同名不同义 ——
@@ -216,6 +245,8 @@ class MatchHandlers:
         if self.match_text(texts, (labels.RESULT_TITLE_RE,)) is None:
             return False
         self._skip_tries = 0                # 下一场赛前准备重新尝试跳过
+        self._skip_requested_at = 0.0
+        self._match_intro_at = 0.0          # 结算已出，上一局开场快进窗口作废
         # 2026-12-07 新页面：整屏「胜利」大字 + 右下角「跳过」。
         # 点屏幕中央不会推进（中央是胜利动画），必须点「跳过」。
         skip = self.exact_text(texts, ("跳过",))
@@ -368,10 +399,11 @@ class MatchHandlers:
             self.log_warning(f"闯关星数页：只识别到 {gold + gray} 颗星，先不动")
             return False
         self._skip_tries = 0                     # 下一场赛前准备重新尝试跳过
+        self._skip_requested_at = 0.0
+        self._match_intro_at = 0.0               # 上一局的开场窗口作废
         if gray:
             self.click_box(retry, after_sleep=1.0)
             self.log_info(f"闯关：{gold}/{gold + gray} 星，{gray} 颗灰星 → 重新挑战")
-            self._match_intro_at = 0.0          # 上一局的开场窗口作废
             return True
         self.click_box(cont, after_sleep=1.0)
         self.log_info(f"闯关：满星 {gold}/{gold} → 继续")
@@ -404,6 +436,7 @@ class MatchHandlers:
         self.log_info("活动赛：重新挑战")
         self._match_intro_at = 0.0          # 上一局的开场窗口作废
         self._skip_tries = 0                # 下一场赛前准备重新尝试跳过
+        self._skip_requested_at = 0.0
         return True
 
     def handle_match_start(self, texts):
@@ -414,6 +447,10 @@ class MatchHandlers:
         这页没有「跳过比赛 / 前往比赛」，handle_prepare 认不出来，
         快速比赛会一直等。不要加进 TrainingTask 的注册表。
         """
+        # 跳过确认窗内的赛前残影、以及干净胜利横幅（跳过与开始比赛位置重叠），都不点。
+        if (pages.skip_transition_waiting(self, texts)
+                or pages.win_banner_skip(self, texts) is not None):
+            return False
         # 同屏有「跳过比赛」时先让 handle_prepare 跳过一次；只有它已试过
         # （_skip_tries > 0）才允许这里开赛。
         if (self.match_text(texts, labels.BUTTONS["skip_match"]) is not None
@@ -423,6 +460,7 @@ class MatchHandlers:
         if start is None:
             return False
         self._match_intro_at = time.monotonic()
+        self._skip_requested_at = 0.0
         self.click_box(start, after_sleep=0.8)
         self.log_info("活动赛：开始比赛")
         self._skip_tries = 0                # 下一场赛前准备重新尝试跳过
@@ -431,6 +469,7 @@ class MatchHandlers:
     def init_match_state(self):
         """比赛相关的共享状态：养成任务和「快速比赛」模块都要初始化（两个任务共用）。"""
         self._skip_tries = 0
+        self._skip_requested_at = 0.0
         self._match_intro_at = 0.0
         # 倍速：week 变了就重来；stalls 是看门狗（点击没让状态变化几次就锁本周）
         self._speed_week = None
@@ -487,6 +526,10 @@ class MatchHandlers:
         先点「跳过比赛」，下一拍如果还在这一页，就改点「前往比赛」。
         「赛前准备 + 胜利 + 确认」是跳过比赛后的战力预测页，只点「确认」。
         """
+        # 跳过确认窗内的赛前残影、干净胜利横幅都不在这里处理。
+        if (pages.skip_transition_waiting(self, texts)
+                or pages.win_banner_skip(self, texts) is not None):
+            return False
         skip = self.match_text(texts, labels.BUTTONS["skip_match"])
         go = self.match_text(texts, "前往比赛")
         if skip is None and go is None:
@@ -494,6 +537,7 @@ class MatchHandlers:
             if confirm is None or self.match_text(texts, "赛前准备") is None:
                 return False
             self._skip_tries = 0
+            self._skip_requested_at = 0.0
             self.click_box(confirm, after_sleep=0.6)
             self.log_info("赛前准备：确认（胜利预测页）")
             return True
@@ -510,19 +554,20 @@ class MatchHandlers:
 
         if skip is not None and self._skip_tries == 0:
             self._skip_tries = 1
+            self._skip_requested_at = time.monotonic()
             self.click_box(skip, after_sleep=0.5)
             self.log_info("尝试跳过比赛")
             return True
 
         if go is not None:
             self._skip_tries = 0
+            self._skip_requested_at = 0.0
             # 从这一刻进入比赛开场：只有左下角 ▶▶，由 handle_in_match 点
             self._match_intro_at = time.monotonic()
             self.click_box(go, after_sleep=0.6)
             self.log_info("跳过不可用，进比赛（开场点 ▶▶ 加速）")
             return True
 
-        self.log_warning("赛前准备页：跳过和前往都没找到")
         return False
 
     def handle_training_score(self, texts):
@@ -1136,6 +1181,10 @@ class MatchHandlers:
         # handle_weekend 去点「划船」，点不动 → 接管 3 次后停任务
         # （logs/mcp/6250c6a6…/1113-131116_第2局_百目鬼剑/debug/1113-132147_noresp3s）。
         # 地名标签都很短，长台词不算。
+        # 跳过转场残影里的「胜利S / SS / VS」、干净胜利横幅都不是事件选项。
+        if (pages.skip_transition_waiting(self, texts)
+                or pages.win_banner_skip(self, texts) is not None):
+            return False
         place_words = ("在公园", "在餐厅", "在渔港食堂", "野餐", "散步", "划船",
                        "雪见便当", "雾湖泛舟", "后山鹿道",
                        "当服务员", "桌游", "食堂帮厨", "渔获搬运", "扭蛋",

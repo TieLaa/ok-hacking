@@ -378,6 +378,18 @@ class TrainingFlowMixin:
                 last_sig = sig
                 self._sig_changed_at = time.time()
 
+            # 跳过比赛后的赛前残影：比赛 handler 统一让路等干净横幅，
+            # 这里同步挂起未知页兜底与看门狗，不点残影上的标题/按钮。
+            if pages.skip_transition_waiting(self, texts):
+                self._unknown_key = None
+                self._unknown_count = 0
+                self._sig_after_click = None
+                self._no_change = 0
+                self._last_click_at = 0.0
+                self._sig_changed_at = time.time()
+                self.sleep(interval)
+                continue
+
             # 准备页等人：脚本不点击，两套「点了没反应」看门狗必须挂起，
             # 否则 3 秒后会把用户正在选的页面点走（2026-11-21）。
             if getattr(self, "_prep_wait", None) is not None:
@@ -551,6 +563,7 @@ class TrainingFlowMixin:
         self._winter_shop_scan_key = None   # 新版商店翻页扫描：按进店 key 只扫一次
         self._gacha_refresh_pending = False  # 扭蛋转运刷新：上一局刷过后是否还没重判
         self._arcade_wait_since = 0.0
+        self._skip_requested_at = 0.0
         self._no_change = 0
         self._sig_after_click = None
         self._stuck_rounds = 0

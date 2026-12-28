@@ -184,7 +184,9 @@ HANDLERS = (
 #
 # 值可以是常量，也可以是工厂函数（可变默认值必须用 lambda，否则所有实例共享同一个 dict）。
 LEAVE_RESETS = {
-    # 跳过比赛只试一次：换个界面就重来
+    # 跳过比赛只试一次：换个界面就重来。
+    # 注意 _skip_requested_at（跳过确认窗起点）刻意不放进这张表：确认窗内若别的
+    # handler 短暂命中会把其它 owner 的字段清掉，提前抹掉确认窗；它靠 3.5s 自然过期。
     "handle_prepare": {"_skip_tries": 0},
     # 雪原出行建材预选浮层：离开浮层后下次遇到重新等淡入。
     "handle_winter_outing_pick": {"_winter_outing_ticks": 0},
