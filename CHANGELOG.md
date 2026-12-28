@@ -7,6 +7,11 @@ here, it falls back to that version's commit messages.
 Format: `## <version>` starts a version, `- ` starts one change. The About page
 lists the entries of **every** version between the installed one and the target.
 
+## v0.3.18
+
+- Fixed Trial matches getting stuck on the victory banner or tapping "restart match" after tapping Skip: transition frames wait during the confirm window, and the victory banner's own Skip is tapped as soon as it appears.
+- Fixed buying the wrong card on the extra-gacha page ("带来额外的扭蛋收益！"): it now follows street gacha quality and stamina-recovery rules instead of treating rainbow cards as blue or buying stamina recovery at full stamina.
+
 ## v0.3.17
 
 - Winter outing adds building-material pre-selection: when warm enough (cold/warm) the current style's building is chosen first; when too cold, a building that can be upgraded now is chosen first, and a wrong card is corrected automatically.
