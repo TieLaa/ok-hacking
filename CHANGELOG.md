@@ -7,6 +7,13 @@ here, it falls back to that version's commit messages.
 Format: `## <version>` starts a version, `- ` starts one change. The About page
 lists the entries of **every** version between the installed one and the target.
 
+## v0.3.19
+
+- Fixed game windows missing from the device list on some PCs with "未选择游戏窗口" on start: a stuck Android device scan no longer blocks the whole device refresh.
+- Renamed the "试炼赛" button to "满星通关" (same behavior: enter a stage manually first, then start; stops automatically back on the activity map at full stars).
+- Winter shop adds 苦荞茶 (this run's stamina cap -10 for a random attribute boost): only bought when stamina cap is above 130 or from week 7 onward, avoiding negative value.
+- Installed builds no longer write six-stat panel debug crops to disk (which could pile up into gigabytes), and starting right on the "训练开始" transition now continues in place instead of tapping Back repeatedly.
+
 ## v0.3.18
 
 - Fixed Trial matches getting stuck on the victory banner or tapping "restart match" after tapping Skip: transition frames wait during the confirm window, and the victory banner's own Skip is tapped as soon as it appears.
