@@ -79,6 +79,89 @@ def _do_start_with_capture_fix(self, *args, **kwargs):
 
 _DeviceManager.do_start = _do_start_with_capture_fix
 
+# ok-script 3.0.35（2026-12-28 核对上游 master）未修：DeviceManager.do_refresh 把「扫模拟器、
+# 扫手机、扫 PC 窗口、扫浏览器」四步塞进同一个 try，且 adb 排在 PC 窗口之前。adb 不可用时
+# （连不上的 127.0.0.1:5037 会被本机过滤层静默丢弃 SYN，adb start-server 卡到超时，抛的是
+# subprocess.TimeoutExpired 而不是 AdbError）refresh_phones 直接把异常抛出来，后面的
+# update_pc_device 永远跑不到 —— 游戏窗口开着，设备下拉框却是空的，点开始报「未选择游戏窗口」
+# （2026-12-28 用户实报）。这里把不吃 adb 的窗口/浏览器提前先收尾一次，adb 失败后本次运行
+# 熔断；保存的首选是模拟器/手机时仍先扫 adb，避免首选被 PC 窗口占位符顶掉。上游修了以后可删。
+from ok.core.events import communicate as _communicate  # noqa: E402
+
+_adb_scan_failed = False
+
+
+def _refresh_finish(device_manager):
+    """do_refresh 原来的收尾：同步设备状态并通知 UI 重读设备列表。"""
+    if device_manager.exit_event.is_set():
+        return
+    try:
+        device_manager.do_start(notify=False)
+    finally:
+        _communicate.adb_devices.emit(True)
+
+
+def _scan_adb(device_manager, current):
+    """扫模拟器和手机，返回是否扫到了新的 adb 设备；失败一次就本轮运行不再碰 adb。"""
+    global _adb_scan_failed
+    if _adb_scan_failed:
+        return False
+
+    def adb_imeis():
+        return {imei for imei, device in device_manager.device_dict.items()
+                if device.get('device') == 'adb'}
+
+    before = adb_imeis()
+    try:
+        device_manager.refresh_emulators(current)
+        device_manager.refresh_phones(current)
+    except Exception as e:
+        _adb_scan_failed = True
+        _logger.warning(f'adb scan failed, skip adb until restart: {e}')
+    # 模拟器可能已经进表、手机扫描才超时：仍要按增量报 found，收尾才能把新设备推给 UI
+    return bool(adb_imeis() - before)
+
+
+def _pc_pick_is_placeholder(device_manager):
+    """首选是没连上的 PC 窗口占位符、但有 adb 设备连着：该交还自动选择。
+
+    原来 adb 设备先入表、PC 占位符最后入表，set_preferred_device 的「最后一个
+    connected 胜出」会选中模拟器；这里调了顺序，补一次等价选择。
+    """
+    preferred = device_manager.get_preferred_device()
+    if preferred is None or preferred.get('device') != 'windows' or preferred.get('connected'):
+        return False
+    return any(device.get('connected') for device in device_manager.device_dict.values()
+               if device.get('device') == 'adb')
+
+
+_orig_device_do_refresh = _DeviceManager.do_refresh
+
+
+def _do_refresh_with_fast_pc(self, current=False):
+    if self.adb_capture_config is None:
+        return _orig_device_do_refresh(self, current)
+    try:
+        self.update_pc_device()
+        self.update_browser_device()
+    except Exception as e:
+        _logger.error(f'window refresh error {e}')
+    preferred_before = self.config.get('preferred') or ''
+    adb_preferred = bool(preferred_before) and preferred_before != 'browser' \
+        and preferred_before != 'pc' and not preferred_before.startswith('pc_')
+    if not adb_preferred:
+        _refresh_finish(self)
+    # 首选为空时框架原本会全量扫 adb（还没有首选可跳过）；上面的收尾已经把 PC 占位符
+    # 设成首选，若继续透传 current 会把这些扫描全部跳过，模拟器就再也进不了设备表。
+    found = _scan_adb(self, current if preferred_before else False)
+    if found and _pc_pick_is_placeholder(self):
+        self.config['preferred'] = ''
+    if adb_preferred or found:
+        _refresh_finish(self)
+
+
+_DeviceManager.do_refresh = _do_refresh_with_fast_pc
+
 version = "dev"
 #不需要修改version, Github Action打包会自动修改
 
