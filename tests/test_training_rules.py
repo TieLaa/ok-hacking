@@ -13477,7 +13477,7 @@ class MonitorExecutorLifecycle(unittest.TestCase):
         notes = []
         tab._notify = lambda msg, error=False: notes.append(msg)
         tab.toggle_trial()
-        self.assertEqual(notes, ["试炼赛正在停止，等任务线程退出再点"])
+        self.assertEqual(notes, ["满星通关正在停止，等任务线程退出再点"])
         self.assertEqual(trial.calls, [])
 
     def test_card_button_ignores_click_while_start_controller_is_starting(self):

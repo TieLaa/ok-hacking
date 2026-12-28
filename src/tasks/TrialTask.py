@@ -1,9 +1,9 @@
-"""试炼赛：新版本活动的闯关连刷。
+"""满星通关（原试炼赛）：新版本活动的闯关连刷。
 
 定位（2026-12-03 用户口径）：
 - 竞技场官方已有快速比赛，全国大赛另有 `NationalCupTask`；
   原来的常驻「快速比赛」使命结束，收窄成活动试炼赛专用。
-- 一次性任务：用户先手动点进一关，再点监控页的【试炼赛】按钮，
+- 一次性任务：用户先手动点进一关，再点监控页的【满星通关】按钮，
   任务从当前关卡开始刷；刷到满星、游戏退回活动地图页就停。
 - 不做「从地图页选关」：不知道要进哪一关，也不该替用户猜。
   在地图页点按钮，第一拍就命中地图页直接结束。
@@ -47,8 +47,8 @@ class TrialTask(MatchHandlers, TrainingParsersMixin, TrainingScoringMixin,
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.name = "试炼赛"
-        self.description = ("活动试炼赛连刷：先手动进一关再点开始，"
+        self.name = "满星通关"
+        self.description = ("活动关卡连刷：先手动进一关再点开始，"
                             "满星回到活动地图页自动停")
         self.default_config.update({
             "比赛日处理": "自动（先跳过，跳不了就进比赛加速）",
@@ -121,7 +121,7 @@ class TrialTask(MatchHandlers, TrainingParsersMixin, TrainingScoringMixin,
             self._mute_sig, self._mute_ticks = sig, 0
 
     # ---------- MCP 契约 ----------
-    # 试炼赛不回大厅：比赛打到一半点返回会毁局。
+    # 满星通关不回大厅：比赛打到一半点返回会毁局。
     # 所以 reset 只确认采集可用，verify 只断言当前界面是「认识的」场景之一。
 
     def reset_to_start(self):
@@ -164,7 +164,7 @@ class TrialTask(MatchHandlers, TrainingParsersMixin, TrainingScoringMixin,
             # 活动地图页 = 这一轮已经刷完（满星退回）。也覆盖「在地图页点开始」：
             # 不知道要进哪一关，直接停，绝不替用户猜。
             if is_page(self, texts, "activity_map"):
-                self.log_info("试炼赛：已回到活动地图页（满星或无关卡可进），停止",
+                self.log_info("满星通关：已回到活动地图页（满星或无关卡可进），停止",
                               notify=True)
                 return {"stopped": "activity_map", "steps": self._steps}
             if max_steps and self._steps > max_steps:
@@ -213,7 +213,7 @@ class TrialTask(MatchHandlers, TrainingParsersMixin, TrainingScoringMixin,
                     break
             self.sleep(0.5)
             if not acted:
-                self.log_debug("试炼赛：这一拍没有可走的路")
+                self.log_debug("满星通关：这一拍没有可走的路")
         return {"stopped": "disabled", "steps": self._steps}
 
     @staticmethod

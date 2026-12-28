@@ -76,7 +76,7 @@ class MonitorActions:
         pass
 
     def toggle_trial(self):
-        """赛事卡【试炼赛】：未启动 → 开始连刷；已启动 → 停止。"""
+        """赛事卡【满星通关】：未启动 → 开始连刷；已启动 → 停止。"""
         pass
 
     def set_auto_save(self, enabled):
@@ -134,7 +134,7 @@ def _render(template: str, data: dict) -> tuple[str, bool]:
 
 
 DEFAULT_LAYOUT = {
-    "version": 9,
+    "version": 10,
     "sections": [
         {"type": "captain", "height": 54,
          "label": "指定队长",
@@ -157,9 +157,9 @@ DEFAULT_LAYOUT = {
                       "text": "开始",
                       "tooltip": "自动进全国大赛连续挑战：能跳过就跳过，跳不了进比赛快进，"
                                  "挑战券用完自动停。"},
-                     {"type": "button", "label": "试炼赛", "action": "trial",
+                     {"type": "button", "label": "满星通关", "action": "trial",
                       "text": "开始",
-                      "tooltip": "活动试炼赛连刷：先手动进一关再点开始，满星回到活动地图页自动停；"
+                      "tooltip": "活动关卡连刷：先手动进一关再点开始，满星回到活动地图页自动停；"
                                  "已经在地图页时点开始会立即停止（不替你选关）。"},
                  ]},
              ]},
@@ -358,6 +358,7 @@ class MonitorTab(CustomTab):
         v7 → v8：赛事卡补「增强功能」标题（旧布局已到 v7，不会自动拿到新默认值）。
         v8 → v9：准备页模式删「预配置」，卡片改名「准备与扭蛋」
                  （模式选项以 `prep.MODES` 为准）。
+        v9 → v10：赛事卡【试炼赛】按钮改名【满星通关】。
         其它 section 和手工加的卡片项保留；用户对默认卡片自身的改动会被覆盖。
         """
         if not isinstance(data, dict):
@@ -471,6 +472,13 @@ class MonitorTab(CustomTab):
                     if item.get("id") == "prep":
                         item["title"] = "准备与扭蛋"
                         item["options"] = list(prep.MODES)
+        if version < 10:
+            # v9 → v10：赛事卡【试炼赛】按钮改名【满星通关】。
+            for section in _layout_card_sections(data):
+                for item in section.get("items") or []:
+                    for ctrl in item.get("controls") or []:
+                        if ctrl.get("action") == "trial":
+                            ctrl["label"] = "满星通关"
         data["version"] = DEFAULT_LAYOUT["version"]
         return data, True
 
@@ -1038,7 +1046,7 @@ class MonitorTab(CustomTab):
         self._update_data()
 
     def toggle_trial(self):
-        """赛事卡【试炼赛】：未启动 → 开始连刷；已启动 → 停止。
+        """赛事卡【满星通关】：未启动 → 开始连刷；已启动 → 停止。
 
         一次性任务：先手动进一关，再点开始；刷到满星、游戏退回活动地图页
         就自动停。已经在地图页时点开始会立即停止（任务第一拍判定），
@@ -1046,26 +1054,26 @@ class MonitorTab(CustomTab):
         """
         task = self._task_by_name("TrialTask")
         if task is None:
-            logger.warning("监控页：没找到「试炼赛」任务")
-            self._notify("没找到试炼赛任务：可能还在加载，稍后再点一次", error=True)
+            logger.warning("监控页：没找到「满星通关」任务")
+            self._notify("没找到满星通关任务：可能还在加载，稍后再点一次", error=True)
             return
         if self._task_active(task):
             task.disable()
-            logger.info("监控页：试炼赛 → 停止（task.disable）")
+            logger.info("监控页：满星通关 → 停止（task.disable）")
             self._update_data()
             return
         if getattr(task, "running", False):
-            self._notify("试炼赛正在停止，等任务线程退出再点")
+            self._notify("满星通关正在停止，等任务线程退出再点")
             return
         if self._start_busy():
             self._notify("正在连接游戏，稍等再点开始")
             return
         try:
-            logger.info("监控页：试炼赛 → 开始（start_controller.start(task)）")
+            logger.info("监控页：满星通关 → 开始（start_controller.start(task)）")
             og.app.start_controller.start(task)
         except Exception as e:  # noqa: BLE001
-            logger.error(f"启动试炼赛失败: {e}")
-            self._notify(f"启动试炼赛失败: {e}", error=True)
+            logger.error(f"启动满星通关失败: {e}")
+            self._notify(f"启动满星通关失败: {e}", error=True)
         self._update_data()
 
     def toggle_national_cup(self):
@@ -1153,7 +1161,7 @@ class MonitorTab(CustomTab):
         详见 `docs/PROMPT_PLAYBOOK.md`「`task.unpause()` 是毒药」。
 
         所以这里只 `disable()` + 清暂停标志（下一次【开始】不会卡在挂起态）：
-        - 执行器、截图会话、试炼赛**都不碰**（执行器归第一栏）；
+        - 执行器、截图会话、满星通关**都不碰**（执行器归第一栏）；
         - 配置**不清**（任务卡的 Stop 也不清）。
         """
         task = self._task()

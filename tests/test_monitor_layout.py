@@ -139,6 +139,22 @@ class MonitorLayoutMigration(unittest.TestCase):
         self.assertEqual(migrated["title"], "准备与扭蛋")
         self.assertEqual(migrated["options"], ["自动选择", "半自动"])
 
+    def test_v9_renames_trial_button(self):
+        """v9 → v10：赛事卡【试炼赛】按钮改名【满星通关】。"""
+        layout = copy.deepcopy(DEFAULT_LAYOUT)
+        layout["version"] = 9
+        race = next(i for i in _side_cards(layout, "left")["items"]
+                    if i["id"] == "race")
+        next(c for c in race["controls"] if c["action"] == "trial")["label"] = "试炼赛"
+
+        data, changed = MonitorTab._migrate_layout(layout)
+
+        self.assertTrue(changed)
+        race = next(i for i in _side_cards(data, "left")["items"]
+                    if i["id"] == "race")
+        trial = next(c for c in race["controls"] if c["action"] == "trial")
+        self.assertEqual(trial["label"], "满星通关")
+
     def test_current_version_untouched(self):
         """已经是当前版本：原样返回，不重写文件。"""
         layout = copy.deepcopy(DEFAULT_LAYOUT)
