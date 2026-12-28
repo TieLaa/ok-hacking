@@ -2232,6 +2232,41 @@ class PanelGainSettle(unittest.TestCase):
         self.assertEqual(len(calls), 3)
 
 
+class PanelCropDevOnly(unittest.TestCase):
+    """六维面板裁图只给开发版写（2026-12-28）：安装版每局 120 张全堆 run/。
+
+    安装版「保存调试存证」默认关 → round_dir 为空 → 目录兜底成 run，
+    实测堆到 5.1 GB；而且没有任何代码读它。
+    """
+
+    def _task(self, save=True):
+        from unittest import mock
+        task = image_task(np.full((823, 1463, 3), 60, dtype=np.uint8))
+        task.evidence = mock.Mock(save=save, round_dir="")
+        task.log_debug = lambda *a, **k: None
+        return task
+
+    def _run(self, task, dev, tmp):
+        from unittest import mock
+        from src.tasks.training import config_spec, constants
+        with mock.patch.object(config_spec, "is_dev_build", return_value=dev), \
+                mock.patch.object(constants, "PROJECT_ROOT", tmp):
+            task.dump_panel_crop("防守")
+        return [name for _dp, _dn, files in os.walk(tmp) for name in files]
+
+    def test_packaged_build_writes_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(self._run(self._task(), False, tmp), [])
+
+    def test_dev_build_with_save_writes_crop(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(len(self._run(self._task(), True, tmp)), 1)
+
+    def test_dev_build_without_save_writes_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(self._run(self._task(save=False), True, tmp), [])
+
+
 class EquipmentCounting(unittest.TestCase):
     """器材卡按 x 聚类：MAX 卡的深色胶囊底不能再算一张。"""
 
@@ -13930,6 +13965,12 @@ class StartablePages(unittest.TestCase):
         ):
             task = FakeTask(texts)
             self.assertTrue(task.is_startable(texts))
+
+    def test_training_start_transition_is_startable(self):
+        """「训练开始」大字过场（2026-12-28）：开局撞上这 1~2 秒过场时，
+        recover_to_lobby 会空点 8 轮并落 recover_failed（logs/pre 实证）。"""
+        task = FakeTask([box(394, 305, "训练开始", 804, 286)])
+        self.assertTrue(task.is_startable(task._texts))
 
 
 class ManuscriptSubmit(unittest.TestCase):

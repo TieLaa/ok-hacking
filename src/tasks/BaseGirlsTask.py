@@ -271,6 +271,10 @@ class BaseGirlsTask(AttemptSupport, BaseTask):
     # 回大厅必然失败；但 handler 本来就能处理它们，不加进白名单会让 MCP
     # `reset_to_start()` 直接返回 False（实跑：22:50 `reset_refused`，整轮起不来）。
     START_MARKS = ("星期", "出行", "失败率", "训练剧本", "赛前准备",
+                   # 「训练开始」大字过场（约 1~2 秒）：开局正撞上它时
+                   # recover_to_lobby 会空点 8 轮返回+ESC，落一条 recover_failed
+                   # （2026-12-28 logs/pre：6 条里 5 条 OCR 读得到「训练开始」）。
+                   "训练开始",
                    "跳过比赛", "训练核心", "选择队友", "选择笔记", "选择器材",
                    "确认编队",
                    "涨跌幅", "股票走势", "收益排名",

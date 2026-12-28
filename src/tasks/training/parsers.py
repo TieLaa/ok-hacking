@@ -17,6 +17,7 @@ from src.tasks.ui import labels
 from src.tasks.ui import zoom_reread
 from src.ocr_tuning import DET_LIMIT_SIDE_LEN
 from src.tasks.training import codex
+from src.tasks.training import config_spec
 from src.tasks.training import roster
 from src.tasks.training.constants import SHOP_ITEMS, STYLE_ALIASES
 
@@ -2938,7 +2939,14 @@ class TrainingParsersMixin:
         用途（用户 2026-11-16）：事后拿这些原图核对/加强 OCR 的读法 ——
         红字是压在「当前值/上限」上的，只有原图能看出 OCR 该读成什么。
         每局最多 120 张，存到 `logs/subject_panels/<本局>/<时间>_<科目>.jpg`。
+
+        2026-12-28 用户口径：**只有开发版写**。安装版存证默认关、round_dir 为空，
+        原来每局 120 张全落进 `subject_panels/run/`（实测堆到 5.1 GB），
+        而且没有任何代码读它。
         """
+        if not config_spec.is_dev_build() or not getattr(
+                getattr(self, "evidence", None), "save", False):
+            return
         try:
             import os
             import time
