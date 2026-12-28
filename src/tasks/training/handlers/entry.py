@@ -578,7 +578,7 @@ class EntryHandlers:
 
 
     def prep_action(self, page):
-        """准备页统一入口：读空位 → 按模式返回 auto / next / wait。
+        """准备页统一入口：读空位 → 按模式返回 auto / next / wait / confirm。
 
         只做判断，不点击；三个页面共用这一套规则（细节在 `training/prep.py`）。
         """
@@ -592,6 +592,12 @@ class EntryHandlers:
             count = sum(1 for e in (empty or []) if e)
             detail = f"，空位 {count} 个" if empty else "，槽位状态未识别"
             prep.begin_wait(self, page, detail)
+        elif action == "confirm":
+            # 填满了但还在确认期 → 等满 `prep.full_confirm_seconds` 秒才推进
+            # （2026-12-27 用户口径：填满就点下一步太快，来不及反悔）。
+            # 日志由 `prep.start_confirm` 打；这里**不能**清等待态 ——
+            # 清了就等于确认期结束、下一拍直接点下一步。
+            return action
         else:
             if prep.waiting_page(self) is not None:
                 prep.clear_wait(self)
@@ -605,6 +611,9 @@ class EntryHandlers:
             return False
         action = self.prep_action("team")
         if action == "wait":
+            return True
+        if action == "confirm":
+            # 已填满、还在确认期 → 这一拍不点（2026-12-27 用户口径）。
             return True
         if action == "auto":
             auto = self.match_text(texts, "自动选择")
@@ -645,6 +654,9 @@ class EntryHandlers:
 
         action = self.prep_action("note")
         if action == "wait":
+            return True
+        if action == "confirm":
+            # 已填满、还在确认期 → 这一拍不点（2026-12-27 用户口径）。
             return True
 
         # 2026-10-30 用户反馈「选择笔记页一直有多余点击」：
@@ -688,6 +700,9 @@ class EntryHandlers:
             return False
         action = self.prep_action("equipment")
         if action == "wait":
+            return True
+        if action == "confirm":
+            # 已填满、还在确认期 → 这一拍不点（2026-12-27 用户口径）。
             return True
         if action == "auto":
             auto = self.match_text(texts, "自动选择")

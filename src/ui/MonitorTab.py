@@ -642,6 +642,7 @@ class MonitorTab(CustomTab):
             "stamina_allowed": bool(config.get("自动恢复专注")),
             "prep_mode": config.get(prep.KEY) or prep.MODE_AUTO,
             "prep_wait": info.get("prep_wait") or "",
+            "prep_hint": info.get("prep_hint") or "",
             "fail_limit": config.get("失败率上限(%)", MISSING),
             "stuck": info.get("stuck") or (
                 f"3 秒无响应 / 日 {config.get('单日最大点击数', MISSING)} 次 · 未触发"),

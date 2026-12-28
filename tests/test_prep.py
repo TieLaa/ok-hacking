@@ -12,6 +12,7 @@ import cv2
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
+from src.tasks.training import params  # noqa: E402
 from src.tasks.training import prep  # noqa: E402
 from src.tasks.training.handlers.entry import EntryHandlers  # noqa: E402
 
@@ -24,8 +25,12 @@ class FakeTask:
         self._round_no = round_no
         self.mcp_driven = mcp
         self.logs = []
+        self.info = {}
 
     def log_info(self, message, notify=False):
+        self.logs.append(message)
+
+    def log_debug(self, message, notify=False):
         self.logs.append(message)
 
 
@@ -50,8 +55,81 @@ class PrepDecisionTest(unittest.TestCase):
         self.assertEqual(self.decide(prep.MODE_SEMI, empty=(True,)), "wait")
         self.assertEqual(self.decide(prep.MODE_SEMI, empty=None), "wait")
 
-    def test_semi_advances_when_full(self):
-        self.assertEqual(self.decide(prep.MODE_SEMI, empty=(False, False)), "next")
+    def test_semi_full_enters_confirm_then_next(self):
+        """半自动：填满先进确认期，确认期走完才 next（2026-12-27 用户口径）。"""
+        task = FakeTask(prep.MODE_SEMI)
+        self.assertEqual(prep.decide(task, "team", [False, False]), "confirm")
+        # 确认期没过 → 仍然 confirm（不点下一步）
+        self.assertEqual(prep.decide(task, "team", [False, False]), "confirm")
+        # 确认期走完 → next
+        state = task._prep_wait
+        state["full_since"] = state["full_since"] - 999
+        self.assertEqual(prep.decide(task, "team", [False, False]), "next")
+
+    def test_semi_single_frame_empty_does_not_cancel_confirm(self):
+        """单帧读到空位（图像抖动）不该作废确认期；连续两帧才算改选。"""
+        task = FakeTask(prep.MODE_SEMI)
+        self.assertEqual(prep.decide(task, "team", [False, False]), "confirm")
+        state = task._prep_wait
+        state["full_since"] -= 999          # 确认期早就过了
+        # 只有一帧读到空位 → 还是 confirm（不能作废）
+        self.assertEqual(prep.decide(task, "team", [True, False]), "confirm")
+        self.assertEqual(prep.waiting_phase(task), prep.PHASE_CONFIRM)
+        # 紧接着又读到填满 → 抖动作废，计时照旧
+        self.assertEqual(prep.decide(task, "team", [False, False]), "next")
+
+    def test_semi_two_frames_empty_cancels_confirm(self):
+        """连续两帧读到空位 → 认定用户改选，计时作废。"""
+        task = FakeTask(prep.MODE_SEMI)
+        self.assertEqual(prep.decide(task, "team", [False, False]), "confirm")
+        state = task._prep_wait
+        state["full_since"] -= 999
+        self.assertEqual(prep.decide(task, "team", [True, False]), "confirm")
+        # 第二帧连续读到空位 → 作废
+        self.assertEqual(prep.decide(task, "team", [True, False]), "wait")
+        self.assertEqual(prep.waiting_phase(task), prep.PHASE_WAIT)
+
+    def test_semi_reempty_cancels_confirm(self):
+        """确认期里用户改选（槽位又空了）→ 计时作废，回到 wait。
+
+        连续两帧读到空位才认定改选（单帧是图像抖动，见
+        `prep.EMPTY_CONFIRM_FRAMES`）。
+        """
+        task = FakeTask(prep.MODE_SEMI)
+        self.assertEqual(prep.decide(task, "team", [False, False]), "confirm")
+        state = task._prep_wait
+        state["full_since"] = state["full_since"] - 999
+        # 用户改选了 → 空位（第一帧：先记着，计时不动）
+        self.assertEqual(prep.decide(task, "team", [True, False]), "confirm")
+        # 第二帧连续读到空位 → 认定改选，计时作废
+        self.assertEqual(prep.decide(task, "team", [True, False]), "wait")
+        self.assertEqual(prep.waiting_phase(task), prep.PHASE_WAIT)
+        # 重新填满 → 重新计时（不是沿用旧的计时）
+        self.assertEqual(prep.decide(task, "team", [False, False]), "confirm")
+        self.assertEqual(prep.waiting_phase(task), prep.PHASE_CONFIRM)
+        self.assertEqual(prep.decide(task, "team", [False, False]), "confirm")
+
+    def test_semi_confirm_uses_params_seconds(self):
+        """确认期时长来自 strategy/params.json（prep.full_confirm_seconds）。"""
+        task = FakeTask(prep.MODE_SEMI)
+        self.assertEqual(prep.decide(task, "team", [False, False]), "confirm")
+        state = task._prep_wait
+        # 差一点点没到 → 还是 confirm
+        state["full_since"] = state["full_since"] - (params.prep.full_confirm_seconds - 0.2)
+        self.assertEqual(prep.decide(task, "team", [False, False]), "confirm")
+        # 差够 → next
+        state["full_since"] = state["full_since"] - (params.prep.full_confirm_seconds + 0.2)
+        self.assertEqual(prep.decide(task, "team", [False, False]), "next")
+
+    def test_semi_zero_seconds_keeps_old_behavior(self):
+        """确认期 = 0 → 填满立刻 next（旧行为）。"""
+        task = FakeTask(prep.MODE_SEMI)
+        original = params.prep.full_confirm_seconds
+        params._params["prep"]["full_confirm_seconds"] = 0.0
+        try:
+            self.assertEqual(prep.decide(task, "team", [False, False]), "next")
+        finally:
+            params._params["prep"]["full_confirm_seconds"] = original
 
     def test_semi_is_same_first_and_later(self):
         for round_no in (1, 2, 5):
@@ -108,12 +186,19 @@ class PrepActionTest(unittest.TestCase):
         self.assertEqual(prep.waiting_page(task), "note")
         self.assertEqual(task.info.get("prep_wait"), "选择笔记")
 
-    def test_semi_note_full_next_and_clears(self):
+    def test_semi_note_full_enters_confirm_then_next(self):
+        """半自动填满 → 先确认期，期满才 next 并清掉等待态。"""
         task = PrepActionTask(self.frames["note_full"], prep.MODE_SEMI)
         prep.begin_wait(task, "note")
+        self.assertEqual(task.prep_action("note"), "confirm")
+        self.assertEqual(prep.waiting_phase(task), prep.PHASE_CONFIRM)
+        # 确认期走完 → next
+        state = task._prep_wait
+        state["full_since"] -= 999
         self.assertEqual(task.prep_action("note"), "next")
         self.assertIsNone(prep.waiting_page(task))
         self.assertNotIn("prep_wait", task.info)
+        self.assertNotIn("prep_hint", task.info)
 
     def test_auto_first_round_team_empty_auto(self):
         task = PrepActionTask(self.frames["team_empty"], prep.MODE_AUTO, 1)
@@ -156,6 +241,13 @@ class PrepWaitTest(unittest.TestCase):
         self.assertTrue(prep.wait_heartbeat(task, now=state["since"] + 31))
         self.assertFalse(prep.wait_heartbeat(task, now=state["since"] + 40))
         self.assertTrue(prep.wait_heartbeat(task, now=state["since"] + 65))
+
+    def test_confirm_phase_is_visible(self):
+        """确认期里监控页能看出「已填满，即将推进」。"""
+        task = FakeTask(prep.MODE_SEMI)
+        prep.decide(task, "team", [False, False])
+        self.assertEqual(task.info.get("prep_wait"), "选择队友")
+        self.assertIn("已填满", task.info.get("prep_hint", ""))
 
 
 if __name__ == "__main__":

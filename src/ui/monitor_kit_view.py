@@ -1041,8 +1041,12 @@ class MonitorKitView(QWidget):
                 self._syncing_prep = False
         if self._prep_hint is not None:
             page = data.get("prep_wait") or ""
+            hint = data.get("prep_hint") or ""
             if page:
-                self._prep_hint.setText(f"等待用户：{page}")
+                text = f"等待用户：{page}"
+                if hint:
+                    text = f"{text} · {hint}"
+                self._prep_hint.setText(text)
                 self._prep_hint.setStyleSheet("color:#f0a44a;")
             else:
                 self._prep_hint.setText(self._prep_hint_text)
