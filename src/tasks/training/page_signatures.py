@@ -48,8 +48,7 @@
   - `Exact("词")` → **整框**（「决定」「训练核心」这种正文里也会出现的词；
     2026-10-27 事故：事件页正文「成功后，决定通过广播站平台支持球队。」
     里有「决定」，包含匹配会把事件页判成科目页 → 事件选项没人认领）；
-  - `Places()` → 整框地点名 ≥2 个（周末地图页）；
-  - `MainAction("VS", ...)` → 右下角主按钮区域（训练日主界面 / 比赛开场页）。
+  - `Places()` → 整框地点名 ≥2 个（周末地图页）。
 """
 
 from src.tasks.training import pages as page_registry
@@ -82,19 +81,6 @@ class Places:
 
     def __init__(self, value="地图地点"):
         self.value = value
-
-
-class MainAction:
-    """标记一个签名靠「右下角主按钮区域」判定（训练日主界面 / 比赛开场页）。
-
-    只看 `main_action` 区域（右下角），不看全屏 —— 全屏的台词里
-    也会出现「比赛」「训练」。
-    """
-
-    __slots__ = ("words",)
-
-    def __init__(self, *words):
-        self.words = words
 
 
 class Anchor:
@@ -221,9 +207,6 @@ def _match_word(task, texts, word):
         return len([t for t in texts
                      if t.name.strip().rstrip("+") in labels.WEEKEND_PLACES
                      and len(t.name.strip()) <= 4]) >= 2
-    if isinstance(word, MainAction):
-        action = task.texts_in_region(texts, "main_action")
-        return task.match_text(action, word.words) is not None
     if isinstance(word, Anchor):
         return page_registry.is_page(task, texts, word.page)
     return task.match_text(texts, word) is not None

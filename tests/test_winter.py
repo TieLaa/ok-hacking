@@ -11,6 +11,7 @@ from ok import Box
 
 from src.tasks import diagnosis_shots
 from src.tasks.training import codex, winter_catalog, winter_review
+from src.tasks.training.parsers import TrainingParsersMixin
 
 
 def _boxs():
@@ -234,12 +235,27 @@ class ShopNewUITest(unittest.TestCase):
 class WinterHandlerBranchTest(unittest.TestCase):
     """雪原越冬新界面（2026-12-24 实拍）：迎战主按钮、建筑详情返回、赛事目标浮层。"""
 
-    class FakeEntry:
+    class FakeEntry(TrainingParsersMixin):
         width, height = 1600, 900
 
         def __init__(self, texts):
             self.texts = texts
             self.clicks, self.box_clicks, self.logs = [], [], []
+
+        def texts_in_region(self, texts, region_name):
+            """按 Defs 区域过滤（和 BaseGirlsTask 同口径；主按钮格判据要用）。"""
+            from src.tasks.ui import Defs
+            x1, y1, x2, y2 = Defs.region(region_name)
+            out = []
+            for t in texts:
+                cx = (t.x + t.width / 2) / self.width
+                cy = (t.y + t.height / 2) / self.height
+                if x1 <= cx <= x2 and y1 <= cy <= y2:
+                    out.append(t)
+            return out
+
+        def log_debug(self, message, **kwargs):
+            self.logs.append(message)
 
         def match_text(self, texts, names):
             names = (names,) if isinstance(names, str) else tuple(names)
@@ -351,6 +367,52 @@ class WinterHandlerBranchTest(unittest.TestCase):
         task = FakeHub([Box(1321, 739, 180, 106, name="迎战")])
         self.assertTrue(TrainingHandlers.handle_training_hub(task, task.texts))
         self.assertEqual(task.box_clicks, ["迎战"])
+
+    def test_hub_wait_branch_skips_go_out_home(self):
+        """右下角是「出行」时，不能当成雪原休息室过渡帧空等（2026-12-27 修）。
+
+        雪原出行首页也显示球场/餐车/营舍，光看这三座建筑会把它当成休息室
+        过渡帧 → 顺序遍历（**生产主路径**，路由只是加速器）在这里空等 20 拍。
+        区分靠右下角主按钮：出行首页 = 「出行」，休息室/科目页 = 别的。
+
+        安全核查（全量 6170 帧）：会走进这个分支的 4707 帧里，右下角有「出行」
+        的 74 帧（全是出行首页）、没有的 4633 帧（科目页/休息室）—— 零重叠。
+        """
+        from src.tasks.training.handlers.training import TrainingHandlers
+
+        class FakeHub(self.FakeEntry):
+            HUB_SETTLE_TICKS = 0
+
+            def __init__(self, texts, region_texts):
+                super().__init__(texts)
+                self._training_hub_ticks = 0
+                self._region_texts = region_texts
+                self.slept = 0
+
+            def texts_in_region(self, texts, region_name):
+                # 判据已切到 `main_button` 精确格（2026-12-28）
+                return self._region_texts if region_name == "main_button" else []
+
+            def snapshot_lounge_once(self, texts, flag):
+                pass
+
+            def sleep(self, seconds):
+                self.slept += 1
+
+        buildings = [Box(100, 248, 148, 47, name="球场 Lv.3"),
+                     Box(101, 358, 145, 47, name="餐车 Lv.7"),
+                     Box(104, 470, 144, 44, name="营舍Lv.1")]
+
+        # 出行首页：右下角是「出行」→ **不进等待分支**（不认领这一帧）
+        task = FakeHub(buildings, [Box(1342, 727, 166, 94, name="出行")])
+        self.assertFalse(TrainingHandlers.handle_training_hub(task, task.texts))
+        self.assertEqual(task.slept, 0)
+
+        # 科目页：右下角是别的（Lv.x / 决定 / 意识）→ 仍然进等待分支（行为不变）
+        task = FakeHub(buildings, [Box(100, 700, 60, 40, name="Lv.1"),
+                                   Box(300, 700, 60, 40, name="意识")])
+        self.assertTrue(TrainingHandlers.handle_training_hub(task, task.texts))
+        self.assertEqual(task.slept, 1)
 
 
 class WinterSubjectScoringTest(unittest.TestCase):

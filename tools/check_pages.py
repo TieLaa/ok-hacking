@@ -270,6 +270,20 @@ def run(sample=False, min_rate=90.0):
         # 是旧行为。修好后它们归 training_hub —— 按新页面记账，不算回归。
         if htag == "handle_go_out" and page == "training_hub":
             gt = "training_hub"
+        # 比赛进行中的帧历史上是 handle_event_choice 赢的（2026-12-27 修复的
+        # 真实 bug）：比赛画面里有中央球员名、黄色技能卡、底部队容栏，形态和
+        # 竖排事件选项一模一样 → 被认成事件页 → **实跑时真的点了球员名**
+        # （存证 `1224-221025_handle_event_choice.json` 的 clicks 记着
+        # `{"name": "渐入佳境"}`）。所以这些帧的文件名标签是**旧 bug 的产物**，
+        # 不是页面真相。
+        #
+        # **不进分母**：比赛进行中在分类器里没有页面 ID（生产里由
+        # `handle_in_match` 按左下角 HUD 认领，不走 `classify_page`），
+        # 硬给它一个 ground truth 只会永远记 0% 假红。
+        if htag == "handle_event_choice" and page != "event_choice":
+            hud = task.texts_in_region(texts, "match_hud")
+            if task.match_text(hud, ("自动", "手动")) is not None:
+                continue
         by_gt[gt][page or "unknown"] += 1
         if page != gt:
             wrong[(gt, page or "unknown")] += 1

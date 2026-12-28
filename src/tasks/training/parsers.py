@@ -1975,6 +1975,59 @@ class TrainingParsersMixin:
                 return True
         return False
 
+    # ---------- 右下角两颗按钮的**精确文字判据**（2026-12-28）----------
+    # 全量 6170 帧实测：
+    #   主按钮格：训练 30 框 / 比赛 5 框 / 出行 80 框，中心全部落在
+    #     cx 0.8875~0.8910、cy 0.8583~0.8611，文字框 0.098~0.112（宽高同量级）；
+    #   第二格：休息 31 框，中心 cx 0.8847~0.8856、cy 0.6639~0.6644，
+    #     文字框 0.069~0.073 × 0.068~0.078（比主按钮小一圈，**不能共用字号门槛**）。
+    # 两格的事件互斥：没有一帧同时读到两种主按钮词；四种组合就是全部页面形态
+    # （出行+空=周末/雪原出行首页、训练+休息=训练日、比赛+空=比赛日、空+休息=弹窗挡住的残留）。
+    #
+    # 为什么不用 `main_action` / `extra_train` 那两块大区域：它们原本是**点击**用的
+    # 容错区域，识别借用后把 决定 / MAX / 确定 / 前往比赛 / 六维数字 全框了进来，
+    # 只能靠「包含匹配 + 一条条排除」打补丁（2026-12-27 加的两处临时守卫就是补丁）。
+    MAIN_BUTTON_WORDS = ("训练", "比赛", "VS", "迎战", "出行")
+    MAIN_BUTTON_MIN = 0.08          # 主按钮实测最小 0.098；「前往比赛」高只有 0.051
+    SECOND_BUTTON_WORDS = ("休息", "训练")   # 第二格平时是休息，百目鬼加训那天是训练
+    SECOND_BUTTON_MIN = 0.065       # 实测 0.068~0.078；弹窗标题「休息」只有 0.050~0.056
+
+    def button_in_slot(self, texts, region_name, words, min_size):
+        """读某个**固定格**里的整词按钮，读不到返回 None。
+
+        三条同时成立才认：① 文字框中心落在格子里 ② 整词等于白名单
+        ③ 宽、高都 >= `min_size`（相对画面）。多条候选取最靠下的那颗
+        （同一格里按钮贴着下沿，杂字一般在上面）。
+        """
+        slot = self.texts_in_region(texts, region_name)
+        cands = []
+        for t in slot:
+            if t.name.strip() not in words:
+                continue
+            if (t.width / self.width < min_size
+                    or t.height / self.height < min_size):
+                continue
+            cands.append(t)
+        if not cands:
+            return None
+        return max(cands, key=lambda t: t.y + t.height / 2)
+
+    def main_button_box(self, texts):
+        """右下角主按钮的文字框（训练/比赛/VS/迎战/出行），没有返回 None。
+
+        这是「今天是训练日 / 比赛日 / 周末出行」这个事实的**唯一来源**，
+        分类器（pages._is_training_hub / _is_go_out）和 handler 都读它。
+        注意它只管**主按钮身份**：野上泷周五那个额外「出行」按钮不在这一格
+        （实测周五 15 帧主按钮全是「训练」），那是 `find_go_out_button` 的活。
+        """
+        return self.button_in_slot(texts, "main_button",
+                                   self.MAIN_BUTTON_WORDS, self.MAIN_BUTTON_MIN)
+
+    def second_button_box(self, texts):
+        """第二格（休息 / 百目鬼加训那天的训练）的文字框，没有返回 None。"""
+        return self.button_in_slot(texts, "second_button",
+                                   self.SECOND_BUTTON_WORDS, self.SECOND_BUTTON_MIN)
+
     GO_OUT_WORD = "出行"
 
     def find_go_out_button(self, texts):

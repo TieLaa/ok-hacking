@@ -196,41 +196,61 @@ class TrainingHandlers:
         return True
 
     def handle_training_hub(self, texts):
-        """休息室（主按钮为 `比赛 / VS` 的页面）：六维属性 + 右下角主按钮。
+        """休息室（主按钮为 `比赛 / VS / 训练 / 迎战` 的页面）：六维属性 + 右下角主按钮。
 
-        只有右下角真的写着「比赛 / VS / 训练」时才点，避免在科目选择页误触。
+        判据 = `parsers.main_button_box`（右下角主按钮所在的**精确格**，
+        中心 cx≈0.888 / cy≈0.860、字号 ≥0.08）。2026-12-28 之前用的是
+        `main_action` 大区域 + 包含匹配，那块区域里混着 决定 / MAX / 确定 /
+        前往比赛 / 六维数字，只能靠一条条排除打补丁（12-27 加的临时守卫就是）。
+
         比赛日休息室与训练日一样显示六维面板，训练日按钮判据（休息/训练）让它
         落到这里，所以快照也要在这里拍（2026-12-16：之前只在 handle_training_day 拍，
         剩下 3 天没更新）。头一拍只等不拍不点，躲开整页淡入时的半截数字。
         """
-        action = self.texts_in_region(texts, "main_action")
-        butt = self.match_text(action, ("VS", "比赛", "训练", "迎战"))
-        if butt is None:
-            # 雪原休息室过渡帧（结算/升级动画时主按钮文字还没出来）：
-            # 等几拍，别让未标注页/未知兜底去点场上角色名或属性数字。
-            if (self.match_text(texts, "球场") is not None
-                    and self.match_text(texts, "餐车") is not None
-                    and self.match_text(texts, "营舍") is not None):
-                wait = getattr(self, "_winter_hub_wait", 0) + 1
-                self._winter_hub_wait = wait
-                if wait <= 20:
-                    self.sleep(0.15)
-                    return True
+        button = self.main_button_box(texts)
+        name = button.name.strip() if button is not None else None
+
+        # 主按钮是「出行」→ 周末 / 雪原出行首页，交给 handle_go_out。
+        # 雪原出行首页同样显示球场/餐车/营舍，所以不能靠三座建筑判断；
+        # 而主按钮格是「出行」这件事本身已经说清了（全量 80 帧零例外）。
+        if name == "出行":
             self._winter_hub_wait = 0
             return False
+
+        if name in ("训练", "比赛", "VS", "迎战"):
+            self._winter_hub_wait = 0
+            # 商店面板叠在训练日页面上时，右下主按钮虽然还渲染着，但它在面板
+            # **下面**、点不动 → 交给排在后面的 handle_shop（2026-12-28 全量
+            # 实测 6 帧「hub 判据为真 + 商店签名」，全是商店页；hub 抢走会导致
+            # 商店没买完就跳出）。和 handle_training_day 的让位同一口径。
+            if page_signatures.page_has(self, texts, "shop"):
+                self.log_debug("休息室：商店面板叠在上面 → 让给 handle_shop")
+                return False
+            self._training_hub_ticks = getattr(self, "_training_hub_ticks", 0) + 1
+            if self._training_hub_ticks <= self.HUB_SETTLE_TICKS:
+                return True
+            self.snapshot_lounge_once(texts, "_training_hub_snapshot_done")
+            # 雪原越冬（2026-12-24 实拍）：周日/暴风雪日右下角是黄色「迎战」按钮，
+            # 不是「训练/VS」；按文字框点，避免随机点主按钮区域落空。
+            if name == "迎战":
+                self.click_box(button, after_sleep=0.8)
+                self.log_info("雪原休息室：点「迎战」")
+                return True
+            self.click_main_action(after_sleep=0.5)
+            return True
+
+        # 主按钮格读不到词：只有雪原休息室过渡帧（结算/升级动画时主按钮文字
+        # 还没画出来）才等几拍，别让未标注页/未知兜底去点场上角色名或属性数字。
+        if (self.match_text(texts, "球场") is not None
+                and self.match_text(texts, "餐车") is not None
+                and self.match_text(texts, "营舍") is not None):
+            wait = getattr(self, "_winter_hub_wait", 0) + 1
+            self._winter_hub_wait = wait
+            if wait <= 20:
+                self.sleep(0.15)
+                return True
         self._winter_hub_wait = 0
-        self._training_hub_ticks = getattr(self, "_training_hub_ticks", 0) + 1
-        if self._training_hub_ticks <= self.HUB_SETTLE_TICKS:
-            return True
-        self.snapshot_lounge_once(texts, "_training_hub_snapshot_done")
-        # 雪原越冬（2026-12-24 实拍）：周日/暴风雪日右下角是黄色「迎战」按钮，
-        # 不是「训练/VS」；按文字框点，避免随机点主按钮区域落空。
-        if butt.name.strip() == "迎战":
-            self.click_box(butt, after_sleep=0.8)
-            self.log_info("雪原休息室：点「迎战」")
-            return True
-        self.click_main_action(after_sleep=0.5)
-        return True
+        return False
 
     def handle_vacation(self, texts):
         """度假 / 海边合宿：第 4 周期有 4 天高加成训练，界面与平时不同。

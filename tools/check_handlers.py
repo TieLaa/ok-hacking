@@ -58,24 +58,91 @@ class _FakeMethod:
 
 
 class _FakeExecutor:
-    """`frame` / `width` / `height` 都是 BaseTask 的 property，底层读 self._executor，这里给个假的。"""
+    """`frame` / `width` / `height` 都是 BaseTask 的 property，底层读 self._executor，这里给个假的。
+
+    2026-12-27：这个夹具要**跟着 ok-script 的接口演进补齐**。以前只实现了
+    `next_frame`，结果：
+      - 3.0.35 新增 `nullable_frame()` → `handle_shop` 抛 AttributeError；
+      - `task.py` 的 `swipe` 会调 `self.executor.reset_scene()` → 又抛 AttributeError。
+    两次都是「夹具缺口伪装成业务 bug」（路由回放里变成 `ERR:AttributeError`，
+    差异白名单对不上，很难查）。
+
+    所以这里按 `ok/task/task.py` 实际用到的 executor 接口一次补齐
+    （`nullable_frame` / `reset_scene` / `current_scene` / `wait_scene` /
+    `check_enabled` / `can_capture` / `blocked_by_pause`），语义对齐
+    `ok/task/TaskExecutor.py`。
+    """
 
     def __init__(self, frame):
         self.frame = frame
         self.method = _FakeMethod(frame.shape[1], frame.shape[0])
+        self.scene = None
 
     def next_frame(self, time_out=0):
         """生产里是「重新截一帧」；回归没有新画面，原样返回同一帧即可。"""
         return self.frame
 
     def nullable_frame(self):
-        """ok-script 3.0.35 新增的 API（`task.py` 的 mouse/ocr 等处会调它）。
-
-        2026-12-27：没补它 → `handle_shop` 在路由回放里抛 AttributeError，
-        6 帧被算成「路由行为异常」而不是正常差异，差异白名单对不上。
-        回归夹具要跟着 SDK 的接口演进补齐，否则夹具缺口会伪装成业务 bug。
-        """
+        """`task.py` 的 mouse/ocr/swipe 等处会调它（生产返回当前帧或 None）。"""
         return self.frame
+
+    def reset_scene(self, check_enabled=True):
+        """生产里清掉场景缓存（`task.py: swipe/mouse_*` 都会调）。
+
+        生产语义是把 `_frame` 置 None（下一帧要重新抓）；但回归里**没有新画面**，
+        `next_frame` 只能原样返回同一帧 —— 所以这里只清场景，不清 frame，
+        否则夹具自己就自相矛盾了（`next_frame` 返回 None → 下游 `.shape` 崩）。
+        """
+        self.scene = None
+
+    def current_scene(self):
+        return self.scene
+
+    def wait_scene(self, *args, **kwargs):
+        """生产里等场景变化；回归没有场景概念，返回当前帧。"""
+        return self.frame
+
+    def check_enabled(self):
+        """生产里检查任务是否被禁用；回归里没有禁用态。"""
+
+    def can_capture(self):
+        return True
+
+    def blocked_by_pause(self):
+        return False
+
+    @property
+    def interaction(self):
+        """`task.py` 的 click/swipe/scroll/send_key 都走它（真实类型是 `Interaction`）。
+
+        回归里**不真的操作设备**，所有方法都是空操作 —— 但方法必须存在：
+        2026-12-27 的 6 帧 `ERR:AttributeError` 就是 `swipe` 调
+        `self.executor.interaction.swipe(...)` 时抛的（夹具只实现了
+        `pixel_method` 那一半）。
+        """
+        return _FakeInteraction()
+
+
+class _FakeInteraction:
+    """`TaskExecutor.interaction` 的空实现（回归不真的点击/滑动）。
+
+    **不逐个列方法**：ok-script 每加一个交互方法，逐个补的夹具就会再漏一次 ——
+    2026-12-27 已经因为 `nullable_frame` / `reset_scene` / `interaction`
+    连挂三次，每次都伪装成业务 bug（路由回放里变成 `ERR:AttributeError`，
+    差异白名单对不上）。
+
+    夹具的职责就是「不碰设备」，所以这里用 `__getattr__` 把**任何**方法都变成
+    空操作：漏了哪个新接口也不会再让回归报错。
+    """
+
+    def __getattr__(self, name):
+        if name.startswith("__"):
+            raise AttributeError(name)
+
+        def _noop(*args, **kwargs):
+            return None
+
+        return _noop
 
 
 class _NullEvidence:

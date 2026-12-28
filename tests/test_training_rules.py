@@ -3210,6 +3210,51 @@ class PageRegistry(unittest.TestCase):
                                            "handle_event_choice", 8000)
         self.assertEqual(limit, 0)
 
+    def test_event_choice_excludes_match_in_progress(self):
+        """比赛进行中不能被认成事件选项页（2026-12-27 路由回放发现）。
+
+        比赛画面里有大量「像选项」的东西：中央的球员名（`羽田`/`渐入佳境`）、
+        黄色技能卡（`得分高手`）、底部队容栏（`控卫 羽田 / 分卫 降旗 …`），
+        形态和竖排事件选项一模一样 → 被认成 event_choice 后，路由会去点
+        「渐入佳境」这种球员名，**比赛里点这个是错的**（该点左下角 ▶▶ 快进）。
+
+        排除条件：左下角比赛 HUD（快进/倍速/自动·手动）里有「自动/手动」
+        → 比赛在进行中，不可能有事件选项。
+        安全核查：全量 6170 帧里，被判成 event_choice 的 286 帧中带比赛 HUD 的
+        正好 18 帧，全是比赛进行中的画面，没有真正的选项页被误伤。
+        """
+        from src.tasks.training.pages import classify_page
+
+        # 比赛进行中：中央球员名 + 黄色技能卡 + 底部队容栏 + 左下角 HUD
+        # （坐标按 FakeTask 的 1920x1080 画布给：实拍是 1600x900，等比放大 1.2 倍）
+        in_match = [
+            box(896, 2, "04:30", 127, 48),          # 顶栏比分
+            box(1063, 0, "15", 101, 80),
+            box(720, 250, "渐入佳境", 107, 35),      # 中央球员名（中心 x≈0.40）
+            box(775, 307, "羽田", 43, 23),           # 中心 x≈0.41
+            box(229, 288, "得分高手", 263, 80),      # 黄色技能卡
+            box(986, 929, "控卫", 62, 32),           # 底部队容栏
+            box(1195, 929, "分卫", 62, 32),
+            box(288, 990, "2x", 66, 49),             # 比赛 HUD
+            box(474, 990, "自动", 94, 52),
+        ]
+        task = FakeTask(in_match)
+        page, _cands = classify_page(task, in_match)
+        self.assertNotEqual(page, "event_choice",
+                            "比赛进行中不能认成事件选项页（实际 %s）" % page)
+
+        # 同样的形态但**没有比赛 HUD**（真事件页）→ 仍然要认成 event_choice
+        real_event = [
+            box(720, 250, "渐入佳境", 107, 35),
+            box(775, 307, "羽田", 43, 23),
+            box(229, 288, "得分高手", 263, 80),
+            box(986, 929, "控卫", 62, 32),
+            box(1195, 929, "分卫", 62, 32),
+        ]
+        task2 = FakeTask(real_event)
+        page2, _cands2 = classify_page(task2, real_event)
+        self.assertEqual(page2, "event_choice")
+
     def test_stamina_short_popup_beats_underlying_page(self):
         """专注不足弹框叠在器材页上时，必须认成弹框、路由到 handle_stamina_short。
 
@@ -4252,7 +4297,11 @@ class LoungeSnapshot(unittest.TestCase):
               box(384, 20, "115/130", 232, 48), box(1066, 28, "80", 44, 32)]
     PANEL = [box(214, 830, "投射", 100, 57), box(384, 834, "501/1300", 186, 55),
              box(222, 909, "弹跳", 92, 54), box(388, 917, "999/1450", 86, 46)]
-    HUB = [box(1450, 900, "训练", 120, 60), box(1600, 900, "休息", 120, 60)]
+    # 主按钮格 (0.822~0.956, 0.791~0.929) / 第二格 (0.836~0.933, 0.614~0.715)
+    # 在 1920x1080 的 FakeTask 画布上：主按钮中心 ≈(0.888, 0.861)、
+    # 第二格 ≈(0.885, 0.664)，字号分别过 0.08 / 0.065 门槛
+    # （位置和门槛都来自 2026-12-28 全量 6170 帧实测）。
+    HUB = [box(1625, 885, "训练", 160, 90), box(1619, 677, "休息", 160, 80)]
 
     def _task(self):
         task = FakeTask(self.TOPBAR + self.PANEL + self.HUB)
@@ -4306,7 +4355,8 @@ class LoungeSnapshot(unittest.TestCase):
 
     def test_match_day_hub_snapshot_once(self):
         """比赛日休息室也显示六维面板：handle_training_hub 同样拍快照、且每次进页只拍一次。"""
-        texts = self.TOPBAR + self.PANEL + [box(1450, 900, "比赛", 120, 60)]
+        # 主按钮必须落在 `main_button` 格里（中心 ≈0.888, 0.861、字号 ≥0.08）
+        texts = self.TOPBAR + self.PANEL + [box(1625, 885, "比赛", 160, 90)]
         task = self._task()
         self.assertTrue(task.handle_training_hub(texts))    # 头一拍只等淡入
         self.assertNotIn("attrs", task.info)
@@ -4326,6 +4376,122 @@ class LoungeSnapshot(unittest.TestCase):
         self.assertEqual(task.info["attrs"], {"投射": 501, "弹跳": 999})
         task.handle_training_hub(newer)
         self.assertEqual(task.info["attrs"], {"投射": 601, "弹跳": 999})
+
+
+class MainButtonSlots(unittest.TestCase):
+    """右下角两颗按钮的**精确格**判据（2026-12-28，全量 6170 帧实测）。
+
+    主按钮格 `main_button` (0.822,0.791,0.956,0.929)：训练/比赛/VS/迎战/出行，
+    字号门槛 0.08（实测最小 0.098；赛前准备页的「前往比赛」高只有 0.051）；
+    第二格 `second_button` (0.836,0.614,0.933,0.715)：休息/训练，门槛 0.065
+    （实测 0.068~0.078；弹窗标题「休息」只有 0.050~0.056，比它小一圈）。
+
+    两格互斥：没有一帧同时读到两种主按钮词，四种组合就是全部页面形态
+    （出行+空=周末/雪原出行首页、训练+休息=训练日、比赛+空=比赛日、
+    空+休息=弹窗挡住主按钮的残留）。
+    """
+
+    # FakeTask 画布 1920x1080：主按钮格中心 ≈(1705, 930)、第二格 ≈(1699, 717)
+    TRAIN = box(1625, 885, "训练", 160, 90)
+    MATCH = box(1625, 885, "比赛", 160, 90)
+    OUT = box(1625, 885, "出行", 160, 90)
+    REST = box(1619, 677, "休息", 160, 80)
+    TRAIN_MID = box(1619, 677, "训练", 160, 80)      # 百目鬼加训：训练在第二格
+
+    def test_reads_words_in_main_slot(self):
+        """主按钮格读得到 训练/比赛/出行（三词同位置同尺寸）。"""
+        task = FakeTask([])
+        for label, b in (("训练", self.TRAIN), ("比赛", self.MATCH),
+                         ("出行", self.OUT)):
+            got = task.main_button_box([b])
+            self.assertIsNotNone(got, label)
+            self.assertEqual(got.name.strip(), label)
+
+    def test_reads_rest_in_second_slot(self):
+        task = FakeTask([])
+        got = task.second_button_box([self.REST])
+        self.assertIsNotNone(got)
+        self.assertEqual(got.name.strip(), "休息")
+        # 百目鬼加训那天第二格是「训练」
+        self.assertEqual(task.second_button_box([self.TRAIN_MID]).name.strip(),
+                         "训练")
+
+    def test_non_button_words_rejected(self):
+        """决定 / MAX / 确定 不是主按钮——白名单 + 字号两道闸都挡。
+
+        「决定」中心 (0.918, 0.833) 其实擦进了主按钮格，所以真正挡住它的是
+        **整词白名单**；MAX(0.808) 在格外，字号也不到 0.08。
+        """
+        task = FakeTask([])
+        decide = box(1698, 860, "决定", 130, 80)      # 中心 (0.918, 0.833)
+        maxx = box(1480, 890, "MAX", 100, 60)         # 中心 (0.802, 0.861)
+        sure = box(1537, 938, "确定", 100, 55)        # 中心 (0.816, 0.905)
+        for b in (decide, maxx, sure):
+            self.assertIsNone(task.main_button_box([b]), b.name)
+
+    def test_prepare_page_go_to_match_rejected(self):
+        """赛前准备页的「前往比赛」：中心在格内，但整词≠白名单、高 0.051<0.08。
+
+        2026-12-28 之前用 `main_action` 包含匹配，它会被当成「比赛」→
+        误认成休息室（全量实测 20 帧）。
+        """
+        go = box(1560, 940, "前往比赛", 182, 55)      # 中心 (0.860, 0.896)
+        task = FakeTask([go])
+        self.assertIsNone(task.main_button_box([go]))
+        from src.tasks.training import pages
+        self.assertFalse(pages._is_training_hub(task, [go]))
+
+    def test_small_fragment_rejected(self):
+        """单字残读（OCR 把「训练」读成「练」、宽度 0.065）不过 0.08 门槛。"""
+        frag = box(1740, 875, "练", 60, 106)         # 0.031×0.098
+        self.assertIsNone(FakeTask([]).main_button_box([frag]))
+
+    def test_training_hub_by_slot_combo(self):
+        """分类器：主=比赛 → 休息室；主=出行 → 不是（交给 go_out）。"""
+        from src.tasks.training import pages
+        task = FakeTask([self.MATCH])
+        self.assertTrue(pages._is_training_hub(task, [self.MATCH]))
+        task = FakeTask([self.OUT])
+        self.assertFalse(pages._is_training_hub(task, [self.OUT]))
+        # 百目鬼加训：主=出行、第二格=训练 → 仍是训练日
+        texts = [self.OUT, self.TRAIN_MID]
+        self.assertTrue(pages._is_training_hub(FakeTask(texts), texts))
+
+    def test_go_out_needs_main_button(self):
+        """出行首页只认主按钮=出行：台词里的「出行」不再算。"""
+        from src.tasks.training import pages
+        self.assertTrue(pages._is_go_out(FakeTask([self.OUT]), [self.OUT]))
+        line = box(400, 200, "今天可以出行哦！要不", 330, 40)
+        self.assertFalse(pages._is_go_out(FakeTask([line]), [line]))
+        texts = [self.OUT, self.TRAIN_MID]
+        self.assertFalse(pages._is_go_out(FakeTask(texts), texts))
+
+    def test_hub_gives_way_to_shop_overlay(self):
+        """商店面板叠在训练日页面上时，主按钮在面板下面点不动 → 让给 handle_shop。
+
+        2026-12-28 全量实测 6 帧「hub 判据为真 + 商店签名」，全是商店页；
+        顺序遍历里 hub 抢走会导致商店没买完就跳出（和 handle_training_day 同款让位）。
+        """
+        texts = [self.MATCH, box(800, 140, "本期商店已补给：0/6次", 400, 40),
+                 box(1500, 200, "上新时间", 200, 30)]
+        task = FakeTask(texts)
+        self.assertFalse(task.handle_training_hub(texts))
+        self.assertEqual(task.actions, [])
+
+    def test_hub_gives_way_on_go_out(self):
+        """主按钮=出行 → hub 不认领（周末/雪原出行首页归 handle_go_out）。"""
+        task = FakeTask([self.OUT])
+        self.assertFalse(task.handle_training_hub([self.OUT]))
+        self.assertEqual(task.actions, [])
+
+    def test_hub_waits_on_transition_frame(self):
+        """主按钮读不到、三座建筑都在 → 等（雪原休息室结算/升级过渡帧）。"""
+        texts = [box(200, 400, "球场 Lv.3", 300, 80),
+                 box(200, 520, "餐车 Lv.7", 300, 80),
+                 box(200, 640, "营舍Lv.1", 300, 80)]
+        task = FakeTask(texts)
+        self.assertTrue(task.handle_training_hub(texts))
+        self.assertEqual(task.actions, [])
 
 
 class SubjectRanking(unittest.TestCase):
@@ -11184,8 +11350,10 @@ class OutingOnTrainingDay(unittest.TestCase):
             box(310, 16, stamina, 185, 38),
             box(850, 21, "80", 55, 30),
             box(980, 300, "周六加训！", 200, 44),
-            box(1660, 700, "训练", 200, 50),
-            box(1605, 900, "出行", 200, 60),
+            # 第二格：中心 (0.917, 0.685)，文字框 0.104×0.074（门槛 0.065）
+            box(1660, 700, "训练", 200, 80),
+            # 主按钮格：中心 (0.888, 0.875)，文字框 0.104×0.083（门槛 0.08）
+            box(1605, 900, "出行", 200, 90),
         ]
 
     def _saturday_task(self, stamina):
