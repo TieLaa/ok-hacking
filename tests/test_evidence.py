@@ -94,15 +94,15 @@ class RoundDirs(unittest.TestCase):
         self.assertEqual(line["round"], self.sink.round_id)
         self.assertEqual(line["name"], "下一步")
 
-    def test_meta_records_run_log_offsets(self):
+    def test_meta_records_round_fields(self):
         self.sink.begin_round(captain="近江奏")
         self.sink.end_round("收工", steps=42)
         with open(os.path.join(self.sink.round_dir, "meta.json"), encoding="utf-8") as f:
             meta = json.load(f)
         self.assertEqual(meta["steps"], 42)
         self.assertEqual(meta["end_reason"], "收工")
-        self.assertIn("run_log_start", meta)
-        self.assertIn("run_log_end", meta)
+        self.assertIn("started_at", meta)
+        self.assertIn("ended_at", meta)
 
 
     def test_dump_unmark_cards_without_box(self):
@@ -312,6 +312,122 @@ class SaveOff(unittest.TestCase):
         path = self.sink.begin_round(captain="野上泷", save=True, keep_days=0)
         self.assertTrue(os.path.isdir(path))
         self.assertTrue(self.sink.dump_unknown([], "x", frame=self.frame))
+
+
+class CapRetention(unittest.TestCase):
+    """总量兜底只清存证截图：不碰 reports/标注集，也不被它们的体积挤爆预算。"""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="ok-cap-")
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _pic(self, rel, age_days=0, size=1024):
+        path = os.path.normpath(os.path.join(self.tmp, rel))
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(b"x" * size)
+        stamp = time.time() - age_days * 86400
+        os.utime(path, (stamp, stamp))
+        return path
+
+    def test_cap_skips_reports_and_annotation_dirs(self):
+        self._pic("reports/winter_review/r1/shots/a.png")
+        self._pic("ocr_review/1229-120000_x/a.jpg")
+        self._pic("manual_review/20261229/a.png")
+        self._pic("mate_ocr/a.jpg")
+        self._pic("logs_top_keep.txt")
+        acts = retention.cap_actions([], 1, self.tmp)
+        self.assertEqual(acts, [])
+
+    def test_cap_budget_counts_only_evidence_images_and_deletes_oldest(self):
+        self._pic("reports/big.png", age_days=30, size=10 * 1024 * 1024)
+        old = self._pic("1229-120000_队长甲/debug/old.jpg", age_days=5)
+        mid = self._pic("pre/mid.jpg", age_days=3)
+        new = self._pic("subject_panels/1229-120000_x/new.jpg", age_days=1)
+        # 预算 2KB：三张存证图共 3KB，只删最老的一张就够；reports/big.png 不算进预算
+        acts = retention.cap_actions([], 2 * 1024, self.tmp)
+        self.assertEqual([a["path"] for a in acts], [old])
+        retention.apply(acts)
+        self.assertFalse(os.path.exists(old))
+        self.assertTrue(os.path.exists(mid) and os.path.exists(new))
+        self.assertTrue(os.path.exists(os.path.join(self.tmp, "reports", "big.png")))
+
+
+class LogNamesRegistry(unittest.TestCase):
+    """logs/ 落盘登记（2026-12-29）：代码里写的每个 logs/<名字> 都要先登记。
+
+    subject_panels/run/ 就是这么堆到 5.5 GB 的：文档没登记、保留策略不认、
+    也没有门禁，每跑一次回归还往同一个兜底目录写一批。
+    """
+
+    def test_every_log_literal_is_registered(self):
+        from tools.check_handlers import check_log_names
+        self.assertEqual(check_log_names(), [])
+
+    def test_registry_entries_are_complete(self):
+        from src.tasks.training import config_spec
+        config_keys = {s.key for s in config_spec.ALL}
+        for name, meta in retention.LOG_NAMES.items():
+            self.assertTrue(name and meta["writer"], name)
+            self.assertIn(meta["build"], ("all", "dev"), name)
+            self.assertIsInstance(meta["default"], bool, name)
+            self.assertIsInstance(meta["install_default"], bool, name)
+            if meta["config"] is not None:
+                self.assertIn(meta["config"], config_keys, name)
+            self.assertIn(meta["cleanup"], ("round", "clicks", "daily", "connection",
+                                            "legacy", "cap", "framework", "manual"), name)
+
+    def test_log_enabled_build_and_config_priority(self):
+        # dev 专属项：安装版永远 False，配置也打不开；开发版默认开
+        self.assertFalse(retention.log_enabled("subject_panels", dev=False))
+        self.assertTrue(retention.log_enabled("subject_panels", dev=True))
+        # 两版都可能写的项：config 显式键优先，缺键时按版本取默认
+        key = "<局ID>/unknown"
+        self.assertFalse(retention.log_enabled(key, config={}, dev=False))
+        self.assertTrue(retention.log_enabled(key, config={}, dev=True))
+        self.assertTrue(retention.log_enabled(
+            key, config={"保存调试存证": True}, dev=False))
+        self.assertFalse(retention.log_enabled(
+            key, config={"保存调试存证": False}, dev=True))
+
+    def test_registry_switch_gates_dump_method(self):
+        """总开关 save=True 时，登记表里单个目录的开关仍能单独关掉对应方法。"""
+        from unittest import mock
+        tmp = tempfile.mkdtemp(prefix="ok-evidence-reg-")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        sink = evidence.EvidenceSink()
+        sink.begin_run(tmp)
+        sink.begin_round(captain="近江奏", save=True, keep_days=0)
+        frame = np.zeros((120, 160, 3), dtype=np.uint8)
+        entry = dict(retention.LOG_NAMES["<局ID>/unknown"], config=None,
+                     default=False)
+        with mock.patch.dict(retention.LOG_NAMES, {"<局ID>/unknown": entry}):
+            self.assertIsNone(sink.dump_unknown([], "x", frame))
+            self.assertIsNotNone(sink.dump_debug([], "x", frame))
+
+    def test_ast_gate_catches_variable_join_and_skips_docstring(self):
+        import ast
+        from tools.check_handlers import _log_name_hits
+        src = (
+            '"""示例：logs/fake_doc_dir 不算。"""\n'
+            'import os\n'
+            'SUB = "unregistered_xyz"\n'
+            'p = os.path.join(\n    "logs",\n    SUB,\n)\n'
+            'q = os.path.join(os.path.join(ROOT, "logs"), "nested_unreg")\n'
+            '# logs/also_comment 不算\n'
+        )
+        keys = [k for _ln, _label, k in _log_name_hits(ast.parse(src))]
+        self.assertIn("unregistered_xyz", keys)
+        self.assertIn("nested_unreg", keys)
+        self.assertNotIn("fake_doc_dir", keys)
+        self.assertNotIn("also_comment", keys)
+
+    def test_regression_null_evidence_keeps_save_off(self):
+        """回归替身必须是假值：__getattr__ 会把缺失的 save 变成真值函数。"""
+        from tools.check_handlers import _NullEvidence
+        self.assertFalse(_NullEvidence.save)
 
 
 if __name__ == "__main__":

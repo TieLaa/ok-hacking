@@ -9,6 +9,7 @@ import time
 
 from ok.feature.Box import Box
 
+from src.tasks import retention
 from src.tasks.training import attributes, page_signatures, params, records, roster
 from src.tasks.training import pages as page_registry
 from src.tasks.training import results as round_results
@@ -122,7 +123,7 @@ class TrainingHandlers:
             day = f"第{key[0]}周 星期{key[1]}" if key else ""
             name = records.record(self, value, self.frame,
                                   captain=round_results._captain(self), day=day,
-                                  save_image=bool(self.config.get("自动存图")))
+                                  save_image=retention.log_enabled("newrecord", self.config))
             if name is not None:
                 where = f" → newrecord/{name}" if name else "（只记数字，未存图）"
                 self.log_info(f"倍率破纪录：{value}%{where}", notify=True)

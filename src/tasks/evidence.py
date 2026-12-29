@@ -30,8 +30,8 @@
 裁行、框架按天日志、失效连接记录**四类的判据与实现都在
 `src/tasks/retention.py`**（2026-11-10 归集，运行时与运维脚本共用一套）。
 
-用户 2026-11-10 口径：**不做 jpg 开关** —— 真需要调试时没有图更麻烦，
-靠按局清理控制体积。
+开关（2026-12-29 更新）：总开关是配置项「保存调试存证」（安装包默认关），
+各子目录另有 `retention.LOG_NAMES` 登记表开关，统一由 `_enabled()` 判定。
 """
 
 import json
@@ -95,7 +95,9 @@ class EvidenceSink:
         self.root = ""          # 本次运行的产物根
         self.round_id = ""      # 当前局ID
         self.round_dir = ""     # 当前局目录（绝对路径）
-        self.save = True        # 是否落盘（安装包默认关，见 config「保存调试存证」）
+        # 初始默认走登记表（安装版默认关）；begin_round 会按当次 save 参数重设
+        self.save = retention.log_enabled("<局ID>")
+        self.config = None      # 任务 config（由 AttemptSupport.evidence 注入），供登记表开关查询
         self._last_snap = 0.0   # 事件存帧限流
         self._meta = {}
         self._log = None        # 存证失败时用任务自己的 log_debug 打一行
@@ -134,7 +136,7 @@ class EvidenceSink:
             self.begin_run()
         self.prune(keep_days)
 
-        self.save = bool(save)
+        self.save = bool(save) and retention.log_enabled("<局ID>", self.config)
         if not self.save:
             self.round_id = ""
             self.round_dir = ""
@@ -164,19 +166,14 @@ class EvidenceSink:
             "handover": bool(handover),
             "started_at": time.strftime("%Y-%m-%d %H:%M:%S"),
             "started_ts": round(time.time(), 3),
-            "run_log": os.path.join("logs", "run.log"),
-            "run_log_start": self._log_size(),
         }
         self._write_meta()
         return self.round_dir
 
     def end_round(self, reason="", steps=0, **extra):
-        """收工：把结束时间 / 步数 / run.log 偏移写回 meta.json。
+        """收工：把结束时间 / 步数写回 meta.json。
 
         额外的字段（流派等开局后才知道的）用 `**extra` 传进来合并。
-        `run_log_start/end` 是 `logs/run.log` 的字节偏移，复盘时可以按
-        `[start, end)` 把这一局的进程日志整段切出来（进程日志是连续写的，
-        没法按目录分）。
         """
         if not self.round_dir:
             return
@@ -186,7 +183,6 @@ class EvidenceSink:
             "ended_ts": round(time.time(), 3),
             "steps": int(steps or 0),
             "end_reason": reason,
-            "run_log_end": self._log_size(),
         })
         self._write_meta()
 
@@ -208,18 +204,15 @@ class EvidenceSink:
         except OSError:
             pass
 
-    @staticmethod
-    def _log_size():
-        try:
-            return os.path.getsize(os.path.join(LOG_ROOT, "run.log"))
-        except OSError:
-            return 0
+    def _enabled(self, key):
+        """总开关 `self.save` 且登记表 `retention.LOG_NAMES[key]` 开关打开。"""
+        return self.save and retention.log_enabled(key, self.config)
 
     # ---------- 四类存证 ----------
 
     def snap_event(self, handler, texts, frame=None, clicks=None):
         """事件级截图 + JSON（报告页「事件 ↔ 截图」用）。同一秒最多一张。"""
-        if not self.save:
+        if not self._enabled("<局ID>/events"):
             return None
         now = time.time()
         if now - self._last_snap < 1.0:
@@ -243,7 +236,7 @@ class EvidenceSink:
 
     def dump_unknown(self, texts, tag, frame=None, step=0, header=""):
         """完全认不出来的界面：jpg + OCR 文本（文本才是排查时真正读的东西）。"""
-        if not self.save:
+        if not self._enabled("<局ID>/unknown"):
             return None
         try:
             base = os.path.join(self._sub("unknown"), f"{_stamp()}_{tag}_s{step}")
@@ -259,7 +252,7 @@ class EvidenceSink:
 
     def dump_unmark(self, texts, tag, frame=None, step=0, cards=None, picked=None, note=""):
         """未标注样本：按品质色猜着选的页面，三件套 jpg/txt/json。"""
-        if not self.save:
+        if not self._enabled("<局ID>/unmark"):
             return None
         try:
             base = os.path.join(self._sub("unmark"), f"{_stamp()}_{tag}_s{step}")
@@ -281,7 +274,7 @@ class EvidenceSink:
 
     def dump_debug(self, texts, tag, frame=None, summary="", actions=None):
         """点不动 / 异常的调试包：frame.jpg + ocr.txt + actions.txt + threads.txt。"""
-        if not self.save:
+        if not self._enabled("<局ID>/debug"):
             return None
         try:
             folder = self._sub("debug", f"{_stamp()}_{tag}")
@@ -303,7 +296,7 @@ class EvidenceSink:
 
     def dump_frame(self, kind, texts, frame=None, idx=0, header=""):
         """限流校准帧（技能三选一 / 炒股 / 科目页）：`<kind><序号>` 由调用方管。"""
-        if not self.save:
+        if not self._enabled("<局ID>/debug"):
             return None
         try:
             stamp = _stamp()
@@ -324,7 +317,7 @@ class EvidenceSink:
 
     def click(self, record):
         """每次点击一行，追加到全局 `logs/clicks.jsonl`（带 round）。"""
-        if not self.save:
+        if not self._enabled("clicks.jsonl"):
             return
         try:
             os.makedirs(os.path.dirname(CLICK_LOG), exist_ok=True)

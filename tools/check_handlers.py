@@ -19,6 +19,7 @@ import ast
 import glob
 import json
 import os
+import re
 import sys
 import time
 
@@ -155,6 +156,10 @@ class _NullEvidence:
     root = ""
     round_dir = ""
     round_id = ""
+    # 必须是假值：`__getattr__` 会把 save 返回成 _noop 函数（真值），
+    # 于是 dump_panel_crop 的 `evidence.save` 闸门形同虚设，回归每帧都往
+    # logs/subject_panels/run/ 写一张（实测堆到 5.1 GB / 47,995 张）。
+    save = False
 
     @staticmethod
     def _noop(*args, **kwargs):
@@ -886,6 +891,125 @@ def check_undefined_names():
     return problems
 
 
+# 落盘登记：代码里写出的 `logs/<名字>`、`newrecord/...`、`screenshots/...` 都要在
+# `retention.LOG_NAMES` 里登记（`newrecord` / `screenshots` 登记的是整个根目录）。
+_LOG_ROOTS = ("logs", "newrecord", "screenshots")
+_LOG_ROOT_NAMES = {"LOG_ROOT", "LOGS"}
+
+
+def _static_str(node, env, depth=0):
+    """解析字符串常量、简单变量赋值与字面量 `os.path.join`，解析不了返回 None。"""
+    if depth > 6:
+        return None
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.Name) and node.id in env:
+        return _static_str(env[node.id], env, depth + 1)
+    if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "join" and node.args):
+        parts = []
+        for arg in node.args:
+            s = _static_str(arg, env, depth + 1)
+            if s is None:
+                return None
+            parts.append(s)
+        return "/".join(parts)
+    return None
+
+
+def _join_segments(node, env, depth=0):
+    """把路径表达式拆成段列表；动态段（变量、ROOT 等）用 None 占位。"""
+    if depth > 6:
+        return [None]
+    if ((isinstance(node, ast.Name) and node.id in _LOG_ROOT_NAMES)
+            or (isinstance(node, ast.Attribute) and node.attr in _LOG_ROOT_NAMES)):
+        return ["logs"]
+    s = _static_str(node, env)
+    if s is not None:
+        return s.replace("\\", "/").split("/")
+    if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "join"):
+        segs = []
+        for arg in node.args:
+            segs.extend(_join_segments(arg, env, depth + 1))
+        return segs
+    return [None]
+
+
+def _log_name_hits(tree):
+    """从 AST 找 `(lineno, 展示路径, 登记表 key)`；只看代码节点，跳过 docstring。"""
+    skip = _docstring_ids(tree)
+    env = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 \
+                and isinstance(node.targets[0], ast.Name):
+            env[node.targets[0].id] = node.value
+
+    for node in ast.walk(tree):
+        if id(node) in skip:
+            continue
+        if isinstance(node, ast.Call):
+            if not (isinstance(node.func, ast.Attribute) and node.func.attr == "join"):
+                continue
+            segs = _join_segments(node, env)
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            segs = node.value.replace("\\", "/").split("/")
+        else:
+            continue
+
+        for i in range(len(segs) - 1):
+            root, child = segs[i], segs[i + 1]
+            if root not in _LOG_ROOTS or child is None:
+                continue
+            if root != "logs":
+                yield node.lineno, f"{root}/{child}", root
+                continue
+            key = child.replace("*", "")
+            if not key or (key != "<局ID>" and not re.fullmatch(r"[A-Za-z0-9_.\-]+", key)):
+                continue              # 中文提示语、glob `logs/*` 等不是落盘目录名
+            yield node.lineno, f"logs/{key}", key
+
+
+def check_log_names(root=None):
+    """落盘登记门禁（AST）：代码里写的 `logs/<名字>` 等路径都要先登记。
+
+    2026-12-29 事故：`logs/subject_panels/run/` 从 2026-11-17 起每跑一次回归就写一批，
+    文档没登记、保留策略不认、也没有门禁，堆到 5.5 GB / 47,995 张才被发现。
+    用 AST 不用逐行正则：变量拼接（`SUB = "x"` + `join("logs", SUB)`）和多行 `join`
+    都能抓到，注释和 docstring 里的示例不会误报。
+    """
+    from src.tasks import retention
+    root = root or ROOT
+    problems = []
+    for sub in ("src", "tools"):
+        for dp, _, files in os.walk(os.path.join(root, sub)):
+            if "__pycache__" in dp:
+                continue
+            for f in sorted(files):
+                if not f.endswith(".py"):
+                    continue
+                path = os.path.join(dp, f)
+                rel = os.path.relpath(path, root).replace("\\", "/")
+                try:
+                    with open(path, encoding="utf-8") as fh:
+                        tree = ast.parse(fh.read(), filename=path)
+                except (OSError, SyntaxError) as e:
+                    problems.append(f"{rel}: 解析失败 {type(e).__name__}")
+                    continue
+                reported = set()
+                for lineno, label, key in _log_name_hits(tree):
+                    if key in retention.LOG_NAMES or (lineno, key) in reported:
+                        continue
+                    reported.add((lineno, key))
+                    problems.append(
+                        f"{rel}:{lineno} {label} 没在 retention.LOG_NAMES 登记"
+                        f"（先说清谁写、哪个版本写、开关与谁清）")
+    print(f"落盘登记门禁：logs/newrecord/screenshots 未登记的名字 {len(problems)} 处")
+    for item in problems:
+        print(f"  - {item}")
+    return problems
+
+
 def check_mojibake():
     """源码里不许出现 U+FFFD —— 那是被 GBK 吃掉的字符，中文已经丢了。
 
@@ -1069,11 +1193,12 @@ def main():
     roster_problems = check_roster()
     moji_problems = check_mojibake()
     name_problems = check_undefined_names()
+    log_problems = check_log_names()
 
     failed = bool(fails or misses or crashes or arch_problems or label_problems
                   or date_problems or place_problems or inter_problems
                   or config_problems or roster_problems or moji_problems
-                  or name_problems)
+                  or name_problems or log_problems)
     # 中文结果落盘（UTF-8）：stdout 可能被父进程按 cp936 解码（见 tools/_console.py）。
     lines = ["# check_handlers 报告",
              f"结果：{'失败' if failed else '通过'}",

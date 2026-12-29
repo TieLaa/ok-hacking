@@ -71,6 +71,10 @@ TIMELINE_EVENT_NAMES = {
 # 监控页时间线保留的条数（UI 那边最多显示 8 条）。
 UI_EVENT_LIMIT = 12
 
+#: 选项页复检等待拍数（2026-12-29 用户口径）：动画没出来 / 进早了 → 认不出
+#: 两张黄卡 → 等这么多拍再看；等不到就放弃认领。1 拍 = 约 0.3~0.5 秒。
+CHOICE_RETRY_TICKS = 1
+
 # 监控页「最近事件」详情列 = 本拍识别到的文字。
 # 一帧 OCR 常有 20~40 条（专注、金币、按钮、顶栏都算），单行放不下，
 # 取前几条去重后截断；保留顺序（OCR 的检测顺序），不排序 —— 排序会让
@@ -399,6 +403,25 @@ class TrainingFlowMixin:
                 self._sig_changed_at = time.time()
                 prep.wait_heartbeat(self)
 
+            # 选项页复检（2026-12-29 用户口径）：上一拍几何未达标或内容缺失 →
+            # 没认全两张黄卡，可能是动画没出来/进早了。**这一拍什么都不点**，
+            # 等下一拍再看；等不到就放弃认领。
+            # 等待期要挂起看门狗：不点击却让「界面没变」计时器走，会被误判成
+            # 「点了没反应」而接管 —— 接管会点错（点第一个按钮 = 选错卡）。
+            if getattr(self, "_choice_retry", False):
+                self._choice_retry_ticks += 1
+                if self._choice_retry_ticks <= CHOICE_RETRY_TICKS:
+                    self._sig_after_click = None
+                    self._no_change = 0
+                    self._last_click_at = 0.0
+                    self._sig_changed_at = time.time()
+                    self.sleep(interval)
+                    continue
+                self._choice_retry = False
+                self._choice_retry_ticks = 0
+            else:
+                self._choice_retry_ticks = 0
+
             # ---- 卡住就**立刻接管**（用户 2026-11-04 两条口径）----
             # ① 点击后 3 秒界面没变化；② 同一天点击超过 100 下。
             # **必须优先于所有 handler** —— 否则「handler 一直命中、点了没反应」会空转到死
@@ -568,6 +591,10 @@ class TrainingFlowMixin:
         self._gacha_refresh_pending = False  # 扭蛋转运刷新：上一局刷过后是否还没重判
         self._arcade_wait_since = 0.0
         self._skip_requested_at = 0.0
+        # 选项页复检（2026-12-29 用户口径）：动画没出来 / 进早了 → 这一拍
+        # 认不出两张黄卡 → 等一拍再看；等不到才放弃认领。
+        self._choice_retry = False
+        self._choice_retry_ticks = 0
         self._no_change = 0
         self._sig_after_click = None
         self._stuck_rounds = 0
@@ -1163,6 +1190,10 @@ class TrainingFlowMixin:
         for handler in self.HANDLERS:
             if self._try_handler(handler, texts, frame):
                 return True
+        # 选项页复检中：这一拍**什么都不点**（几何/内容没达标时可能是动画
+        # 没出来，让别的 handler 接手就会点错 —— 2026-12-29 用户口径）。
+        if getattr(self, "_choice_retry", False):
+            return True
         return False
 
     def _routed_handlers(self, page):

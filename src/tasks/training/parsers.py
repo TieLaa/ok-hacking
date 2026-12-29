@@ -12,12 +12,12 @@ import numpy as np
 
 from ok.feature.Box import Box
 
+from src.tasks import retention
 from src.tasks.ui import Defs
 from src.tasks.ui import labels
 from src.tasks.ui import zoom_reread
 from src.ocr_tuning import DET_LIMIT_SIDE_LEN
 from src.tasks.training import codex
-from src.tasks.training import config_spec
 from src.tasks.training import roster
 from src.tasks.training.constants import SHOP_ITEMS, STYLE_ALIASES
 
@@ -2944,8 +2944,8 @@ class TrainingParsersMixin:
         原来每局 120 张全落进 `subject_panels/run/`（实测堆到 5.1 GB），
         而且没有任何代码读它。
         """
-        if not config_spec.is_dev_build() or not getattr(
-                getattr(self, "evidence", None), "save", False):
+        if (not retention.log_enabled("subject_panels", getattr(self, "config", None))
+                or not getattr(getattr(self, "evidence", None), "save", False)):
             return
         try:
             import os

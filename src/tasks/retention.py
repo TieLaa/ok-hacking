@@ -22,6 +22,10 @@
     legacy      2026-11-10 之前的平铺目录 logs/{events,unknown,unmark,debug}/
     cap         总量上限兜底（最老的截图先删）
 
+落盘登记与开关：`LOG_NAMES` 记每个落盘名字的写入方、版本（`all`/`dev`）、默认开关
+（`default` / `install_default`）、对应 GUI 配置键（`config`）和清理归属（`cleanup`）；
+运行时写盘点统一查 `log_enabled()`，代码里出现没登记的路径由 `check_log_names()` 拦截。
+
 `logs/mcp/<run_id>/` 整个 run 目录不在这里管：ok-script 3.0 起由框架按
 `mcp.retention_days`（默认 7 天，仅终态 run）自行清理；本模块只负责它里面的
 `<局ID>/` 存证目录（`round`）。
@@ -60,6 +64,203 @@ LEGACY = (("unknown", 3, True), ("unmark", 3, True),
 
 RUNTIME = ("round", "clicks", "daily", "connection")
 ALL = RUNTIME + ("legacy", "cap")
+
+#: 落盘登记表：`logs/` 顶层名字、`<局ID>/...` 局内目录及 `newrecord`/`screenshots` 的开关家。
+#:   writer          谁写（历史残留注明来源与停用时间）
+#:   build           all = 两版都可能写；dev = 只有开发版写，安装版永不写（开关也打不开）
+#:   default         开发版默认开关
+#:   install_default 安装版默认开关
+#:   config          覆盖开关的 GUI 配置键（None = 不绑 GUI 键，只看上面两个默认值）
+#:   cleanup         `plan(kinds=...)` 类别名；framework = 框架自清；manual = 不自动清
+#: 新增落盘点**先在这里登记再写代码**：`tools/check_handlers.py` 的
+#: `check_log_names()` 用 AST 扫 `src/` + `tools/`，没登记就让回归失败。
+LOG_NAMES = {
+    # 运行期局内存证（EvidenceSink 各方法真正查询 log_enabled）
+    "<局ID>": {
+        "writer": "evidence.EvidenceSink.begin_round（局目录容器与 meta.json）",
+        "build": "all", "default": True, "install_default": False,
+        "config": "保存调试存证", "cleanup": "round",
+    },
+    "<局ID>/events": {
+        "writer": "evidence.EvidenceSink.snap_event（事件截图 + json）",
+        "build": "all", "default": True, "install_default": False,
+        "config": "保存调试存证", "cleanup": "round",
+    },
+    "<局ID>/unknown": {
+        "writer": "evidence.EvidenceSink.dump_unknown（未识别界面 jpg + txt）",
+        "build": "all", "default": True, "install_default": False,
+        "config": "保存调试存证", "cleanup": "round",
+    },
+    "<局ID>/unmark": {
+        "writer": "evidence.EvidenceSink.dump_unmark（未标注样本 jpg + txt + json）",
+        "build": "all", "default": True, "install_default": False,
+        "config": "保存调试存证", "cleanup": "round",
+    },
+    "<局ID>/debug": {
+        "writer": "evidence.EvidenceSink.dump_debug / dump_frame（调试包与校准帧）",
+        "build": "all", "default": True, "install_default": False,
+        "config": "保存调试存证", "cleanup": "round",
+    },
+    "pre": {
+        "writer": "evidence.EvidenceSink.dir（局还没开始时的存证兜底目录）",
+        "build": "all", "default": True, "install_default": False,
+        "config": "保存调试存证", "cleanup": "manual",
+    },
+    "clicks.jsonl": {
+        "writer": "evidence.EvidenceSink.click（全局点击流水，按保留期裁行）",
+        "build": "all", "default": True, "install_default": False,
+        "config": "保存调试存证", "cleanup": "clicks",
+    },
+    # 报告与冬季审查
+    "reports": {
+        "writer": "training.results / winter_review / tools._console / ocr_regression / report_web",
+        "build": "all", "default": True, "install_default": True,
+        "config": None, "cleanup": "manual",
+    },
+    "screenshots/winter_*": {
+        "writer": "training.winter_review（winter_* PNG 对，及审查包 shots/ 里的对应副本）",
+        "build": "all", "default": True, "install_default": False,
+        "config": None, "cleanup": "manual",
+    },
+    "winter_pending.json": {
+        "writer": "training.winter_review._write_pending（开发版挂起等待推理标记）",
+        "build": "dev", "default": True, "install_default": False,
+        "config": None, "cleanup": "manual",
+    },
+    "winter_resume.json": {
+        "writer": "外部放行信号（人工/agent 推理后写入），winter_review.clear_resume 删",
+        "build": "dev", "default": True, "install_default": False,
+        "config": None, "cleanup": "manual",
+    },
+    # 框架与历史日志
+    "mcp": {
+        "writer": "ok-script MCP runner（<run_id>/）+ tools/mcp（next_captain.json 等）",
+        "build": "all", "default": True, "install_default": True,
+        "config": None, "cleanup": "framework",
+    },
+    "ok-script.log": {
+        "writer": "ok-script 框架日志（活跃文件永不删；带日期的按天日志归 daily）",
+        "build": "all", "default": True, "install_default": True,
+        "config": None, "cleanup": "daily",
+    },
+    "run.log": {
+        "writer": "历史框架兜底日志（2026-12-23 起停用，含 run.log.1~.3 轮转残留）",
+        "build": "all", "default": False, "install_default": False,
+        "config": None, "cleanup": "manual",
+    },
+    # 开发版专属（运行期裁图 + 手动工具输出）
+    "subject_panels": {
+        "writer": "training.parsers.dump_panel_crop（开发版 + 保存调试存证才写）",
+        "build": "dev", "default": True, "install_default": False,
+        "config": None, "cleanup": "manual",
+    },
+    "choice_samples": {
+        "writer": "training.handlers.match.collect_choice_samples（黄框选项页采集：整帧+卡片裁图+OCR+几何）",
+        "build": "dev", "default": True, "install_default": False,
+        "config": None, "cleanup": "manual",
+    },
+    "dev": {
+        "writer": "tools/check_pages / replay_frames / check_behavior / mcp/shot / mcp/diag",
+        "build": "dev", "default": True, "install_default": False,
+        "config": None, "cleanup": "manual",
+    },
+    "captures": {
+        "writer": "tools/codex_catalog_build / tools/mcp/codex_harvest",
+        "build": "dev", "default": True, "install_default": False,
+        "config": None, "cleanup": "manual",
+    },
+    "history": {
+        "writer": "tools/probe_history",
+        "build": "dev", "default": True, "install_default": False,
+        "config": None, "cleanup": "manual",
+    },
+    "topbar": {
+        "writer": "tools/probe_topbar",
+        "build": "dev", "default": True, "install_default": False,
+        "config": None, "cleanup": "manual",
+    },
+    "subject_stamina": {
+        "writer": "tools/probe_subject_stamina",
+        "build": "dev", "default": True, "install_default": False,
+        "config": None, "cleanup": "manual",
+    },
+    "manual_review": {
+        "writer": "tools/manual_record（manual_review_page 读取/导出）",
+        "build": "dev", "default": True, "install_default": False,
+        "config": None, "cleanup": "manual",
+    },
+    "mate_ocr": {
+        "writer": "tools/mate_label / mate_box_label",
+        "build": "dev", "default": True, "install_default": False,
+        "config": None, "cleanup": "manual",
+    },
+    "ocr_review": {
+        "writer": "tools/ocr_review_page（写 index.html；目录内历史原图来自已移除的探针）",
+        "build": "dev", "default": True, "install_default": False,
+        "config": None, "cleanup": "manual",
+    },
+    "shop_card_probe": {
+        "writer": "tools/shop_card_probe",
+        "build": "dev", "default": True, "install_default": False,
+        "config": None, "cleanup": "manual",
+    },
+    "run_session": {
+        "writer": "tools/watch_run（--out 默认目录及历史 run_session* 输出）",
+        "build": "dev", "default": True, "install_default": False,
+        "config": None, "cleanup": "manual",
+    },
+    # 2026-11-10 之前的顶层平铺老目录（当前代码不写顶层，仅 legacy 清理认领；
+    # 现役局内同名子目录见上面的 <局ID>/events 等）
+    "events": {
+        "writer": "legacy 顶层平铺目录（2026-11-10 前，当前代码不再写）",
+        "build": "all", "default": False, "install_default": False,
+        "config": None, "cleanup": "legacy",
+    },
+    "unknown": {
+        "writer": "legacy 顶层平铺目录（2026-11-10 前，当前代码不再写）",
+        "build": "all", "default": False, "install_default": False,
+        "config": None, "cleanup": "legacy",
+    },
+    "unmark": {
+        "writer": "legacy 顶层平铺目录（2026-11-10 前，当前代码不再写）",
+        "build": "all", "default": False, "install_default": False,
+        "config": None, "cleanup": "legacy",
+    },
+    "debug": {
+        "writer": "legacy 顶层平铺目录（2026-11-10 前，当前代码不再写）",
+        "build": "all", "default": False, "install_default": False,
+        "config": None, "cleanup": "legacy",
+    },
+    # logs/ 之外的存证根
+    "newrecord": {
+        "writer": "training.records（boost_records.json 数字始终写；破纪录 jpg 由「自动存图」控制）",
+        "build": "all", "default": True, "install_default": True,
+        "config": "自动存图", "cleanup": "manual",
+    },
+    "screenshots": {
+        "writer": "ok-script 诊断页截图目录（框架按 7 天/体积上限清；winter_* 开关见 screenshots/winter_*）",
+        "build": "all", "default": True, "install_default": True,
+        "config": None, "cleanup": "framework",
+    },
+}
+
+
+def log_enabled(name, config=None, dev=None):
+    """登记表开关的唯一运行时查询口。
+
+    优先级：安装版对 `build="dev"` 一律 False → `config` 里显式存在的 `entry["config"]` 键
+    → 按开发版/安装版取 `default` / `install_default`。`dev` 参数只给测试注入用。
+    """
+    entry = LOG_NAMES[name]
+    if dev is None:
+        from src.tasks.training import config_spec
+        dev = config_spec.is_dev_build()
+    if entry["build"] == "dev" and not dev:
+        return False
+    key = entry["config"]
+    if config is not None and key and key in config:
+        return bool(config[key])
+    return bool(entry["default"] if dev else entry["install_default"])
 
 
 # ---------- 通用 ----------
@@ -320,30 +521,47 @@ def legacy_actions(legacy_days, log_dir):
 
 # ---------- cap：总量上限兜底 ----------
 
+#: cap 只管这些顶层存证目录里的图片。reports（冬季/OCR 审查包）和
+#: ocr_review / manual_review / mate_ocr（图与同名 json / jsonl 标注配对）
+#: 永不进 cap：只删图会毁掉审查包和人工标注，且违反「永不删 logs/reports/」。
+CAP_DIRS = ("pre", "subject_panels")
+
+
 def cap_actions(planned, max_bytes, log_dir):
+    """存证截图总量超 `max_bytes` 时，从最老的存证截图开始删到预算内。
+
+    预算只算存证截图本身（不含报告、标注集、txt/json），否则 reports/ 变大
+    会把局内存证图 100% 清空也凑不够预算。
+    """
     if not max_bytes:
-        return []
-    have = _size_of(log_dir) - sum(a["size"] for a in planned)
-    if have <= max_bytes:
         return []
     picked = {a["path"] for a in planned}
     picked_dirs = tuple(p + os.sep for p in picked if os.path.isdir(p))
+    try:
+        roots = [os.path.join(log_dir, n) for n in os.listdir(log_dir)
+                 if is_round_dir(os.path.join(log_dir, n)) or n in CAP_DIRS]
+    except OSError:
+        return []
     images = []
-    for dirpath, _dirs, files in os.walk(log_dir):
-        for name in files:
-            if not name.lower().endswith(IMAGE_EXTS):
-                continue
-            path = os.path.join(dirpath, name)
-            if path in picked or (picked_dirs and path.startswith(picked_dirs)):
-                continue
-            images.append((_ages(path), path, _size_of(path)))
+    for root in roots:
+        for dirpath, _dirs, files in os.walk(root):
+            for name in files:
+                if not name.lower().endswith(IMAGE_EXTS):
+                    continue
+                path = os.path.join(dirpath, name)
+                if path in picked or (picked_dirs and path.startswith(picked_dirs)):
+                    continue
+                images.append((_ages(path), path, _size_of(path)))
+    have = sum(size for _mtime, _path, size in images)
+    if have <= max_bytes:
+        return []
     images.sort()
     out = []
     freed = 0
     for _mtime, path, size in images:
         if have - freed <= max_bytes:
             break
-        out.append(_act("cap", path, size, "总量上限：最老的截图先删", "remove"))
+        out.append(_act("cap", path, size, "总量上限：最老的存证截图先删", "remove"))
         freed += size
     return out
 

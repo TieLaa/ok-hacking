@@ -2991,7 +2991,34 @@ class EventCardChoices(unittest.TestCase):
         cv2.rectangle(task.frame, (406, 861), (926, 1020), (0, 180, 255), 5)
         cv2.rectangle(task.frame, (992, 861), (1512, 1020), (0, 180, 255), 5)
         self.assertTrue(task.handle_event_choice(texts))
-        self.assertEqual(task.actions[-1][1], "把大爷扶起来")
+        # 2026-12-30 用户口径：优先级改成「技能 > 精力 > 属性」，精力+10 只要
+        # 缺口（上限−当前）> 门槛就选 —— 这帧缺口 39 > 10 → 选精力那张。
+        # 旧规则（排除纯回精力）选的是「把大爷扶起来」（属性上限）。
+        self.assertEqual(task.actions[-1][1], "和大爷道歉")
+
+    def test_park_story_keeps_stamina_when_gap_unknown(self):
+        """缺口**读不到**时：不猜、但也不放弃精力这一档 → 选精力那张。
+
+        这页顶栏没有精力数据，门槛调大也不该把精力档直接丢掉
+        （「能不能用上」由后面的「能用上的精力」决定）。
+        门槛生效的场景见 tests/test_choices.py 的 test_stamina_skipped_when_gap_small。
+        """
+        if cv2 is None:
+            self.skipTest("没有 cv2")
+        texts = [
+            box(522, 479, "篮球社集体在公园打街球时，身为主力的她一个", 863, 40),
+            box(536, 878, "和大爷道歉", 262, 60),
+            box(1098, 878, "把大爷扶起来", 314, 60),
+            box(585, 954, "精力+10", 166, 41),
+            box(1130, 954, "获得体能上限", 244, 46),
+        ]
+        task = FakeTask(texts)
+        cv2.rectangle(task.frame, (406, 861), (926, 1020), (0, 180, 255), 5)
+        cv2.rectangle(task.frame, (992, 861), (1512, 1020), (0, 180, 255), 5)
+        task.config = dict(task.config)
+        task.config["选项卡精力门槛"] = 999
+        self.assertTrue(task.handle_event_choice(texts))
+        self.assertEqual(task.actions[-1][1], "和大爷道歉")
 
     def test_character_event_colored_line_is_default(self):
         """角色事件二选一：彩条（带头像）vs 白条 → 默认点彩条（2026-11-17 用户口径）。
@@ -7465,6 +7492,94 @@ class CodexCatalogRules(unittest.TestCase):
                 self.assertIsNone(best, (name, style))
                 self.assertIn("不买", detail)
 
+    def test_cap_drop_card_needs_week6_friday(self):
+        """2026-12-29 用户口径：「以寒淬骨」普通款掉精力上限 → 第6周周五起才买。
+
+        起点为什么是第6周周五：扭蛋只有周末能买；第7周没有任何训练日
+        （日志实测），上限掉了也没训练可浪费；野上泷周五能出行，第6周周五
+        买完正好赶上第7周没训练。
+        """
+        # 第6周周五 → 买
+        task = FakeTask([])
+        best, _detail, _ = task.gacha_candidates(
+            [self._card("以寒淬骨", "金", 100,
+                        effect="主力体能、意识各+105，本局精力上限-20")],
+            stamina=100, stamina_max=130, money=500, week=6, day="五")
+        self.assertEqual(best["name"], "以寒淬骨")
+
+        # 第6周周六/日、第5周及更早 → 不买
+        for week, day in ((6, "六"), (6, "日"), (5, "六"), (5, "五")):
+            task = FakeTask([])
+            best, detail, _ = task.gacha_candidates(
+                [self._card("以寒淬骨", "金", 100,
+                            effect="主力体能、意识各+105，本局精力上限-20")],
+                stamina=100, stamina_max=130, money=500, week=week, day=day)
+            self.assertIsNone(best, (week, day))
+            self.assertIn("降精力上限", detail)
+
+        # 第 7 周整周都在门槛之后 → 买（第7周没有训练日，掉了也不亏）
+        task = FakeTask([])
+        best, _detail, _ = task.gacha_candidates(
+            [self._card("以寒淬骨", "金", 100,
+                        effect="主力体能、意识各+105，本局精力上限-20")],
+            stamina=100, stamina_max=130, money=500, week=7, day="一")
+        self.assertEqual(best["name"], "以寒淬骨")
+
+        # 周数/星期读不到 → 保守不买（跟「XX暴涨」同一口径）
+        task = FakeTask([])
+        best, detail, _ = task.gacha_candidates(
+            [self._card("以寒淬骨", "金", 100,
+                        effect="主力体能、意识各+105，本局精力上限-20")],
+            stamina=100, stamina_max=130, money=500, week=None, day=None)
+        self.assertIsNone(best)
+        self.assertIn("读不到", detail)
+
+    def test_enhanced_cap_drop_card_bypasses_week_gate(self):
+        """增强款抵消负面：卡面写「增强 | 精力上限不降低」→ 不受第6周周五的闸。
+
+        判据是**卡面那行抵消说明**（实跑 OCR 读到的是一整框
+        「增强精力上限不降低」），不是卡名带不带 +。
+        """
+        task = FakeTask([])
+        best, _detail, _ = task.gacha_candidates(
+            [self._card("以寒淬骨+", "金", 100,
+                        effect="增强精力上限不降低 主力体能、意识各+105，"
+                               "本局精力上限-20")],
+            stamina=100, stamina_max=130, money=500, week=2, day="六")
+        self.assertEqual(best["name"], "以寒淬骨+")
+
+        # 只有卡头「增强款」斜标（正文那行没渲染出来）也算抵消
+        card = self._card("以寒淬骨+", "金", 100,
+                          effect="主力体能、意识各+105，本局精力上限-20")
+        card["enhanced"] = True
+        task = FakeTask([])
+        best, _detail, _ = task.gacha_candidates(
+            [card], stamina=100, stamina_max=130, money=500,
+            week=2, day="六")
+        self.assertEqual(best["name"], "以寒淬骨+")
+
+    def test_high_value_card_beats_same_quality_normal_card(self):
+        """2026-12-29 用户口径：「以寒淬骨」属性/元价值远超其他扭蛋 → 优先买。
+
+        压过**同品质**普通卡；不压过刚需卡（笔记继承 / 零用钱）。
+        """
+        task = FakeTask([])
+        best, _detail, _ = task.gacha_candidates(
+            [self._card("以寒淬骨+", "金", 100,
+                        effect="增强精力上限不降低 主力体能、意识各+105"),
+             self._card("意识增加++", "金", 100)],
+            stamina=100, stamina_max=130, money=500, week=6, day="五")
+        self.assertEqual(best["name"], "以寒淬骨+")
+
+        # 刚需卡仍然压过它
+        task = FakeTask([])
+        best, _detail, _ = task.gacha_candidates(
+            [self._card("以寒淬骨+", "金", 100,
+                        effect="增强精力上限不降低 主力体能、意识各+105"),
+             self._card("笔记继承", "彩", 120)],
+            stamina=100, stamina_max=130, money=500, week=6, day="五")
+        self.assertEqual(best["name"], "笔记继承")
+
     def test_training_exclusive_skipped_by_other_style(self):
         """器材暴击是训练流独占：扭蛋流跳过它，选普通金卡。"""
         task = FakeTask([])
@@ -7485,6 +7600,66 @@ class CodexCatalogRules(unittest.TestCase):
              self._card("运控增加+++", "彩", 120)],
             stamina=100, stamina_max=130, money=500, week=6)
         self.assertEqual(best["name"], "器材暴击+")
+
+    def test_cold_training_is_training_style_exclusive(self):
+        """2026-12-29 实拍「苦寒训练」→ 训练流专属（同「训练增强」rank 1）。
+
+        训练流优先买；别的流派跳过（紫卡也不买）。
+        """
+        eff = "本局训练主属性+3、副属性+3，训练精力消耗+10%。队友属性中幅提升"
+        task = FakeTask([])
+        task._style = "训练流"
+        best, _detail, _ = task.gacha_candidates(
+            [self._card("苦寒训练", "紫", 70, effect=eff),
+             self._card("意识增加+", "紫", 70)],
+            stamina=100, stamina_max=130, money=500, week=1, day="六")
+        self.assertEqual(best["name"], "苦寒训练")
+
+        for style in ("商店流", "扭蛋流", "小游戏流"):
+            task = FakeTask([])
+            task._style = style
+            best, detail, _ = task.gacha_candidates(
+                [self._card("苦寒训练", "紫", 70, effect=eff),
+                 self._card("意识增加+", "紫", 70)],
+                stamina=100, stamina_max=130, money=500, week=1, day="六")
+            self.assertEqual(best["name"], "意识增加+", style)
+            self.assertIn("训练流专属", detail)
+
+    def test_training_style_exclusive_bought_in_probe_mode(self):
+        """探卡池模式也买本流派专属卡（2026-12-29 用户口径）。
+
+        探卡池只买「目标卡 / 零用钱卡 / 本流派专属卡」，其中本流派专属卡
+        同样要**留够 120** 给目标卡 —— 钱不够就两样都买不了。
+        """
+        task = FakeTask([])
+        task._style = "训练流"
+        best, _detail, _ = task.gacha_candidates(
+            [self._card("苦寒训练", "紫", 70),
+             self._card("运控增加++", "金", 100)],
+            stamina=100, stamina_max=130, money=500, week=1, day="六",
+            allow_others=False)
+        self.assertEqual(best["name"], "苦寒训练")
+
+        # 钱不够留 120 → 专属卡和普通卡都买不了
+        task = FakeTask([])
+        task._style = "训练流"
+        best, detail, _ = task.gacha_candidates(
+            [self._card("苦寒训练", "紫", 70),
+             self._card("运控增加++", "金", 100)],
+            stamina=100, stamina_max=130, money=100, week=1, day="六",
+            allow_others=False)
+        self.assertIsNone(best)
+        self.assertIn("探卡池只买", detail)
+
+        # 别的流派的专属卡在探卡池里照旧跳过
+        task = FakeTask([])
+        task._style = "商店流"
+        best, _detail, _ = task.gacha_candidates(
+            [self._card("苦寒训练", "紫", 70),
+             self._card("运控增加++", "金", 100)],
+            stamina=100, stamina_max=130, money=500, week=1, day="六",
+            allow_others=False)
+        self.assertIsNone(best)
 
     def test_training_style_cards_same_rank(self):
         """器材暴击 / 器材熟练度 / 训练增强同级，都压过同品质普通属性卡。"""
@@ -12020,12 +12195,18 @@ class VacationCampEvent(unittest.TestCase):
                 box(938, 769, "获得意识", 142, 33)]
 
     def task(self):
-        """带两张黄色卡片画面的 FakeTask（`_yellow_buttons` 读像素）。"""
+        """带两张黄色卡片画面的 FakeTask（`_yellow_buttons` 读像素）。
+
+        2026-12-30：卡片矩形按**实拍几何**画（两张等宽、宽 0.271w、
+        中心 cx 0.347 / 0.651、cy 0.870）—— 几何闸只认这个位置。
+        旧画法两张卡不等宽（0.215 vs 0.177），是测试自己画歪了。
+        """
         from tools.check_handlers import _FakeMethod
         texts = self.page()
         img = np.zeros((871, 1548, 3), dtype=np.uint8)
-        cv2.rectangle(img, (374, 690), (706, 800), (0, 200, 240), -1)
-        cv2.rectangle(img, (864, 690), (1137, 800), (0, 200, 240), -1)
+        # 左卡 (327,694) 419x128；右卡 (800,694) 419x128（1548x871 下 cx≈0.347/0.652）
+        cv2.rectangle(img, (327, 694), (746, 822), (0, 200, 240), -1)
+        cv2.rectangle(img, (800, 694), (1219, 822), (0, 200, 240), -1)
         task = FakeTask(texts)
         task._executor.frame = img
         task._executor.method = _FakeMethod(img.shape[1], img.shape[0])
@@ -12038,10 +12219,29 @@ class VacationCampEvent(unittest.TestCase):
         self.assertEqual(task.actions, [])
 
     def test_event_choice_picks_attribute_card(self):
-        """通用事件处理选给属性的那张（精力+10 是纯回精力，排掉）。"""
+        """2026-12-30 用户口径：精力缺口够大就选精力，不再「排除纯回精力」。
+
+        旧规则（排除纯回精力 → 按属性期望）会选「观光计划加倍！」；
+        新规则（技能 > 精力 > 属性，精力缺口 > 门槛才选）在这帧
+        （缺口 20 > 门槛 10）选「抓紧时间好好练习」（精力+10）。
+        """
         task = self.task()
         self.assertTrue(task.handle_event_choice(task._texts))
-        self.assertEqual(task.actions[-1][1], "观光计划加倍！")
+        self.assertEqual(task.actions[-1][1], "抓紧时间好好练习")
+
+    def test_event_choice_skips_stamina_when_gap_small(self):
+        """缺口不够 → 顺延到属性那张（主人口径的「否则顺延」）。
+
+        这页顶栏没有精力数据（缺口读不到），所以「顺延」要靠**能读到缺口**的
+        场景验证 —— 用 `choices.pick_card` 直接测（见 tests/test_choices.py
+        的 test_stamina_skipped_when_gap_small）。
+        """
+        task = self.task()
+        task.config = dict(task.config)
+        task.config["选项卡精力门槛"] = 999
+        self.assertTrue(task.handle_event_choice(task._texts))
+        # 缺口读不到 → 不猜、但也不放弃精力这一档 → 选精力那张
+        self.assertEqual(task.actions[-1][1], "抓紧时间好好练习")
 
 
 class TalentStockEvent(unittest.TestCase):
@@ -12615,6 +12815,19 @@ class CaptainNameMatch(unittest.TestCase):
         self.assertTrue(name_matches("亚理纱·贾斯敏", "亚理纱贾斯敏"))
         self.assertTrue(name_matches("亚理纱", "SSR 亚理纱·贾斯敏"))
         self.assertTrue(name_matches("克拉丽丝·波洛", "克拉丽丝波洛"))
+
+    def test_known_typos_are_listed_exactly(self):
+        """单字错只在别名表里精确列出，四种组合都归到同一个规范名（2026-12-28）。"""
+        from src.tasks.ui.labels import name_matches, norm_name
+        for name in ("羽濑川湊", "羽濑川凑", "羽漱川湊", "羽漱川凑", "SSR羽漱川凑"):
+            self.assertTrue(name_matches("羽濑川湊", name), name)
+            self.assertEqual(norm_name(name), "羽濑川湊")
+        self.assertFalse(name_matches("羽濑川湊", "羽田朱志香"))
+
+    def test_unlisted_typo_is_not_guessed(self):
+        """没进别名表的错字不猜：模糊匹配会撞上名字相近的别人（2026-12-28 扫出 16 对）。"""
+        from src.tasks.ui.labels import name_matches
+        self.assertFalse(name_matches("羽濑川湊", "羽濑川奏"))
 
     def test_different_people_do_not_match(self):
         from src.tasks.ui.labels import name_matches

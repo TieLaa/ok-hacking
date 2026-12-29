@@ -1332,50 +1332,70 @@ class MatchHandlers:
         if len(buttons) < 2:
             return False
 
-        infos = []
-        room = self.stamina_room(texts)
-        for (bx, by, bw, bh) in buttons:
-            inside = []
-            for t in texts:
-                cx = (t.x + t.width / 2) / self.width
-                cy = (t.y + t.height / 2) / self.height
-                if (bx / self.width <= cx <= (bx + bw) / self.width
-                        and by / self.height <= cy <= (by + bh) / self.height):
-                    inside.append(t)
-            # 名字放宽到 12 字、不要求纯中文（「85%概率」类卡片也要能认出）；
-            # 纯数字不算名字。
-            names = [t for t in inside
-                     if 2 <= len(t.name.strip()) <= 12
-                     and not t.name.strip().isdigit()]
-            effects = [t for t in inside if any(ch.isdigit() for ch in t.name)]
-            name_box = max(names, key=lambda t: t.height) if names else None
-            name = name_box.name.strip() if name_box else "?"
-            # 统一口径（`scoring.effect_value`，事件选项和加强训练共用）：
-            # 只有**纯**回精力才算 flat。「精力上限+10」是永久上限、
-            # 「精力+10，投射+5」带属性，都不能被当成「只补精力」排除掉。
-            ev, flat_stamina = self.effect_value(effects)
-            infos.append({"x": bx, "y": by, "box": (bx, by, bw, bh),
-                          "name": name, "name_box": name_box,
-                          "ev": ev, "flat": flat_stamina,
-                          "sta": self.usable_stamina(effects, room)})
-
-        # 框内一个字都没有的，是两卡之间的黄色装饰/空白，点它没用
-        # （用户 2026-10-26 反馈：二选一时在中间空白点了两次）。
-        infos = [i for i in infos if i["name_box"] is not None]
-        if len(infos) < 2:
+        # ---- 2026-12-29：几何闸 + 卡片实例化 + 优先级选卡 ----
+        # 选项页 = **固定位置的两个黄色卡片**（主人参照帧反推，跨 5 种分辨率一致）。
+        # 旧判据「任何两个成行/成列的黄框都算选项」会把状态播报页、科目页属性面板、
+        # 面板数字碎片全当选项（采集 33 组里 28 组误抓）→ 这里先过几何闸。
+        from src.tasks.training import choices
+        card_boxes = [{"rect": list(b)} for b in buttons]
+        passed, diag = choices.is_choice_page(card_boxes, self.width, self.height)
+        if not passed:
+            # 几何不达标 = **不是**选项页（状态播报页 / 科目页属性面板 / 数字碎片）。
+            # 这类页面不该复检等待 —— 等一拍也还是这些框，白等。
+            # 只有「像选项页却没认全」才需要等（见下面内容不完整那段）。
+            self.log_debug(f"选项页几何未达标（{diag.get('reason', '')}）→ 不是选项页")
             return False
 
-        pick, why = self._pick_choice(infos, best_kind)
+        # 卡片实例：标题 + 效果（效果条在框内下部，且不一定带数字 —— 「获得防守」就没有）
+        text_boxes = [{"text": t.name.strip(), "x": t.x, "y": t.y,
+                       "w": t.width, "h": t.height,
+                       "cx": t.x + t.width / 2, "cy": t.y + t.height / 2}
+                      for t in texts]
+        cards = choices.build_cards(card_boxes, text_boxes, self.width, self.height)
+
+        # 开发版采集素材（2026-12-29 用户口径）：整帧 + 卡片裁图 + OCR + 几何。
+        # 采集失败绝不能影响选卡流程。
+        try:
+            from src.tasks.training import choice_samples
+            choice_samples.collect_choice_samples(self, texts, buttons, best_kind,
+                                                 cards=cards, geometric="pass")
+        except Exception as e:                       # noqa: BLE001
+            self.log_debug(f"选项页采样失败：{type(e).__name__}: {e}")
+
+        # 内容不完整（卡名或效果读不出来）→ 可能是动画没出来，等一拍再看
+        incomplete = [c for c in cards if not c["name"] or not c["effect_texts"]]
+        if incomplete:
+            self._choice_retry = True
+            self.log_debug(
+                f"选项页内容不完整（{len(incomplete)}/{len(cards)} 张卡缺名称或效果）→ 等一拍再看")
+            return False
+        self._choice_retry = False
+
+        # 优先级选卡（主人 2026-12-29 拍板：技能 > 精力 > 属性）
+        order = self.config.get("选项卡优先级") or choices.params.get("choice.categories")
+        gate = int(self.config.get("选项卡精力门槛")
+                   or choices.params.get("choice.stamina_gate"))
+        gap = self.stamina_room(texts)
+        pick, why = choices.pick_card(cards, gap, list(order), gate)
+        if pick is None:
+            return False
         detail = "、".join(
-            f"{i['name']}({('%.0f' % i['ev']) if i['ev'] is not None else '?'}"
-            f"{'·精力+' + str(i['sta']) if i.get('sta') else ''}"
-            f"{'·回精力' if i['flat'] else ''})" for i in infos)
+            f"{c['name'] or '?'}[{choices.effect_category(c)}]"
+            f"{'·' + '、'.join(c['effect_texts']) if c['effect_texts'] else ''}"
+            for c in cards)
         self.log_info(f"事件选项：{detail} → 选「{pick['name']}」（{why}）")
         if os.environ.get("OK_DUMP_CHOICES"):
             self.dump_debug_once(texts, "choice_yellow")
         # 点文字框中心，不点黄色外框中心：外框可能横跨两卡，
         # 中心落在中间空白上（用户 2026-10-26 反馈）。
-        self.click_box(pick["name_box"], after_sleep=0.45)
+        box = pick.get("name_rect")
+        if not box:
+            return False
+        target = next((t for t in texts
+                       if t.x == box[0] and t.y == box[1]), None)
+        if target is None:
+            return False
+        self.click_box(target, after_sleep=0.45)
         return True
 
 

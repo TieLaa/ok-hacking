@@ -20,6 +20,7 @@ GUI / CLI / 计划任务这三种入口直接调 ``run()``，不经过这些钩�
 ``src/tasks/evidence.py``**（2026-11-10 归口），这里只管「本次运行的产物根」。
 """
 
+from src.tasks import retention
 from src.tasks.evidence import EvidenceSink
 
 
@@ -52,8 +53,12 @@ class AttemptSupport:
         if sink is None:
             root = str(self.artifact_directory) if self.mcp_driven else None
             sink = EvidenceSink().set_logger(self.log_debug)
+            sink.config = getattr(self, "config", None)
+            sink.save = retention.log_enabled("<局ID>", sink.config)
             sink.begin_run(root)
             self._evidence = sink
+        else:
+            sink.config = getattr(self, "config", None)
         return sink
 
     def begin_attempt(self):

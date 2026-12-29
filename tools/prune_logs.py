@@ -68,7 +68,8 @@ def main():
     ap.add_argument("--apply", action="store_true", help="真的删（默认只 dry-run）")
     ap.add_argument("--days", type=int, default=3,
                     help="保留天数（默认 3，与配置项「日志保留天数」一致）")
-    ap.add_argument("--max-gb", type=float, default=1.5, help="logs/ 总量上限")
+    ap.add_argument("--max-gb", type=float, default=1.5,
+                    help="存证截图（局目录/pre/subject_panels）总量上限；不含 reports 与标注集")
     ap.add_argument("--no-rounds", action="store_true",
                     help="不清理新结构的整局目录（只清老的平铺目录等）")
     args = ap.parse_args()

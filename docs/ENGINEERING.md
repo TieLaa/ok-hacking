@@ -117,8 +117,9 @@ GUI 运行：logs/<局ID>/{events,unknown,unmark,debug}/ + meta.json
 - `接手` 标记「没指定队长、接手别人开好的局」——那种局的开局时刻脚本不知道，
   时间戳只能表示「开始管它的时刻」。
 - 时间戳在 `recover_to_lobby()` **之后**取（回大厅可能几十秒，不算这一局）。
-- `meta.json` 记入口 / 队长 / 流派 / 起止时间 / 步数 / `run.log` 起止字节偏移
-  （进程日志是连续写的，要按局切就用这两个偏移）。
+- `meta.json` 记入口 / 队长 / 流派 / 起止时间 / 步数 / 结束原因
+  （旧 `run.log` 字节偏移已于 2026-12-29 移除：`logs/run.log` 早已停用，
+  现役框架日志是 `logs/ok-script.log`）。
 - 四个子目录的文件名规则与老结构**逐字节一致**，老工具只需改成递归扫描
   （`tools/_logdirs.py` 提供了 `evidence_dirs` / `evidence_files`）。
 - 图片走 `evidence.write_jpg`（`imencode` + 字节写），**不要**用 `cv2.imwrite`：
@@ -140,7 +141,59 @@ GUI 运行：logs/<局ID>/{events,unknown,unmark,debug}/ + meta.json
 - 连接记录只在**进程已不在**时才删（`retention.pid_alive`，pid + 创建时刻一起比）。
 - 平铺老目录只删图片，OCR 文本保留；`logs/mcp` 留最近 10 次 run。
 - 永不删：`docs/shots/`（回归语料）、`logs/reports/`（会被覆盖）、局目录的 `meta.json`。
+- 总量兜底（`cap`）只删**存证截图**（局目录 / `pre/` / `subject_panels/` 里的图片），
+  预算也只算这部分图片；`logs/reports/`（冬季/OCR 审查包）与 `ocr_review`、
+  `manual_review`、`mate_ocr` 里的图与标注 json/jsonl 配对，永不进 `cap`
+  （2026-12-29 修复：旧 `cap` 扫全 `logs/` 图片，会把 950 MB 冬季审查图删掉，
+  违背「永不删 `logs/reports/`」）。
 - 有 run 在跑时 `prune_logs.py --apply` 拒绝执行。
+- **落盘登记表与开关**（2026-12-29）：`logs/` 顶层名字、`<局ID>/...` 局内子目录以及
+  `newrecord`、`screenshots` 全部登记在 `retention.LOG_NAMES`，每项含
+  `writer`（谁写）/ `build`（`all` 两版或 `dev` 仅开发版）/ `default`（开发版默认开关）/
+  `install_default`（安装版默认开关）/ `config`（覆盖开关的 GUI 配置键，无则 `None`）/
+  `cleanup`（清理归属）。
+  - 运行时唯一查询口是 `retention.log_enabled(name, config)`：安装版对 `build="dev"`
+    一律返回 `False`（配置也打不开）；`config` 里显式存在 `entry["config"]` 键时以它为准；
+    否则按版本取 `default` / `install_default`。
+  - 已接线的运行时写盘点：`EvidenceSink`（`begin_round` 总开关 + `events` / `unknown` /
+    `unmark` / `debug` / `clicks.jsonl` 各自开关，任务 config 由 `AttemptSupport.evidence`
+    注入；不走 `begin_round` 的任务如 `TrialTask` 在 `AttemptSupport.evidence` 里按
+    登记表默认值初始化 `save`）、`winter_review`（`screenshots/winter_*` 截图对、
+    `winter_pending.json`；审查包 `items.json`/`index.html` 归 `reports` 照常写）、
+    `parsers.dump_panel_crop`（`subject_panels`）、倍率破纪录存图（`newrecord` 键绑
+    「自动存图」，数字始终写 `boost_records.json`）。
+  - 新增落盘点**先登记再写代码**。`check_handlers.py` 的 `check_log_names()` 用 **AST**
+    扫 `src/` + `tools/` 的 `logs/<名字>`、`newrecord/...`、`screenshots/...`（含变量赋值
+    与多行/嵌套 `os.path.join`，跳过注释与 docstring），没登记就让回归失败。
+  - 回归替身 `_NullEvidence` 带 `save = False`，跑回归一个字节都不落盘。
+- 为什么有这条：`logs/subject_panels/run/` 文档没登记、保留策略不认、也没有门禁，
+  一路堆到 5.5 GB / 47,995 张才被发现（2026-12-29）。
+### 6.3 选项页卡片实例化（2026-12-29/30）
+
+**选项页 = 固定位置的两个黄色卡片**（左右并排，各自带一条效果条）。
+用户 2026-12-29 跑几轮实跑后拍板：判据不能用「任何两个成行/成列的黄框」——
+那会把状态播报页、科目页属性面板、面板数字碎片全当选项（采集 33 组里 28 组误抓）。
+
+- **几何闸**：`src/tasks/training/choices.py: is_choice_page()`。位置由实拍反推
+  （主人在 1600×900 的参照帧 + 4 张回归图，跨 1307~1920 五种分辨率一致）：
+  左卡中心 cx≈0.347、右卡 cx≈0.652、cy≈0.871、宽≈0.27w、高≈0.148h。
+  容差在 `strategy/params.json` 的 `choice.geometry`。
+- **卡片实例**：`choices.build_cards()` —— 标题在框内相对 y≈0.29、效果在 ≈0.71
+  （按框内上下半部分开，**不按「含数字」筛**：「获得防守」就没有数字）。
+- **效果分类**：`choices.classify_effect()` → 技能 / 精力 / 属性 / 状态 / 数值。
+  「上限」并入属性（用户口径）。
+- **优先级选卡**：配置项 `选项卡优先级`（默认 `技能 > 精力 > 属性`）+
+  `选项卡精力门槛`（默认 10）。精力+10 只有缺口（上限−当前）> 门槛才选，
+  否则顺延；同类里属性按**数学期望**取高（「50%概率体能+40」= 20 > 「体能+10」= 10）。
+  这一套**替换**掉了旧的「排除纯回精力 → 按属性期望最高」。
+- **未识别复检**：几何达标但卡名/效果读不出来 → 可能是动画没出来，
+  `handle_event_choice` 置 `_choice_retry`，主循环**这一拍什么都不点**、等一拍再看
+  （等待期挂起看门狗，否则会被当成「点了没反应」而接管 → 点错卡）。
+  几何**不**达标 = 不是选项页，不复检。
+- **素材采集**：开发版把这类页面的整帧 + 卡片裁图 + OCR + 几何存
+  `logs/choice_samples/<日期>/`，json 里带 `recognition`（几何结果、缺哪张卡），
+  跑完扫一遍就知道有没有漏识别。
+
 - 2026-11-10 一次性清理：老平铺结构（`logs/events|unknown|unmark|debug/`，10.7 GB）
   与开发期残留（`run_session*`、`live*`、`state_check*`、`topbar/`、`history/`、
   mcp 顶层的一次性脚本日志）已全部删除；旧 OCR 文本也一并清掉（10.7 GB → 34 MB）。

@@ -12,6 +12,7 @@ import json
 import os
 import time
 
+from src.tasks import retention
 from src.tasks.diagnosis_shots import copy_pair, save_shot
 from src.tasks.training import config_spec
 
@@ -82,7 +83,9 @@ def record_unknown(task, kind, name, texts=None, detail="", extra=None):
     if frame is None:
         frame = getattr(task, "frame", None)
     tag = f"winter_{kind}_{_safe(name)}"
-    shot = save_shot(frame, texts, tag)
+    shot = (save_shot(frame, texts, tag)
+            if retention.log_enabled("screenshots/winter_*", getattr(task, "config", None))
+            else None)
     entry = {
         "kind": kind,
         "kind_label": KIND_LABEL.get(kind, kind),
@@ -127,7 +130,9 @@ def record_shelf(task, texts, cards=None, items=None):
     frame = getattr(task, "_tick_frame", None)
     if frame is None:
         frame = getattr(task, "frame", None)
-    shot = save_shot(frame, texts, "winter_shelf")
+    shot = (save_shot(frame, texts, "winter_shelf")
+            if retention.log_enabled("screenshots/winter_*", getattr(task, "config", None))
+            else None)
     entry = {
         "kind": "shelf",
         "kind_label": "货架上新",
@@ -161,7 +166,9 @@ def request_wait(task, kind, name):
 
 
 def _write_pending(task, state):
-    if not getattr(getattr(task, "evidence", None), "save", False):
+    if (not getattr(getattr(task, "evidence", None), "save", False)
+            or not retention.log_enabled("winter_pending.json",
+                                         getattr(task, "config", None))):
         return
     try:
         os.makedirs(os.path.dirname(PENDING_PATH), exist_ok=True)
@@ -247,8 +254,8 @@ def write_round_report(task):
     if not round_id:
         round_id = time.strftime("%m%d-%H%M%S")
     folder = os.path.join(REPORT_ROOT, _safe(round_id) or time.strftime("%m%d-%H%M%S"))
+    os.makedirs(folder, exist_ok=True)
     shots_dir = os.path.join(folder, "shots")
-    os.makedirs(shots_dir, exist_ok=True)
     for entry in findings + shelves:
         copy_pair(entry.get("shot"), shots_dir)
     with open(os.path.join(folder, "items.json"), "w", encoding="utf-8", newline="\n") as f:
