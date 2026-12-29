@@ -2359,14 +2359,14 @@ class SubjectScoreWeights(unittest.TestCase):
 
 
 class RegisterPlayerFlow(unittest.TestCase):
-    """一局打完的注册球员六步（用户 2026-10-27 提供的 6 屏截图）。
+    """一局打完的注册球员收尾（用户 2026-10-27 提供的 6 屏截图）。
 
-    下一步 → 编队 → 自动编队 → 保存调整 → 关闭 → 左上角 « 返回。
-    必须靠 `_register_stage` 串起来，不能凭「页面上有战术板」就动手。
+    2026-12-29 用户口径：局末**不再编队**，只回大厅 —— 下一步 → 前往主界面。
+    旧版是六步（还有编队 → 自动编队 → 保存调整 → 关闭 → « 返回），已删。
     """
 
     def test_band_page_without_entry_is_untouched(self):
-        """玩家自己从阵容菜单进的战术板：没有走过第 1 步，一个字都不能点。"""
+        """玩家自己从阵容菜单进的战术板：没走过第 1 步，一个字都不能点。"""
         texts = [
             box(100, 80, "战术板", 160, 40),
             box(1120, 980, "自动编队", 280, 60),
@@ -2376,7 +2376,7 @@ class RegisterPlayerFlow(unittest.TestCase):
         self.assertFalse(task.handle_register_player(texts))
         self.assertEqual(task.actions, [])
 
-    def test_six_steps_in_order(self):
+    def test_two_steps_in_order(self):
         task = FakeTask([])
 
         p1 = [box(700, 240, "注册球员", 200, 40),
@@ -2388,56 +2388,33 @@ class RegisterPlayerFlow(unittest.TestCase):
         self.assertEqual(task.actions[-1][1:], (1300, 980))
         self.assertEqual(task._register_stage, "next")
 
+        # 第 2 步：点「前往主界面」回大厅，**不点「编队」**（2026-12-29 用户口径）
         p2 = [box(600, 200, "训练结束", 240, 40),
               box(1600, 800, "编队", 200, 60),
               box(700, 800, "前往主界面", 260, 60)]
         self.assertTrue(task.handle_register_player(p2))
-        self.assertEqual(task.actions[-1][1], "编队")
-        self.assertEqual(task._register_stage, "team")
-
-        p3 = [box(100, 80, "战术板", 160, 40),
-              box(1120, 980, "自动编队", 280, 60),
-              box(600, 980, "保存调整", 280, 60)]
-        self.assertTrue(task.handle_register_player(p3))
-        self.assertEqual(task.actions[-1][1], "自动编队")
-        self.assertEqual(task._register_stage, "auto")
-
-        p4 = [box(100, 80, "战术板", 160, 40),
-              box(600, 980, "保存调整", 280, 60),
-              box(1400, 500, "评分上升", 200, 40)]
-        self.assertTrue(task.handle_register_player(p4))
-        self.assertEqual(task.actions[-1][1], "保存调整")
-        self.assertEqual(task._register_stage, "save")
-
-        p5 = [box(800, 300, "更新最高队伍等级", 400, 50),
-              box(900, 900, "关闭", 220, 60)]
-        self.assertTrue(task.handle_register_player(p5))
-        self.assertEqual(task.actions[-1][1], "关闭")
-        self.assertEqual(task._register_stage, "closed")
-
-        p6 = [box(100, 80, "战术板", 160, 40)]
-        self.assertTrue(task.handle_register_player(p6))
-        self.assertEqual(task.actions[-1][0], "click")     # 左上角没有文字，按坐标点
+        self.assertEqual(task.actions[-1][1], "前往主界面")
         self.assertEqual(task._register_stage, "back")
 
-    def test_team_edit_page_auto_select_then_save(self):
-        """编队详情页（右侧注册球员名单 + 重置/自动选择/保存编队）。
-
-        用户截图里没有这一屏，但 2026-10-27 16:18 实跑确实进了：编队 → 详情页。
-        顺序必须是 自动选择 → 保存编队，反过来会把空阵容存下去。
-        """
-        task = FakeTask([])
-        task._register_stage = "team"
+    def test_team_edit_page_is_not_touched(self):
+        """局末不再编队：编队详情页（重置/自动选择/保存编队）一个字都不能点。"""
         page = [box(940, 550, "重置", 90, 34),
                 box(1120, 550, "自动选择", 190, 40),
                 box(1000, 645, "保存编队", 240, 50)]
-        self.assertTrue(task.handle_register_player(page))
-        self.assertEqual(task.actions[-1][1], "自动选择")
-        self.assertEqual(task._register_stage, "team_auto")
+        task = FakeTask(page)
+        task._register_stage = "next"
+        self.assertFalse(task.handle_register_player(page))
+        self.assertEqual(task.actions, [])
 
-        self.assertTrue(task.handle_register_player(page))
-        self.assertEqual(task.actions[-1][1], "保存编队")
-        self.assertEqual(task._register_stage, "team_saved")
+    def test_band_page_is_not_touched_after_next(self):
+        """走过第 1 步后，战术板页也不碰（自动编队会改玩家阵容）。"""
+        page = [box(100, 80, "战术板", 160, 40),
+                box(1120, 980, "自动编队", 280, 60),
+                box(600, 980, "保存调整", 280, 60)]
+        task = FakeTask(page)
+        task._register_stage = "next"
+        self.assertFalse(task.handle_register_player(page))
+        self.assertEqual(task.actions, [])
 
     def test_event_prose_with_training_end_is_not_register_popup(self):
         """事件页正文含「训练结束后…」不能被当成本局收尾弹窗。
@@ -2456,11 +2433,13 @@ class RegisterPlayerFlow(unittest.TestCase):
         self.assertFalse(task.handle_register_player(texts))
 
     def test_training_end_popup_wins_over_next_step(self):
-        """弹窗正文含「注册球员」、背后还露着「下一步」时，必须点「编队」。
+        """弹窗正文含「注册球员」、背后还露着「下一步」时，必须点「前往主界面」。
 
         2026-10-28 18:17 实跑：训练结束弹窗上「注册球员」出现在正文
         「成为注册球员后，可以编队加入队伍。」，而背景页的「下一步」仍在右侧下方，
         结果第 1 步抢到了，一直点被弹窗盖住的「下一步」，空烧 890 拍。
+
+        2026-12-29 用户口径：点「前往主界面」回大厅，不再点「编队」。
         """
         texts = [
             box(323, 138, "训练结束", 138, 43),
@@ -2472,11 +2451,12 @@ class RegisterPlayerFlow(unittest.TestCase):
         ]
         task = FakeTask(texts)
         self.assertTrue(task.handle_register_player(texts))
-        self.assertEqual(task.actions[-1][1], "编队")
+        self.assertEqual(task.actions[-1][1], "前往主界面")
+        self.assertEqual(task._register_stage, "back")
 
     def test_tick_cap_gives_up(self):
         """同一个 stage 连续 20 拍没推进 → 放弃（不许无限重试）。"""
-        texts = [box(913, 620, "编队", 79, 49),
+        texts = [box(499, 621, "前往主界面", 182, 48),
                  box(323, 138, "训练结束", 138, 43)]
         task = FakeTask(texts)
         task.click_box = lambda box, **kw: None            # 点了也不动
@@ -2488,8 +2468,12 @@ class RegisterPlayerFlow(unittest.TestCase):
         self.assertIsNotNone(gave_up, "连续 30 拍都没放弃，说明拍数上限没生效")
         self.assertLessEqual(gave_up, 25)
 
-    def test_close_is_not_taken_by_popup_handler(self):
-        """「更新最高队伍等级」弹窗的关闭必须由注册流程处理，不能落到 handle_popup。"""
+    def test_register_player_still_before_popup(self):
+        """注册流程必须排在 handle_popup 前面。
+
+        原因：「训练结束」弹窗叠在上一页（注册球员页）上面，
+    背景那页的「下一步」仍读得到 —— 排序错了会点被盖住的按钮。
+        """
         from src.tasks.training.handlers import HANDLERS
         names = [h.__name__ for h in HANDLERS]
         self.assertLess(names.index("handle_register_player"), names.index("handle_popup"))

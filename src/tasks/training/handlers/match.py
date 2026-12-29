@@ -631,18 +631,15 @@ class MatchHandlers:
     def handle_register_player(self, texts):
         """一局打完的**注册球员**收尾流程（用户 2026-10-27 提供 6 屏截图）。
 
-        这是「训练赛 → 注册球员 → 编队 → 保存 → 回大厅」的固定六步，走完才算一局结束：
+        2026-12-29 用户口径：局末**不再编队**，只回大厅。所以流程缩成两步：
 
         1. 恭喜获得 / 注册球员页：点「下一步」（左下还有「记录笔记」，不要点）
-        2. 「训练结束」弹窗：点「编队」（另一个「前往主界面」会跳过编队，不点）
-        3. 战术板页：点「自动编队」（一行阵容自动排好）
-        4. 同一页出现「评分上升」后：点「保存调整」（保存前是灰的，保存后变黄）
-        5. 「更新最高队伍等级」弹窗：点「关闭」
-        6. 战术板页：点左上角「«」（战术板标题左边的双箭头）回大厅
+        2. 「训练结束」弹窗：点「前往主界面」（另一个「编队」会进阵容编辑页，不点）
 
-        **必须靠 `_register_stage` 串起来**：战术板页玩家自己也能进（阵容菜单），
-        没有进入过第 1 步就绝不能在这里点「自动编队」，否则会改掉玩家的阵容。
-        同理「关闭」不能交给 handle_popup —— 它会在任何页面上点第一个「关闭」。
+        旧版是六步（还有编队 → 自动编队 → 保存调整 → 关闭 → « 回大厅），
+        2026-12-29 起删掉：走「编队」会进阵容编辑页改阵容，主人不需要。
+        少了那几步之后 `_register_stage` 只剩 next → back，
+        一局终点判据（`flow.py`：`_register_stage == "back"` 且认到大厅）照样成立。
         """
         stage = getattr(self, "_register_stage", None)
         # 活动积分结算页（PT 活动：分数进池换奖品）是正常展示，不是「卡住」：
@@ -674,34 +671,38 @@ class MatchHandlers:
         # 这个弹窗正文是「成为注册球员后，可以编队加入队伍。」，里面有「注册球员」，
         # 而它背后还露着上一页的「下一步」按钮 —— 旧顺序会让第 1 步抢到，
         # 去点被弹窗盖住的「下一步」（2026-10-28 18:17 空烧 890 拍）。
+        #
+        # 2026-12-29 用户口径：点「前往主界面」直接回大厅，**不再点「编队」**
+        # （走「编队」会进阵容编辑页，见 docs/shots/2026-10-27-register-2-team.png：
+        #  弹窗左「前往主界面」= 蓝色，右侧黄色那颗是「编队」）。
         if self.exact_text(texts, ("训练结束",)) is not None:
-            target = self.exact_text(texts, ("编队",))
+            target = self.exact_text(texts, ("前往主界面",))
             if target is not None:
                 self.click_box(target, after_sleep=0.8)
-                self._register_stage = "team"
+                self._register_stage = "back"
                 self._reg_step1_tries = 0
-                self.log_info("注册球员 2/6：编队")
+                self.log_info("注册球员 2/2：前往主界面")
                 return True
-            # OCR 读不出「编队」时：这页固定左「前往主界面」右「编队」，
-            # 拿左边按钮关于弹窗中线镜像过去
-            left = self.exact_text(texts, ("前往主界面",))
+            # OCR 认不出「前往主界面」时：这页固定左「前往主界面」右「编队」，
+            # 拿右边那颗黄色按钮关于弹窗中线镜像过去。
+            right = self.exact_text(texts, ("编队",))
             body = next((t for t in texts if "成为注册球员" in t.name), None)
-            if left is not None and body is not None:
+            if right is not None and body is not None:
                 mid = body.x + body.width / 2
-                x = int(2 * mid - (left.x + left.width / 2))
-                y = int(left.y + left.height / 2)
+                x = int(2 * mid - (right.x + right.width / 2))
+                y = int(right.y + right.height / 2)
                 self.click(x, y, after_sleep=0.8)
-                self._register_stage = "team"
+                self._register_stage = "back"
                 self._reg_step1_tries = 0
-                self.log_info(f"注册球员 2/6：编队（镜像左侧按钮 @{x},{y}）")
+                self.log_info(f"注册球员 2/2：前往主界面（镜像右侧按钮 @{x},{y}）")
                 return True
             btns = self._yellow_buttons()
             if len(btns) >= 2:
-                bx, by, bw, bh = max(btns, key=lambda b: b[0])
+                bx, by, bw, bh = min(btns, key=lambda b: b[0])
                 self.click(int(bx + bw / 2), int(by + bh / 2), after_sleep=0.8)
-                self._register_stage = "team"
+                self._register_stage = "back"
                 self._reg_step1_tries = 0
-                self.log_info("注册球员 2/6：编队（黄色按钮兜底）")
+                self.log_info("注册球员 2/2：前往主界面（左侧黄色按钮兜底）")
                 return True
 
         # 1) 注册球员页（标题「注册球员」+ 黄色「下一步」）
@@ -764,77 +765,16 @@ class MatchHandlers:
                 y = int(target.y + target.height / 2 + dy)
                 self.click(x, y, after_sleep=1.0)
                 self._register_stage = "next"
-                self.log_info(f"注册球员 1/6：下一步 @({x},{y})"
+                self.log_info(f"注册球员 1/2：下一步 @({x},{y})"
                               f"{'' if tries == 1 else f' 第{tries}次'}")
                 return True
 
         if stage is None:
             return False
 
-        # 2b) 编队详情页（右侧是「注册球员」名单，底部 重置/自动选择/保存编队）
-        #     这一步在用户截图里没有出现，但实跑（2026-10-27 16:18）确实会进：
-        #     「编队」→ 详情页 → 自动选择 → 保存编队 → 回到战术板。
-        in_team_edit = (self.exact_text(texts, ("保存编队",)) is not None
-                        and self.exact_text(texts, ("自动选择",)) is not None)
-        if in_team_edit:
-            if stage in ("team", "next"):
-                target = self.exact_text(texts, ("自动选择",))
-                self.click_box(target, after_sleep=0.8)
-                self._register_stage = "team_auto"
-                self.log_info("注册球员 2b：编队详情 → 自动选择")
-                return True
-            if stage == "team_auto":
-                target = self.exact_text(texts, ("保存编队",))
-                self.click_box(target, after_sleep=1.0)
-                self._register_stage = "team_saved"
-                self.log_info("注册球员 2b：保存编队")
-                return True
-
-        # 3) 战术板：自动编队
-        if (self.match_text(texts, "战术板") is not None
-                and self.exact_text(texts, ("自动编队",)) is not None
-                and stage in ("next", "team", "team_saved")):
-            target = self.exact_text(texts, ("自动编队",))
-            self.click_box(target, after_sleep=0.9)
-            self._register_stage = "auto"
-            self.log_info("注册球员 3/6：自动编队")
-            return True
-
-        # 4) 同一页出现「评分上升」后：保存调整
-        if (self.match_text(texts, "战术板") is not None
-                and self.exact_text(texts, ("保存调整",)) is not None
-                and stage == "auto"):
-            target = self.exact_text(texts, ("保存调整",))
-            self.click_box(target, after_sleep=0.8)
-            self._register_stage = "save"
-            self.log_info("注册球员 4/6：保存调整")
-            return True
-
-        # 5) 更新最高队伍等级弹窗：关闭
-        if (self.match_text(texts, "更新最高队伍等级") is not None
-                and self.exact_text(texts, labels.BUTTONS["close"]) is not None):
-            target = self.exact_text(texts, labels.BUTTONS["close"])
-            self.click_box(target, after_sleep=0.6)
-            self._register_stage = "closed"
-            self.log_info("注册球员 5/6：关闭升级弹窗")
-            return True
-
-        # 6) 返回大厅：左上角 « **没有文字**，用标题框当锚点向左推
-        #    2026-10-27 16:18 事故：按截图比例写成 (0.0505w, 0.1075h)，
-        #    但截图带系统标题栏（比游戏画面高约 29px），点在按钮下沿外面，
-        #    连点 19 拍没反应、走到最大步数才停。改成「标题框左边 3% 宽、同一行高」。
-        if stage in ("save", "closed", "back"):
-            title = self.exact_text(texts, ("战术板", "首发"))
-            if title is not None or in_team_edit:
-                if title is not None:
-                    x = int(title.x - self.width * 0.030)
-                    y = int(title.y + title.height / 2)
-                else:
-                    x, y = int(self.width * 0.0505), int(self.height * 0.068)
-                self.click(x, y, after_sleep=0.9)
-                self._register_stage = "back"
-                self.log_info(f"注册球员 6/6：返回大厅 @({x},{y})")
-                return True
+        # 2026-12-29 起局末不再编队：第 2 步点「前往主界面」直接回大厅，
+        # 下面那几步（编队详情 → 自动编队 → 保存调整 → 关闭 → « 回大厅）全部删掉。
+        # 「前往主界面」点完游戏会自己回大厅，`flow.py` 认到大厅就判一局结束。
 
         return False
 
