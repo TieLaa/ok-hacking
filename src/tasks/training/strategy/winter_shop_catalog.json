@@ -372,6 +372,31 @@
       "note": "本局精力上限-10，随机一个属性+100（+43 额外）；负收益商品，仅精力上限>130 或第 7 周起购买",
       "slot": 3,
       "review": "confirmed"
+    },
+    {
+      "name": "巧克力夹心薄饼",
+      "source": "shop",
+      "season": "winter",
+      "category": "stamina",
+      "layer": "color",
+      "styles": [],
+      "exclusive": false,
+      "rank": 0,
+      "attr_kind": "random",
+      "attr_target": "",
+      "late": false,
+      "target_rank": 0,
+      "config_gate": "",
+      "money": false,
+      "free": false,
+      "week_min": 0,
+      "base_value": 120,
+      "origin": "observed",
+      "inferred_from": "商店实拍详情：精力+120，随机一个属性+30（+12 额外），售价 130（金）",
+      "confidence": "high",
+      "note": "精力+120，随机一个属性+30（+12 温度收益）；售价 130（金）；卡名 OCR 常丢尾字成「巧克力夹心薄」",
+      "slot": 3,
+      "review": "confirmed"
     }
   ]
 }

@@ -164,6 +164,71 @@ class CodexCatalogGate(unittest.TestCase):
             place.parse_shop_detail("随机一个属性+30~80"), "attribute")
         self.assertFalse(codex.is_free("拉丝昆布汁"))
 
+    def test_chocolate_cracker_registered_for_detail_confirm(self):
+        """2026-12-28 实拍：巧克力夹心薄饼没登记 → 残名「巧克力夹心薄」挂冬季等待。
+
+        2026-12-29 用户口径：残名兜底走详情二次确认，不再加 OCR 纠错；
+        所以只登记全名——详情标题读全后由 `_shop_canonical_name` 归一。
+        """
+        from src.tasks.training import codex
+        from src.tasks.training.constants import SHOP_STAMINA_ITEMS
+        item = codex.lookup("巧克力夹心薄饼")
+        self.assertIsNotNone(item)
+        self.assertEqual(item.get("category"), "stamina")
+        self.assertEqual(item.get("base_value"), 120)
+        self.assertEqual(SHOP_STAMINA_ITEMS["巧克力夹心薄饼"], ("immediate", 120))
+        # 残名本身不直接 known（交给详情面板），6 字窗口候选能命中全名
+        self.assertFalse(codex.known("巧克力夹心薄"))
+        self.assertEqual(
+            [c["name"] for c in codex.shop_candidates("巧克力夹心薄")],
+            ["巧克力夹心薄饼"])
+
+    def test_winter_gacha_new_cards_registered(self):
+        """2026-12-29 实拍扭蛋三选一：苦寒训练 / 以寒淬骨+ 登记进 winter 扭蛋清单。
+
+        同框的「弹跳升级包+」旧 catalog 早就有（layer=never），
+        「体能增加」也有（layer=color），不重复登记。
+        """
+        from src.tasks.training import codex
+
+        # 升级包：旧表已有，仍是 never
+        pack = codex.lookup("弹跳升级包+")
+        self.assertIsNotNone(pack)
+        self.assertEqual(pack.get("layer"), "never")
+        self.assertEqual(pack.get("attr_target"), "弹跳")
+
+        # 体能增加：旧表已有
+        self.assertEqual(codex.lookup("体能增加").get("layer"), "color")
+
+        # 苦寒训练：2026-12-29 用户口径 → 训练流专属（同「训练增强」rank 1）
+        cold = codex.lookup("苦寒训练")
+        self.assertIsNotNone(cold)
+        self.assertEqual(cold.get("source"), "gacha")
+        self.assertEqual(cold.get("layer"), "style")
+        self.assertEqual(cold.get("styles"), ["训练流"])
+        self.assertTrue(cold.get("exclusive"))
+        self.assertEqual(cold.get("rank"), 1)
+        self.assertEqual(cold.get("base_value"), 80)
+
+        # 以寒淬骨+：金卡「增强 | 精力上限不降低」，主能力能、意识各 +105
+        card = codex.lookup("以寒淬骨+")
+        self.assertIsNotNone(card)
+        self.assertEqual(card.get("source"), "gacha")
+        self.assertEqual(card.get("layer"), "color")
+        self.assertEqual(card.get("base_value"), 100)
+        # 卡名认不出六维属性名 → 不猜具体属性（留空走效果兜底）
+        self.assertEqual(card.get("attr_target", ""), "")
+
+        # 普通款（推论档位）：有「本局精力上限-20」真负面
+        normal = codex.lookup("以寒淬骨")
+        self.assertIsNotNone(normal)
+        self.assertEqual(normal.get("layer"), "color")
+
+        # 登记后不再被「图鉴未收录」拦掉
+        self.assertTrue(codex.known("苦寒训练"))
+        self.assertTrue(codex.known("以寒淬骨+"))
+        self.assertTrue(codex.known("以寒淬骨"))
+
     def test_shop_long_name_windows_only_for_detail_title(self):
         """2026-12-25：7/8 字窗口容错只给详情标题校验（shop_select），不再 lookup 分类。"""
         from src.tasks.training import codex

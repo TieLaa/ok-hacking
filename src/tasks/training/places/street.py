@@ -102,6 +102,32 @@ SURGE_NAMES = tuple(f"{a}暴涨" for a in labels.TRAINING_SUBJECTS)
 LATE_CASH_NAMES = ("超前消费",)
 LATE_CASH_WEEK = 4
 
+# 「降低精力上限」的扭蛋（2026-12-29 用户口径：「以寒淬骨」普通款）。
+# 卡面写「本局精力上限-20」= 真负面：上限掉了，后面每场训练能用的精力都少，
+# 前中期买了等于拿一整周训练换属性。
+#
+# **门槛为什么是「第 6 周周五起」**（用户 2026-12-29 口径）：
+#   - 扭蛋只有周末能买（野上泷周五那次是**额外**出行，不是周末）；
+#   - 第 7 周**没有任何训练日**（日志实测：wk7 只剩商店/事件/度假），
+#     上限掉了也没有训练可以浪费 → 第 7 周起买是零成本；
+#   - 所以真正的起点是「最后一个还能训练的周末之前」——野上泷周五能出行，
+#     第 6 周周五就能买，买完第 7 周反正没训练要练。
+#
+# 读不到周数/星期 → 按保守不买（跟「XX暴涨」同一口径：买错的代价是浪费训练）。
+GACHA_STAMINA_CAP_NAMES = ("以寒淬骨",)
+GACHA_STAMINA_CAP_WEEK = SHOP_SEASON_WEEKS - 1      # 第 6 周
+GACHA_STAMINA_CAP_DAY = "五"                        # 周五（野上泷额外出行）
+
+# 「以寒淬骨+」这类「属性/元价值远超其他扭蛋」的卡（2026-12-29 用户口径）：
+# 一张卡给两项属性各 +105、队友大幅提升，比普通金卡划算得多 → 优先买，
+# 压过同品质的其他卡（但仍在「笔记继承/球员位置」和零用钱卡之后）。
+GACHA_VALUE_NAMES = ("以寒淬骨",)
+
+# 增强款在卡面正文之外**另写一行**说明抵消了什么（2026-12-29 实跑先例）：
+# 「以寒淬骨+」写「增强 | 精力上限不降低」，「弹跳专注」写「增强 | 不需消耗所有精力」。
+# OCR 读到的是一整框（如「增强精力上限不降低」），所以只认关键词片段。
+GACHA_CAP_DROP_CANCELLED = ("精力上限不降低", "上限不降低", "不降低精力上限")
+
 # 「笔记继承」「球员位置」：用户 2026-11-15 口径 —— 彩色版本是**全局第一优先**，
 # 压过零用钱卡和品质分。所有流派的出行日都先进步行街找它们；
 # 探卡池模式（`allow_others=False`）下只买这两张（关掉「球员位置」时只剩
@@ -212,6 +238,27 @@ class StreetPlace:
         """这张卡是不是**启用中**目标卡的彩色版？"""
         return (card.get("quality") == "彩"
                 and top_gacha_key(card.get("name")) in self.gacha_targets())
+
+    def gacha_cap_drop_cancelled(self, effect, enhanced=False):
+        """这张卡**真会掉精力上限**吗？（False = 已被增强款抵消）
+
+        2026-12-29 用户口径 + 先例（logs/1227-103408/events/1227-104808_handle_street.json）：
+        **「增强款」会把卡面正文的负面效果抵消掉**，游戏用单独一行写明。
+        实拍「弹跳专注」正文是「消耗所有精力 / 获得弹跳+48+26」，另一行写
+        「增强 | 不需消耗所有精力」；「以寒淬骨+」正文写「本局精力上限-20」，
+        另一行写「增强 | 精力上限不降低」。
+
+        两个信号任一成立就算抵消：
+        - 卡面正文里有那行抵消说明（`effect` 含「精力上限不降低」）——最直接；
+        - 卡头有「增强款」斜标（`enhanced`）——那就是增强版，正文写明了它改了什么。
+
+        两个都读不到 → 不当成已抵消，保守走门槛（跟其它闸同一口径：
+        读不到就按更严的那边）。
+        """
+        text = (effect or "").replace(" ", "").replace("　", "")
+        if any(p in text for p in GACHA_CAP_DROP_CANCELLED):
+            return True
+        return bool(enhanced)
 
     def gacha_candidates(self, cards, stamina, stamina_max, money,
                          priority=None, attrs=None, caps=None, gap_limit=100,
@@ -406,6 +453,24 @@ class StreetPlace:
             if not cash_late and any(n in c["name"] for n in LATE_CASH_NAMES):
                 c["reject"] = f"超前消费（第{LATE_CASH_WEEK}周后才买）"
                 continue
+            # 「降低精力上限」的卡（2026-12-29 用户口径：「以寒淬骨」普通款）：
+            # 卡面「本局精力上限-20」是真负面 → 第 6 周周五起才买。
+            # **增强款抵消负面**（卡面另一行写「增强 | 精力上限不降低」）→ 不拦。
+            # 判据看卡面有没有那行增强说明（`effect` 里含「精力上限不降低」），
+            # 不看卡名 —— 增强与否是这一张卡的属性，不是名字的属性。
+            if any(n in c["name"] for n in GACHA_STAMINA_CAP_NAMES):
+                if not self.gacha_cap_drop_cancelled(c.get("effect"),
+                                                      c.get("enhanced")):
+                    if week is None or day is None:
+                        c["reject"] = "降精力上限的卡：周数/星期读不到，不买"
+                        continue
+                    cap_ok = (week > GACHA_STAMINA_CAP_WEEK
+                              or (week == GACHA_STAMINA_CAP_WEEK
+                                  and day == GACHA_STAMINA_CAP_DAY))
+                    if not cap_ok:
+                        c["reject"] = (f"降精力上限的卡（第{GACHA_STAMINA_CAP_WEEK}周"
+                                       f"{GACHA_STAMINA_CAP_DAY}起才买）")
+                        continue
             # 清空卡额外一道门槛：只有精力低于阈值时才买（这时是拿精力换属性）
             if c["clear"] and not allow_clear:
                 c["reject"] = f"清空卡（精力 {stamina} ≥ {clear_limit}）"
@@ -493,6 +558,12 @@ class StreetPlace:
             # 只认彩色版本（两张卡游戏内只有彩色）。
             c["target_rank"] = (codex.target_rank(c.get("name"))
                                 if c.get("quality") == "彩" else 0)
+            # 2026-12-29 用户口径：「以寒淬骨」这类卡的属性/元价值远超其他扭蛋
+            # （一项给两项属性各 +105 + 队友大幅提升）→ 同品质里优先买。
+            # 放在品质之后、属性档之前：压过同品质普通金卡，但**不压过**
+            # 「笔记继承/球员位置」和零用钱卡（那两张是刚需）。
+            c["value_rank"] = (1 if any(n in c["name"] for n in GACHA_VALUE_NAMES)
+                               else 0)
             ok.append(c)
 
         detail = "、".join(
@@ -515,11 +586,14 @@ class StreetPlace:
         #
         # 2026-12-14：流派确实压过品质（紫器材卡也排在彩普通卡之前）；
         # 零用钱仍在目标卡之后、流派之前；目标卡内部笔记继承 > 球员位置。
+        # 2026-12-29：「以寒淬骨」这类超高价值卡（value_rank）排在品质之后、
+        # 属性档之前 —— 压过同品质普通卡，不压过刚需卡。
         best = max(ok, key=lambda c: (
             c.get("target_rank", 0),
             c.get("money_rank", 0),
             c.get("style_rank", 0),
             c["score"],
+            c.get("value_rank", 0),
             -c.get("attr_rank", 2),
             bool(c.get("enhanced")), c["mate"],
             not self.is_stamina_recover_card(c.get("effect")),

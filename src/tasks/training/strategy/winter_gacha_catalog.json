@@ -1,5 +1,74 @@
 {
   "season": "winter",
   "source": "gacha",
-  "items": []
+  "items": [
+    {
+      "name": "苦寒训练",
+      "source": "gacha",
+      "season": "winter",
+      "layer": "style",
+      "styles": [
+        "训练流"
+      ],
+      "exclusive": true,
+      "rank": 1,
+      "attr_kind": "",
+      "attr_target": "",
+      "late": false,
+      "target_rank": 0,
+      "config_gate": "",
+      "money": false,
+      "week_min": 0,
+      "base_value": 80,
+      "origin": "observed",
+      "inferred_from": "",
+      "confidence": "high",
+      "note": "2026-12-29 实拍：本局训练主属性+3、副属性+3，训练精力消耗+10%。队友属性中幅提升；紫卡原价 80（打折 70）。2026-12-29 用户口径：归训练流专属（同「训练增强」rank 1）；训练流专属卡在探卡池模式也会买（要留够 120 给目标卡）",
+      "review": "confirmed"
+    },
+    {
+      "name": "以寒淬骨",
+      "source": "gacha",
+      "season": "winter",
+      "layer": "color",
+      "styles": [],
+      "exclusive": false,
+      "rank": 0,
+      "attr_kind": "",
+      "attr_target": "",
+      "late": false,
+      "target_rank": 0,
+      "config_gate": "",
+      "money": false,
+      "week_min": 0,
+      "base_value": 80,
+      "origin": "inferred",
+      "inferred_from": "同族：以寒淬骨+ 已实测（2026-12-29）",
+      "confidence": "medium",
+      "note": "推论档位（非增强款）：卡面「本局精力上限-20」是真负面 → 第6周周五起才买（2026-12-29 用户口径）。卡名认不出单一属性名 → attr_target 留空",
+      "review": "confirmed"
+    },
+    {
+      "name": "以寒淬骨+",
+      "source": "gacha",
+      "season": "winter",
+      "layer": "color",
+      "styles": [],
+      "exclusive": false,
+      "rank": 0,
+      "attr_kind": "",
+      "attr_target": "",
+      "late": false,
+      "target_rank": 0,
+      "config_gate": "",
+      "money": false,
+      "week_min": 0,
+      "base_value": 100,
+      "origin": "observed",
+      "inferred_from": "",
+      "confidence": "high",
+      "note": "2026-12-29 实拍：卡面「增强 | 精力上限不降低」+「主能力能、意识各+105，本局精力上限-20。队友属性大幅提升」；金卡原价 100（打折 85）。卡名认不出单一属性名（体能+意识两项）→ attr_target 留空，不猜。2026-12-29 用户口径：普通款（同名字无「+」）的「本局精力上限-20」是真负面 → 第6周周五起才买（野上泷周五能出行，之后没有训练日可浪费）；增强款抵消负面，不受该闸限制，且这条卡属性/元价值远超其他扭蛋 → 优先买",
+      "review": "confirmed"
+    }
+  ]
 }
