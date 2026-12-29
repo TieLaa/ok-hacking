@@ -7,6 +7,15 @@ here, it falls back to that version's commit messages.
 Format: `## <version>` starts a version, `- ` starts one change. The About page
 lists the entries of **every** version between the installed one and the target.
 
+## v0.3.20
+
+- A finished training run no longer enters the squad/lineup editor; it taps "前往主界面" and returns to the lobby directly.
+- Event option pages now detect the two yellow cards at fixed positions and pick by priority (skill > stamina > attribute), deferring when the stamina gap is too small; when a card name or effect cannot be read it waits a tick instead of tapping blindly.
+- Gacha adds 苦荞茶, 以麻深煎茶, 以麻深煎茶+ and 苦荞训练: cards that lower the stamina cap are only bought on Friday of week 6 (when warming up may work), enhanced versions cancel the penalty, and 以麻深煎茶+ is worth far more than other cards so it wins within its rarity.
+- Shop catalog adds 赤心巧克力 (stamina +120) and the new 周游长草 (stamina cap 130).
+- Character name matching is now exact-alias only, fixing wrong captains caused by single-character OCR misreads (近/述/玖/琥).
+- The semi-automatic preparation confirm delay is now 2 seconds.
+
 ## v0.3.19
 
 - Fixed game windows missing from the device list on some PCs with "未选择游戏窗口" on start: a stuck Android device scan no longer blocks the whole device refresh.
