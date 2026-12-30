@@ -13494,6 +13494,11 @@ class MonitorButtonActions(unittest.TestCase):
                 self.visible = True
                 self.stage = "team"
 
+            def show_recognizing(self):
+                # 2026-12-30：点【开始】后先显示「正在识别队长和流派…」
+                self.visible = True
+                self.stage = "recognizing"
+
             def set_stage(self, stage):
                 self.stage = stage
 
@@ -13667,13 +13672,19 @@ class MonitorButtonActions(unittest.TestCase):
         self.assertTrue(tab._guide_dialog.isVisible())
         self.assertEqual(tab._guide_dialog.stage, "team")
         self.assertEqual(tab._guide_stage, "team")
-        # 点弹窗【开始】→ 真正启动任务，弹窗不关、切到「选择笔记」
+        # 点弹窗【开始】→ 真正启动任务，弹窗不关，先停在「正在识别队长和流派…」
+        # 2026-12-30：识别完成（任务走到「选择队友/笔记」流程页并写回下拉）后才切到「选择笔记」
         tab._on_guide_start()
         self.assertEqual(len(app.calls), 1)
         self.assertIs(app.calls[0][1], task)
         self.assertNotIn("enable", task.calls)
         self.assertFalse(task.enabled)
         self.assertTrue(tab._guide_dialog.isVisible())
+        self.assertEqual(tab._guide_dialog.stage, "recognizing")
+        self.assertEqual(tab._guide_stage, "recognizing")
+
+        # 任务推进到笔记/器材流程页 → 引导切到「选择笔记」
+        tab._sync_guide({"action": "准备页 · note_select", "prep_wait": "选择笔记"})
         self.assertEqual(tab._guide_dialog.stage, "note")
         self.assertEqual(tab._guide_stage, "note")
 
