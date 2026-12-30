@@ -161,6 +161,34 @@ class RetryMechanism(unittest.TestCase):
                         "内容不完整时应置复检标记")
         self.assertEqual(task.actions, [], "复检这一拍不能点任何东西")
 
+    def test_yellow_cards_take_priority_rule_before_old_card_branch(self):
+        """两张固定位置黄卡先走新优先级：缺口 18 > 门槛 10 → 选「精力+10」。
+
+        2026-12-30 15:59 实跑：「姑且看一下(推荐属性+10) / 还是下次再说吧(精力+10)」
+        被旧 `_card_choices` 横向大卡分支抢先认领，按「排除纯回精力」选了属性卡。
+        """
+        import numpy as np
+        from ok.feature.Box import Box
+        from tools.check_handlers import DryRunTask, _FakeMethod
+
+        img = np.zeros((H, W, 3), dtype=np.uint8)
+        texts = [
+            Box(x=380, y=16, width=210, height=53, name="112/130"),
+            Box(x=560, y=880, width=214, height=60, name="姑且看一下"),
+            Box(x=1124, y=880, width=261, height=58, name="还是下次再说吧"),
+            Box(x=624, y=955, width=134, height=39, name="推荐属性+10"),
+            Box(x=1100, y=955, width=180, height=38, name="精力+10"),
+        ]
+        task = DryRunTask(img, texts)
+        task._executor.frame = img
+        task._executor.method = _FakeMethod(W, H)
+        # 黄框由 _yellow_buttons 从 frame 颜色检出：参考帧同款位置尺寸
+        import cv2
+        cv2.rectangle(img, (406, 861), (925, 1021), (0, 180, 255), 5)
+        cv2.rectangle(img, (992, 861), (1511, 1021), (0, 180, 255), 5)
+        self.assertTrue(task.handle_event_choice(texts))
+        self.assertEqual(task.actions[-1][1], "还是下次再说吧")
+
     def test_geometry_fail_does_not_set_retry(self):
         """几何不达标 = 不是选项页（状态播报页等），不复检等待。
 

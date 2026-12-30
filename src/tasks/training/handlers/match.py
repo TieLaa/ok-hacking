@@ -1234,6 +1234,15 @@ class MatchHandlers:
                     and self.match_text(
                         self.texts_in_region(texts, "top_right"), "跳过") is not None)
 
+        # ---- 固定位置的两个黄色卡片：先走卡片实例化（技能 > 精力 > 属性）----
+        # 必须排在 _card_choices 之前：旧横向大卡分支会命中也带
+        # 「标题 + 下方效果行」的两张黄卡，把「精力+10」按纯回精力排除
+        # （2026-12-30 15:59「姑且看一下(推荐属性+10) / 还是下次再说吧(精力+10)」
+        # 缺口 18 仍选了前者）。
+        yellow = self._handle_yellow_cards(texts)
+        if yellow is not None:
+            return yellow
+
         # ---- 底排横向 3 选 1 大卡片（按摩/温泉/强化训练这类）----
         # 2026-10-28 实跑卡死：按摩事件「放弃按摩 属性+10 / 安心按摩 70%概率属性+30 /
         # 神秘按摩 30%概率属性+60」，三个选项是白底大卡（不是黄色按钮），
@@ -1372,12 +1381,16 @@ class MatchHandlers:
             self.click_box(pick, after_sleep=0.45)
             return True
 
+        return False
+
+    def _handle_yellow_cards(self, texts):
+        """固定位置的两个黄色卡片选项页。返回 True/False = 已认领；None = 不是这种页。"""
         # 只接受「排成一行」或「排成一列」且尺寸相近的按钮组。
         # 训练剧本页也有黄色「启程」大按钮 + 标题里的黄色碎片，但两者是斜对角，
         # 既不成行也不成列，必须排除（实训 2026-10-26）。
         buttons, best_kind = self._yellow_choice_group()
         if len(buttons) < 2:
-            return False
+            return None
 
         # ---- 2026-12-29：几何闸 + 卡片实例化 + 优先级选卡 ----
         # 选项页 = **固定位置的两个黄色卡片**（主人参照帧反推，跨 5 种分辨率一致）。
@@ -1391,7 +1404,7 @@ class MatchHandlers:
             # 这类页面不该复检等待 —— 等一拍也还是这些框，白等。
             # 只有「像选项页却没认全」才需要等（见下面内容不完整那段）。
             self.log_debug(f"选项页几何未达标（{diag.get('reason', '')}）→ 不是选项页")
-            return False
+            return None
 
         # 卡片实例：标题 + 效果（效果条在框内下部，且不一定带数字 —— 「获得防守」就没有）
         text_boxes = [{"text": t.name.strip(), "x": t.x, "y": t.y,
