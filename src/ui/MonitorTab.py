@@ -282,6 +282,7 @@ class MonitorTab(CustomTab):
         self._guide_stage = None
         self._guide_seen_active = False
         self._guide_seen_progress = False
+        self._guide_handover = False
 
         self._build_view()
         self._apply_style()
@@ -674,6 +675,9 @@ class MonitorTab(CustomTab):
             "training_locked": self._training_locked(task, self._start_busy()),
             "prep_wait": info.get("prep_wait") or "",
             "prep_hint": info.get("prep_hint") or "",
+            # 中途接手（开局不在「选择队友」页）的日历识别是否还在进行：
+            # 引导弹窗据此在识别结束后关闭，避免一直停在「正在识别队长和流派…」
+            "style_pending": bool(task.style_pending()) if task is not None else False,
             "fail_limit": config.get("失败率上限(%)", MISSING),
             "stuck": info.get("stuck") or (
                 f"3 秒无响应 / 日 {config.get('单日最大点击数', MISSING)} 次 · 未触发"),
@@ -1229,6 +1233,7 @@ class MonitorTab(CustomTab):
         self._guide_stage = "team"
         self._guide_seen_active = False
         self._guide_seen_progress = False
+        self._guide_handover = False
         guide.show_team()
 
     def _on_guide_cancel(self):
@@ -1248,6 +1253,7 @@ class MonitorTab(CustomTab):
         self._guide_stage = "recognizing"
         self._guide_seen_active = False
         self._guide_seen_progress = False
+        self._guide_handover = False
         try:
             logger.info("监控页：自动训练 → 开始（引导弹窗【开始】→ "
                         "start_controller.start(task)）")
@@ -1265,6 +1271,7 @@ class MonitorTab(CustomTab):
         self._guide_stage = None
         self._guide_seen_active = False
         self._guide_seen_progress = False
+        self._guide_handover = False
 
     @staticmethod
     def _action_name(action: str) -> str:
@@ -1282,6 +1289,7 @@ class MonitorTab(CustomTab):
         action = data.get("action") or ""
         name = self._action_name(action)
         prep_wait = data.get("prep_wait") or ""
+        style_pending = bool(data.get("style_pending"))
         active = bool(data.get("training_enabled") or data.get("training_active")
                       or data.get("state") in ("running", "queued", "paused"))
         # 刚点弹窗【开始】时 info["action"] 可能还是上一局的（比如 confirm_team）：
@@ -1292,6 +1300,15 @@ class MonitorTab(CustomTab):
             elif name == "equipment" and active:
                 # 懒鬼模式开/快速跳过笔记页时，监控 0.5 秒轮询可能直接看到器材页
                 self._guide_seen_progress = True
+        # 中途接手（开局不在「选择队友」页）走日历识别：识别期间保持「正在识别…」，
+        # 识别结束（style_pending 由真变假）且没进准备页流程 → 关闭弹窗；
+        # 当前局已经在训练页，后面不会经过选择笔记/器材引导。
+        if style_pending:
+            self._guide_handover = True
+        if (getattr(self, "_guide_handover", False) and not style_pending
+                and not getattr(self, "_guide_seen_progress", False)):
+            self._hide_guide()
+            return
         if name == "confirm_team" and getattr(self, "_guide_seen_progress", False):
             self._hide_guide()
             return

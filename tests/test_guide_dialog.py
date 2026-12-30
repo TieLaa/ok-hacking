@@ -223,6 +223,33 @@ class MonitorGuideSyncTest(unittest.TestCase):
         self.assertEqual(tab._guide_stage, "equip")
         self.assertEqual(tab._guide_dialog.stage, "equip")
 
+    def test_handover_calendar_recognition_closes_guide_when_done(self):
+        """中途接手（日历识别队长）：识别中保持提示，识别完直接关弹窗。
+
+        2026-12-30 用户反馈：中途接手点【开始】走日历识别，识别完成后
+        弹窗一直卡在「正在识别队长和流派…」（当前局在训练页，没有笔记/器材引导）。
+        """
+        tab = self._tab("recognizing")
+        tab._sync_guide(self._data(action="训练 · training_day",
+                                   style_pending=True))
+        self.assertTrue(tab._guide_dialog.isVisible())
+        self.assertEqual(tab._guide_stage, "recognizing")
+        tab._sync_guide(self._data(action="训练 · training_day",
+                                   style_pending=False))
+        self.assertFalse(tab._guide_dialog.isVisible())
+        self.assertIsNone(tab._guide_stage)
+
+    def test_handover_recognition_into_note_page_still_shows_note_guide(self):
+        """中途接手识别完正好停在准备页：仍按流程切到笔记引导。"""
+        tab = self._tab("recognizing")
+        tab._sync_guide(self._data(action="准备页 · note_select",
+                                   prep_wait="选择笔记", style_pending=True))
+        self.assertEqual(tab._guide_dialog.stage, "note")
+        tab._sync_guide(self._data(action="准备页 · note_select",
+                                   prep_wait="选择笔记", style_pending=False))
+        self.assertTrue(tab._guide_dialog.isVisible())
+        self.assertEqual(tab._guide_dialog.stage, "note")
+
     def test_switches_note_to_equipment_by_prep_wait(self):
         tab = self._tab("note")
         tab._sync_guide(self._data(action="入口 · team", captain="野上泷",
