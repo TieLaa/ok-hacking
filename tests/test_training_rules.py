@@ -8134,6 +8134,9 @@ class StylePlanRules(unittest.TestCase):
         self.assertEqual(FakeTask.style_for_name("羽漱川"), "扭蛋流")
         self.assertEqual(FakeTask.style_for_name("羽田"), "商店流")
         self.assertEqual(FakeTask.style_for_name("希雅"), "训练流")
+        self.assertEqual(FakeTask.style_for_name("稻叶"), "小游戏流")
+        self.assertEqual(FakeTask.style_for_name("林原"), "小游戏流")
+        self.assertEqual(FakeTask.style_for_name("日向"), "商店流")
         self.assertIsNone(FakeTask.style_for_name("查无此人"))
 
     def test_calendar_page_sets_style_and_closes(self):
@@ -15138,6 +15141,21 @@ class NewStartTeamPage(unittest.TestCase):
         self.assertEqual(task.config["指定队长"], "野上泷")   # 指导徽章
         self.assertEqual(task.style, "商店流")
         self.assertEqual(task._style_name, "野上泷")
+
+    def test_4_plus_1_captain_ye_xing_li_from_fixed_box(self):
+        """2026-12-30 用户反馈：4 带 1 队长是稻叶（小游戏流），角色表缺人导致识别失败。"""
+        texts = [box(90, 420, "选择队友", 260, 50),
+                 box(1100, 420, "队伍能力", 180, 44),
+                 self._at(0.312, 0.638, "指导", 70, 40),
+                 self._at(0.453, 0.624, "SSR稻叶", 110, 44),
+                 self._at(0.446, 0.671, "大前", 60, 30),
+                 self._at(0.657, 0.142, "训练流"),
+                 self._at(0.622, 0.162, "x4", 40, 24)]
+        task = FakeTask(texts)
+        self.assertEqual(task.read_team_captain(texts), "稻叶杏里")
+        self.assertTrue(task.resolve_style_from_team_page(texts))
+        self.assertEqual(task.config["指定队长"], "稻叶杏里")
+        self.assertEqual(task.config["指定流派"], "训练流")
 
     def test_resolve_style_alerts_when_captain_missing(self):
         texts = [t for t in self._team_texts() if "野上" not in t.name]
