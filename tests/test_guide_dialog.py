@@ -13,9 +13,10 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
+from PySide6.QtCore import Qt  # noqa: E402
 from PySide6.QtWidgets import QApplication, QWidget  # noqa: E402
 
-from src.ui.guide_dialog import GUIDE_DIR, GuideOverlay  # noqa: E402
+from src.ui.guide_dialog import GUIDE_DIR, SKIP_SECONDS, GuideOverlay  # noqa: E402
 
 
 def _app():
@@ -70,16 +71,74 @@ class GuideOverlayTest(unittest.TestCase):
         overlay.set_stage("note")
         self.assertEqual(overlay.stage(), "note")
         self.assertEqual(overlay.caption_label.text(),
-                         "等待您在「选择笔记」页选笔记")
+                         "进入「选择笔记」页选笔记 ………… (3)")
         self.assertTrue(overlay.start_button.isHidden())
         self.assertTrue(overlay.cancel_button.isHidden())
+        self.assertTrue(overlay._panel.testAttribute(
+            Qt.WidgetAttribute.WA_TransparentForMouseEvents))
+        self.assertTrue(overlay._skip_timer.isActive())
         self.assertFalse(overlay.image_label.pixmap().isNull())
         # 器材页
         overlay.set_stage("equip")
         self.assertEqual(overlay.stage(), "equip")
         self.assertEqual(overlay.caption_label.text(),
-                         "等待您在「选择器材」页选器材")
+                         "进入「选择器材」页选器材 ………… (3)")
+        self.assertTrue(overlay.cancel_button.isHidden())
+        self.assertTrue(overlay._panel.testAttribute(
+            Qt.WidgetAttribute.WA_TransparentForMouseEvents))
+        self.assertTrue(overlay._skip_timer.isActive())
         self.assertFalse(overlay.image_label.pixmap().isNull())
+
+    def test_note_or_equip_auto_skips_after_3_seconds(self):
+        overlay = self._overlay()
+        overlay.show_team()
+        self.assertFalse(overlay._skip_timer.isActive())
+        overlay.set_stage("note")
+        self.assertEqual(SKIP_SECONDS, 3)
+        self.assertEqual(overlay.caption_label.text(),
+                         "进入「选择笔记」页选笔记 ………… (3)")
+        overlay._tick_skip()
+        self.assertEqual(overlay.caption_label.text(),
+                         "进入「选择笔记」页选笔记 ………… (2)")
+        overlay._tick_skip()
+        self.assertEqual(overlay.caption_label.text(),
+                         "进入「选择笔记」页选笔记 ………… (1)")
+        self.assertEqual(self.cancelled, [])
+        overlay._tick_skip()
+        self.assertEqual(self.cancelled, [True])
+        self.assertFalse(overlay._skip_timer.isActive())
+        overlay.set_stage("team")
+        self.assertFalse(overlay._skip_timer.isActive())
+
+    def test_recognizing_stage_then_recognition_switches(self):
+        overlay = self._overlay()
+        overlay.show_team()
+        overlay.show_recognizing()
+        self.assertEqual(overlay.stage(), "recognizing")
+        self.assertEqual(overlay.caption_label.text(), "正在识别队长和流派…")
+        self.assertTrue(overlay.start_button.isHidden())
+        self.assertEqual(overlay.cancel_button.text(), "取消")
+        self.assertFalse(overlay.image_label.pixmap().isNull())
+
+    def test_click_on_note_or_equip_skips_guide(self):
+        """点笔记/器材引导页任意处跳过（只关引导，不停任务）。"""
+        class _Ev:
+            def accept(self):
+                pass
+
+        overlay = self._overlay()
+        overlay.show_team()
+        overlay.set_stage("note")
+        overlay.mousePressEvent(_Ev())
+        self.assertEqual(self.cancelled, [True])
+        self.cancelled.clear()
+        overlay.set_stage("equip")
+        overlay.mousePressEvent(_Ev())
+        self.assertEqual(self.cancelled, [True])
+        self.cancelled.clear()
+        overlay.set_stage("team")
+        overlay.mousePressEvent(_Ev())       # 选择队友页还没点开始，不跳过
+        self.assertEqual(self.cancelled, [])
 
     def test_escape_can_close_running_stage(self):
         """启动失败/卡住时按 Esc 也能关掉弹窗，不把主窗口锁死。"""
@@ -141,6 +200,28 @@ class MonitorGuideSyncTest(unittest.TestCase):
                 "training_active": True, "state": "running"}
         data.update(over)
         return data
+
+    def test_recognizing_waits_for_progress_before_note(self):
+        """点【开始】后先识别中；看到流程页（写回下拉）才切笔记/器材。"""
+        tab = self._tab("recognizing")
+        # 残留的上一局 confirm_team 不算进度，也不关闭
+        tab._sync_guide(self._data(action="入口 · confirm_team", captain="",
+                                   style_choice="未选择"))
+        self.assertEqual(tab._guide_stage, "recognizing")
+        self.assertFalse(tab._guide_seen_progress)
+        self.assertTrue(tab._guide_dialog.isVisible())
+        # 看到选择队友页（已写回下拉）→ 切到笔记引导
+        tab._sync_guide(self._data(action="入口 · team", captain="野上泷",
+                                   style_choice="商店流"))
+        self.assertEqual(tab._guide_stage, "note")
+        self.assertEqual(tab._guide_dialog.stage, "note")
+
+    def test_recognizing_switches_directly_to_equip_when_fast(self):
+        """手快跳过笔记页：首个流程动作就是器材页也能直接切到器材。"""
+        tab = self._tab("recognizing")
+        tab._sync_guide(self._data(action="入口 · equipment", prep_wait=""))
+        self.assertEqual(tab._guide_stage, "equip")
+        self.assertEqual(tab._guide_dialog.stage, "equip")
 
     def test_switches_note_to_equipment_by_prep_wait(self):
         tab = self._tab("note")

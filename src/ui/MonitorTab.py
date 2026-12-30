@@ -1244,8 +1244,8 @@ class MonitorTab(CustomTab):
             return
         guide = getattr(self, "_guide_dialog", None)
         if guide is not None:
-            guide.set_stage("note")
-        self._guide_stage = "note"
+            guide.show_recognizing()
+        self._guide_stage = "recognizing"
         self._guide_seen_active = False
         self._guide_seen_progress = False
         try:
@@ -1272,12 +1272,12 @@ class MonitorTab(CustomTab):
         return (action or "").rsplit(" · ", 1)[-1].strip()
 
     def _sync_guide(self, data: dict):
-        """随任务进度切换引导弹窗：选择笔记 → 选择器材 → 确认编队时关闭。"""
+        """随任务进度切换引导弹窗：识别中 → 选择笔记/器材 → 确认编队时关闭。"""
         guide = getattr(self, "_guide_dialog", None)
         if guide is None or not guide.isVisible():
             return
         stage = getattr(self, "_guide_stage", None)
-        if stage not in ("note", "equip"):
+        if stage not in ("recognizing", "note", "equip"):
             return
         action = data.get("action") or ""
         name = self._action_name(action)
@@ -1295,16 +1295,18 @@ class MonitorTab(CustomTab):
         if name == "confirm_team" and getattr(self, "_guide_seen_progress", False):
             self._hide_guide()
             return
-        # 懒鬼开时笔记/器材直接自动选择，不会写 prep_wait —— 同时认 handler 动作切图
-        if prep_wait == "选择器材" or (
-                name == "equipment" and getattr(self, "_guide_seen_progress", False)):
-            if stage != "equip":
-                guide.set_stage("equip")
-                self._guide_stage = "equip"
-        elif prep_wait == "选择笔记" or name in ("team", "captain", "note_select"):
-            if stage != "note":
-                guide.set_stage("note")
-                self._guide_stage = "note"
+        if self._guide_seen_progress:
+            # 看到流程页 = 任务已从「选择队友」页写回队长/流派并前进；
+            # 这时才切到笔记/器材引导（识别中保持「正在识别队长和流派…」）。
+            # 懒鬼开时笔记/器材直接自动选择，不会写 prep_wait —— 同时认 handler 动作切图
+            if prep_wait == "选择器材" or name == "equipment":
+                if stage != "equip":
+                    guide.set_stage("equip")
+                    self._guide_stage = "equip"
+            elif prep_wait == "选择笔记" or name in ("team", "captain", "note_select"):
+                if stage != "note":
+                    guide.set_stage("note")
+                    self._guide_stage = "note"
         if data.get("training_enabled") or data.get("training_active"):
             self._guide_seen_active = True
         elif getattr(self, "_guide_seen_active", False):

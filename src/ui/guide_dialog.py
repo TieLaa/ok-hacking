@@ -1,8 +1,10 @@
 """监控页【开始】引导弹窗（2026-12-30 新开局流程）。
 
 模态样式覆盖层（照 ok kit `Dialog` 的 scrim + 居中卡片），但**不阻塞**主窗口：
-点【开始】后保持打开，随任务进度在「选择笔记」→「选择器材」之间切换，
-任务走到「确认编队」时由 `MonitorTab` 关闭。
+点【开始】后先显示「正在识别队长和流派…」，任务从「选择队友」页把队长/流派
+写回下拉后再切到「选择笔记」→「选择器材」（配裁剪图），任务走到「确认编队」时
+由 `MonitorTab` 关闭。笔记/器材页可点击跳过（或按 Esc），避免用户手快自己点完
+流程时弹窗盖住窗口卡死。
 
 文案保持一句话（2026-12-30 用户口径：字太多，简洁风格）。
 
@@ -16,7 +18,7 @@ from __future__ import annotations
 
 import os
 
-from PySide6.QtCore import QEvent, Qt
+from PySide6.QtCore import QEvent, Qt, QTimer
 from PySide6.QtGui import QPainter, QPixmap
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
@@ -27,16 +29,21 @@ from ok.util.file import get_relative_path
 
 GUIDE_DIR = os.path.join("assets", "ui", "guide")
 IMAGES = {
+    "recognizing": "team_setup.jpg",
     "team": "team_setup.jpg",
     "note": "note_guide.jpg",
     "equip": "equip_guide.jpg",
 }
 
 CAPTIONS = {
+    "recognizing": "正在识别队长和流派…",
     "team": "在「选择队友」页配好队伍后点「开始」",
-    "note": "等待您在「选择笔记」页选笔记",
-    "equip": "等待您在「选择器材」页选器材",
+    "note": "进入「选择笔记」页选笔记",
+    "equip": "进入「选择器材」页选器材",
 }
+
+# 笔记/器材引导页倒计时秒数，倒数到 0 自动跳过
+SKIP_SECONDS = 3
 
 
 class GuideOverlay(QWidget):
@@ -49,6 +56,11 @@ class GuideOverlay(QWidget):
         self._stage = "team"
         self._image_name = ""
         self._pixmaps: dict[str, QPixmap] = {}
+        # 笔记/器材引导页 3/2/1 倒计时，到 0 自动跳过（只关引导，不停任务）
+        self._skip_left = 0
+        self._skip_timer = QTimer(self)
+        self._skip_timer.setInterval(1000)
+        self._skip_timer.timeout.connect(self._tick_skip)
 
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self._panel = DialogPanel(self)
@@ -83,21 +95,55 @@ class GuideOverlay(QWidget):
 
     def show_team(self):
         self._stage = "team"
+        self._skip_timer.stop()
         self._apply_stage()
         self._fit()
         self.show()
         self.raise_()
         self.setFocus()
 
+    def show_recognizing(self):
+        """点了【开始】后、还没写回下拉前：提示正在识别队长和流派。"""
+        self._stage = "recognizing"
+        self._skip_timer.stop()
+        self._apply_stage()
+        self._fit()
+
     def set_stage(self, stage: str):
         if stage not in ("team", "note", "equip"):
             return
         self._stage = stage
+        if stage in ("note", "equip"):
+            self._skip_left = SKIP_SECONDS
+            self._skip_timer.start()
+        else:
+            self._skip_timer.stop()
         self._apply_stage()
         self._fit()
 
     def stage(self) -> str:
         return self._stage
+
+    def _tick_skip(self):
+        """每秒减 1 并刷新倒计时文字；到 0 自动跳过。"""
+        if self._stage not in ("note", "equip"):
+            self._skip_timer.stop()
+            return
+        self._skip_left -= 1
+        if self._skip_left <= 0:
+            self._skip_timer.stop()
+            self._auto_skip()
+            return
+        self._update_caption()
+
+    def _auto_skip(self):
+        """笔记/器材引导页倒计时到点自动跳过。"""
+        if self._stage in ("note", "equip") and self.isVisible():
+            self._cancel()
+
+    def hideEvent(self, event):
+        self._skip_timer.stop()
+        super().hideEvent(event)
 
     # ---------- 内容 ----------
 
@@ -110,11 +156,22 @@ class GuideOverlay(QWidget):
         return pix
 
     def _apply_stage(self):
-        self.caption_label.setText(CAPTIONS[self._stage])
-        self.cancel_button.setVisible(self._stage == "team")
+        self._update_caption()
+        skip_by_click = self._stage in ("note", "equip")
+        # 笔记/器材页不显示按钮：点击画面任意处跳过（弹窗整层透明让点击落到 overlay）
+        self._panel.setAttribute(
+            Qt.WidgetAttribute.WA_TransparentForMouseEvents, skip_by_click)
+        self.cancel_button.setText("取消")
+        self.cancel_button.setVisible(not skip_by_click)
         self.start_button.setVisible(self._stage == "team")
         self._image_name = IMAGES[self._stage]
         self._scale_image()
+
+    def _update_caption(self):
+        text = CAPTIONS[self._stage]
+        if self._stage in ("note", "equip"):
+            text = f"{text} ………… ({self._skip_left})"
+        self.caption_label.setText(text)
 
     def _scale_image(self):
         pix = self._pixmap(self._image_name) if self._image_name else QPixmap()
@@ -158,6 +215,9 @@ class GuideOverlay(QWidget):
 
     def mousePressEvent(self, event):
         event.accept()
+        if self._stage in ("note", "equip"):
+            # 点击画面任意处跳过（只关引导，不停任务）
+            self._cancel()
 
     def keyPressEvent(self, event):
         if event.key() == Qt.Key.Key_Escape:
@@ -167,6 +227,8 @@ class GuideOverlay(QWidget):
         if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
             if self._stage == "team":
                 self._start()
+            elif self._stage in ("note", "equip"):
+                self._cancel()
             return
         super().keyPressEvent(event)
 
