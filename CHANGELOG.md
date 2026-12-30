@@ -11,7 +11,7 @@ lists the entries of **every** version between the installed one and the target.
 
 - Added a training start guide screen and improved the start flow. The usage guide pops up again after updating; if the update note is unclear you can read it on the About page.
 - The Monitor page no longer shows the "指定流派 / 指定队长" text labels, keeping only the style and captain dropdowns; a new run reads captain and style back from the "选择队友" screen, and taking over mid-run identifies the day through the calendar.
-- Tapping Start opens a start guide window that switches between "选择队友 → 选择笔记 → 选择器材" and closes automatically when the lineup is confirmed.
+- Tapping Start opens a start guide window that switches between "选择队友 → 选择笔记 → 选择器材" and closes automatically when the lineup is confirmed; it shows "正在识别…" while reading captain and style, and on the note/equipment steps clicking anywhere skips the guide so it never blocks you.
 - The "准备与扭蛋" card adds a "训练剧本" dropdown (雪原越冬 / 东部大师, default 雪原越冬, locked while running and applied on the next start).
 - Preparation page "自动选择 / 半自动" becomes a "懒鬼模式" switch (off by default: pick notes and equipment yourself, push forward after a short delay; on = automatic), and "刷到目标分" is renamed "连续刷至".
 
