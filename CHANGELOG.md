@@ -7,6 +7,13 @@ here, it falls back to that version's commit messages.
 Format: `## <version>` starts a version, `- ` starts one change. The About page
 lists the entries of **every** version between the installed one and the target.
 
+## v0.4.1
+
+- Fixed MuMu 15 emulators always failing with "Screencap image decode error": capture now retries through alternative channels and remembers the working one; emulator instance detection no longer errors out.
+- Fixed training getting stuck: the gacha "attribute boost" transition page is no longer intercepted, the calendar popup can be closed, and starting from the lobby is no longer mistaken for taking over mid-run.
+- When the failure rate cannot be read, training continues with the next-best subject instead of resting for the day (an explicit over-limit value still rests).
+- Fixed the two fixed yellow option cards being matched by the old rule first, which picked the wrong card.
+
 ## v0.4.0
 
 - Added a training start guide screen and improved the start flow. The usage guide pops up again after updating; if the update note is unclear you can read it on the About page.
