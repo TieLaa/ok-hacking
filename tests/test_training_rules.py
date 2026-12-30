@@ -11885,10 +11885,16 @@ class OutingOnTrainingDay(unittest.TestCase):
         `day_train` 的固定坐标是下一格，那天会点成「出行」。
         真进不去会在下一拍退出来改「出行」
         （见 `test_saturday_extra_training_falls_back_to_outing`）。
+
+        注意：加训横幅出现后要先等按钮画出来（`EVENT_ACTION_WAIT_TICKS` 拍），
+        所以第一拍不点，跑到决策拍才点「训练」。
         """
         for stamina in ("80/130", "30/130"):
             task, texts = self._saturday_task(stamina)
-            self.assertTrue(task.handle_training_day(texts))
+            for _ in range(task.EVENT_ACTION_WAIT_TICKS + 2):
+                self.assertTrue(task.handle_training_day(texts))
+                if task.actions:
+                    break
             action = task.actions[-1]
             self.assertEqual(action[1], "训练", stamina)
             self.assertLess(action[3], task.height * 0.78,
@@ -11897,8 +11903,10 @@ class OutingOnTrainingDay(unittest.TestCase):
     def test_saturday_extra_training_falls_back_to_outing(self):
         """连点「训练」都没进科目页 → 退出来改「出行」（不再死盯这一页）。"""
         task, texts = self._saturday_task("5/130")
+        # 先把等待段走完，再连点「训练」；每一拍都当成「同一页还在」：点了不翻
+        for _ in range(task.EVENT_ACTION_WAIT_TICKS + 2):
+            task.handle_training_day(texts)
         for _ in range(task.EXTRA_TRAIN_TRIES):
-            # 每拍都当成「同一页还在」：点训练 → 页面没翻
             self.assertTrue(task.handle_training_day(texts))
         self.assertTrue(task.handle_training_day(texts))
         action = task.actions[-1]
@@ -11906,12 +11914,57 @@ class OutingOnTrainingDay(unittest.TestCase):
         self.assertGreater(action[3], task.height * 0.78)   # 下一格那个「出行」
         self.assertTrue(any("都没进科目页" in m for m in task.logs), task.logs)
 
+    def test_saturday_banner_up_waits_for_button(self):
+        """加训横幅已出、按钮还没画出来的那几拍：**不点**，等按钮画出来。
+
+        2026-12-30 实跑（logs/1230-013016_闪堂电 01:36:38~01:36:41）：
+        雪原越冬的「周六加训！」横幅**先出**、入口按钮**后画**。
+        旧代码的等待段只带「有休息按钮」的页（加训页没有休息）→ 横幅刚出、
+        按钮还没画时就点了「训练」→ 点空 → 连点 2 次不翻页 →
+        `EXTRA_TRAIN_TRIES` 兜底改点「出行」→ 这一天白练。
+
+        现在等待条件带 `event_banner`（横幅出现 = 按钮即将画出来）。
+        注意判据不能用「上一格有训练」：按钮没画出来时那个条件为假，
+        等于永远等不到。
+        """
+        # 横幅在了，但两个按钮都还没画出来（实拍那一帧就是 18 个框的半渲染画面）
+        banner_only = [
+            box(37, 18, "第1周", 120, 33),
+            box(163, 18, "星期六", 130, 35),
+            box(310, 16, "80/130", 185, 38),
+            box(980, 300, "周六加训！", 200, 44),
+        ]
+        task = FakeTask(banner_only)
+        task.ensure_speed = lambda t: False
+        task._hub_ticks = task.HUB_SETTLE_TICKS
+        task._lounge_snapshot_done = True
+        # 按钮还没画出来的那几拍：一拍都不点
+        for _ in range(task.EVENT_ACTION_WAIT_TICKS + 1):
+            self.assertTrue(task.handle_training_day(banner_only))
+            self.assertEqual(task.actions, [],
+                             "横幅刚出、按钮没画出时不该点任何东西")
+            task.actions.clear()
+        self.assertTrue(any("等" in m for m in task.logs), task.logs)
+
+        # 按钮画出来了 → 正常点「训练」（上一格）
+        ready = banner_only + [
+            box(1660, 700, "训练", 200, 80),
+            box(1605, 900, "出行", 200, 90),
+        ]
+        self.assertTrue(task.handle_training_day(ready))
+        self.assertEqual(task.actions[-1][1], "训练")
+        self.assertLess(task.actions[-1][3], task.height * 0.78)
+
     def test_saturday_extra_training_keeps_forced_rest(self):
         """「有就进」只跳过精力阈值：失败率超限的强制休息照旧。"""
         task, texts = self._saturday_task("80/130")
         task._force_rest = True
         task._force_reason = "失败率 90% 超过上限 50%"
-        self.assertTrue(task.handle_training_day(texts))
+        # 加训横幅出现后要先等按钮画出来，等到决策拍才处理「强制休息」。
+        for _ in range(task.EVENT_ACTION_WAIT_TICKS + 2):
+            self.assertTrue(task.handle_training_day(texts))
+            if task.actions:
+                break
         self.assertEqual(task.actions[-1][1], "出行")
 
     def test_saturday_extra_training_page_is_not_go_out(self):

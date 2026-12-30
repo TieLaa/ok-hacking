@@ -361,7 +361,15 @@ class TrainingHandlers:
         top_train = self.match_text(top, "训练")
         has_train = (self.match_text(area, "训练") is not None
                      or top_train is not None)
-        if not (has_rest or has_train):
+        # 「额外周末 / 周六加训」横幅是这一页的**强特征**（全量 2313 张存证帧里
+        # 只出现 6 帧）。雪原越冬的加训页是「横幅先出、入口按钮后画」，所以
+        # 按钮还没画出来的那几拍 `has_rest`/`has_train` 全是 False —— 门槛会把
+        # 这一页整个判成「不是训练日」，于是连等待段都进不去，直接去点那半张
+        # 按钮（点空）→ 连点 2 次 → 兜底改点「出行」→ 一天白练
+        # （2026-12-30 实跑 logs/1230-013016_闪堂电 01:36:38~01:36:41）。
+        # 横幅在时认领这一页，让下面的等待段去等按钮画出来。
+        event_banner = self.match_text(texts, labels.EXTRA_EVENT_TEXTS) is not None
+        if not (has_rest or has_train or event_banner):
             return False
         # 这一页的第几次命中（0 = 刚出现的第一拍）。离开这页时由 LEAVE_RESETS 清零。
         self._hub_ticks = getattr(self, "_hub_ticks", 0) + 1
@@ -430,9 +438,14 @@ class TrainingHandlers:
         # 第二段：浮层出来以后，它对应的入口按钮（出行）还会再晚一两拍 ——
         # 从**浮层第一次出现的那一拍**重新数，不占第一段的配额。
         # 只有「今天还没出过行」时才等 —— 已经出过的日子不必为空等。
-        # 周六加训页没有「休息」，事件判据就是上一格的「训练」，和按钮同一拍，
-        # 所以第二段只对「额外周末」这种浮层先出、按钮后出的页面有意义。
-        event_banner = self.match_text(texts, labels.EXTRA_EVENT_TEXTS) is not None
+        #
+        # **周六加训页同样是「横幅先出、按钮后画」**（2026-12-27 实测纠正）：
+        # 旧注释以为加训页「没有休息、事件判据就是上一格的训练、和按钮同一拍」，
+        # 所以等待段没带它 → 横幅刚出、按钮还没画时就点了「训练」→ 点空 →
+        # 连点 2 次不翻页 → `EXTRA_TRAIN_TRIES` 兜底改点「出行」→ 一天白练
+        # （logs/1230-013016_闪堂电 2026-12-30 01:36:38~01:36:41 实况）。
+        # 所以等待条件用**横幅**（横幅出现 = 按钮即将画出来），而不是等按钮画出来
+        # 才等 —— 后者永远等不到（按钮没画出来时 `extra_train` 为 False）。
         if (event_banner and not self.outing_used()
                 and getattr(self, "_event_at", None) is None):
             self._event_at = hub_seen          # 浮层第一次出现是这一页的第几拍
@@ -440,10 +453,13 @@ class TrainingHandlers:
         if event_banner and not self.outing_used() and self._event_at is not None:
             wait_limit = max(wait_limit,
                              self._event_at + 1 + self.EVENT_ACTION_WAIT_TICKS)
-        if has_rest and not self.outing_used() and hub_seen < wait_limit:
+        if (has_rest or event_banner) and not self.outing_used() and hub_seen < wait_limit:
             what = "额外事件已出现，等入口按钮" if event_banner else "等额外事件出现"
+            # 加训页没有「休息」，`outing_offer` 不跑 → reason 是空串，
+            # 直接拼进日志会变成「→ 」（空尾巴）。
+            tail = f"→ {reason}" if reason else ""
             self.log_info(f"训练日：{what}"
-                          f"（第 {hub_seen + 1}/{wait_limit} 拍）→ {reason}")
+                          f"（第 {hub_seen + 1}/{wait_limit} 拍）{tail}")
             return True
         # 进休息室 = 训练日主界面出现。**只在这一刻**给监控页拍一次快照：
         # 六维 + 精力 + 零用钱（2026-11-03 用户口径）。
