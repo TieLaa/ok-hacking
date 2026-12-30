@@ -7,6 +7,11 @@ here, it falls back to that version's commit messages.
 Format: `## <version>` starts a version, `- ` starts one change. The About page
 lists the entries of **every** version between the installed one and the target.
 
+## v0.3.21
+
+- Fixed the PT activity points settlement page getting stuck: it now has dedicated handling that advances to the final result automatically.
+- Fixed the winter "周六加训" page being tapped before its button is drawn (wasting the day): the script now waits for the banner and the entry button to appear.
+
 ## v0.3.20
 
 - A finished training run no longer enters the squad/lineup editor; it taps "前往主界面" and returns to the lobby directly.
