@@ -1,5 +1,7 @@
 import os
+import re
 
+import cv2
 import numpy as np
 from ok import ConfigOption, Logger
 
@@ -161,6 +163,101 @@ def _do_refresh_with_fast_pc(self, current=False):
 
 
 _DeviceManager.do_refresh = _do_refresh_with_fast_pc
+
+# ok-script 3.0.35 的 DeviceManager.do_screencap 只走 shell:（v1）一条通道，stdout/stderr
+# 混在一起且受设备端 PTY 换行影响；解码失败只打一行 "Screencap image decode error" 就把
+# 字节丢了。2026-12-30 用户实报 MuMu 15（nx_device）：adb_imei 取得出、910 次 screencap
+# 全解码失败，启动循环一直报「MuMu安卓设备未连接」。这里在 v1 失败后依次用 shell,v2
+# （stdout/stderr 分离 + returncode）和 exec:（等价 adb exec-out，无 PTY）重试，成功的
+# 通道记住，之后直接走它；全失败时每台设备只打一次诊断（长度 / 头部 / stderr / rc）。
+# 上游修了以后可删。
+_screencap_channel = {}   # device.serial -> 上次成功的通道（'shell_v2' / 'exec'）
+_screencap_warned = set()  # 已打过全通道失败诊断的 serial
+_SCREENCAP_CHANNELS = ('shell', 'shell_v2', 'exec')
+
+
+def _decode_screencap(data):
+    if not data:
+        return None
+    return cv2.imdecode(np.frombuffer(data, dtype=np.uint8), cv2.IMREAD_COLOR)
+
+
+def _screencap_diag(data, stderr=b'', returncode=None):
+    data = data or b''
+    stderr = stderr or b''
+    return f'len={len(data)} head={data[:16].hex()} stderr={stderr[:200]!r} rc={returncode}'
+
+
+def _exec_out_screencap(device):
+    """adb exec-out 等价：exec: 服务不分配 PTY（避开换行转换），超时与 v1 一致 10s。"""
+    transport = device.open_transport(timeout=10)
+    try:
+        transport.send_command('exec:screencap -p')
+        transport.check_okay()
+        return transport.read_until_close(encoding=None)
+    finally:
+        transport.close()
+
+
+def _screencap_once(device_manager, device, channel):
+    """返回 (data, stderr, returncode)，异常留给调用方记录。"""
+    if channel == 'shell':
+        return device_manager.shell_device(device, 'screencap -p', encoding=None, timeout=10), b'', None
+    if channel == 'shell_v2':
+        result = device.shell2('screencap -p', encoding=None, timeout=10, v2=True)
+        # 设备不支持 shell_v2 时 adbutils 会退回 v1：此时只有 output（混流），stdout 为空
+        return (result.stdout or result.output or b''), (result.stderr or b''), result.returncode
+    return _exec_out_screencap(device), b'', None
+
+
+def _do_screencap_with_fallback(self, device):
+    if device is None:
+        return None
+    serial = getattr(device, 'serial', None)
+    preferred = _screencap_channel.get(serial)
+    channels = ([preferred] + [c for c in _SCREENCAP_CHANNELS if c != preferred]
+                if preferred else list(_SCREENCAP_CHANNELS))
+    failures = []
+    for channel in channels:
+        try:
+            data, stderr, returncode = _screencap_once(self, device, channel)
+        except Exception as e:  # noqa: BLE001
+            failures.append(f'{channel}: error={str(e)[:200]!r}')
+            continue
+        frame = _decode_screencap(data)
+        if frame is not None:
+            if channel == 'shell':
+                _screencap_channel.pop(serial, None)
+            else:
+                _screencap_channel[serial] = channel
+            return frame
+        failures.append(f'{channel}: {_screencap_diag(data, stderr, returncode)}')
+    if serial not in _screencap_warned:
+        _screencap_warned.add(serial)
+        _logger.error('Screencap image decode error, probably disconnected: ' + ' | '.join(failures))
+    return None
+
+
+_DeviceManager.do_screencap = _do_screencap_with_fallback
+
+# ok-script 3.0.35 的 MuMuPlayer12_id 只认实例名 `MuMuPlayer-12.0-N`（含 Global / 方舟特供），
+# MuMu 15（nx_device，实例名 MuMuPlayer-15.0-0）返回 None → get_emulator_exe 拼 `-v None`，
+# 且在打包版无控制台时 print 抛 OSError [Errno 22]（2026-12-30 用户实报，日志
+# `Cannot get MuMu instance index from name MuMuPlayer-15.0-0`）。这里放宽版本号段。
+from ok.alas import emulator_base as _emulator_base  # noqa: E402
+
+_orig_mumu_instance_id = _emulator_base.EmulatorInstanceBase.MuMuPlayer12_id
+
+
+def _mumu_instance_id(self):
+    value = _orig_mumu_instance_id.__get__(self, type(self))
+    if value is not None:
+        return value
+    match = re.search(r'MuMuPlayer(?:Global)?-[\d.]+-(\d+)', self.name)
+    return int(match.group(1)) if match else None
+
+
+_emulator_base.EmulatorInstanceBase.MuMuPlayer12_id = property(_mumu_instance_id)
 
 version = "dev"
 #不需要修改version, Github Action打包会自动修改
