@@ -21,7 +21,7 @@ from ok.core.events import communicate
 from ok.ui.qt.widget.CustomTab import CustomTab
 from ok.util.file import get_relative_path
 
-from src.tasks.training import prep, results
+from src.tasks.training import prep, results, season
 from src.tasks.training.strategy import styles
 
 logger = Logger.get_logger(__name__)
@@ -99,8 +99,12 @@ class MonitorActions:
         """「允许吃专注药」勾选框：关掉后专注不够就休息，绝不喝饮料/钻石。"""
         pass
 
-    def set_prep_mode(self, mode):
-        """准备页模式：自动选择 / 半自动。"""
+    def set_lazy_mode(self, enabled):
+        """准备页「懒鬼模式」开关：开 = 笔记/器材自动选择，关 = 等用户手动选。"""
+        pass
+
+    def set_training_code(self, value):
+        """「训练代码」下拉：东部大师 / 雪原越冬（运行中锁定）。"""
         pass
 
     def set_buy_player_position(self, enabled):
@@ -134,11 +138,9 @@ def _render(template: str, data: dict) -> tuple[str, bool]:
 
 
 DEFAULT_LAYOUT = {
-    "version": 10,
+    "version": 12,
     "sections": [
         {"type": "captain", "height": 54,
-         "label": "指定队长",
-         "hint": "勾选 = 开局自动选这个人；不勾 = 沿用游戏恢复的队长",
          "show_auto_training": True,
          "start_text": "开始", "pause_text": "暂停"},
         # 左右分栏（2026-12-12 用户口径）：左列放准备页/赛事按钮 + 当前进度，
@@ -146,8 +148,7 @@ DEFAULT_LAYOUT = {
         {"type": "split", "ratio": [2, 1],
          "left": [
              {"type": "cards", "height": 160, "items": [
-                 {"id": "prep", "title": "准备与扭蛋",
-                  "options": ["自动选择", "半自动"]},
+                 {"id": "prep", "title": "准备与扭蛋"},
                  {"id": "race", "title": "增强功能", "controls": [
                      {"type": "switch", "label": "自动存图", "action": "auto_save",
                       "tooltip": "训练倍率破纪录（>500% 且超过上一次纪录）时，"
@@ -224,8 +225,11 @@ class _Actions(MonitorActions):
     def set_stamina_allowed(self, allowed):
         self.tab.set_stamina_allowed(allowed)
 
-    def set_prep_mode(self, mode):
-        self.tab.set_prep_mode(mode)
+    def set_lazy_mode(self, enabled):
+        self.tab.set_lazy_mode(enabled)
+
+    def set_training_code(self, value):
+        self.tab.set_training_code(value)
 
     def set_buy_player_position(self, enabled):
         self.tab.set_buy_player_position(enabled)
@@ -273,6 +277,11 @@ class MonitorTab(CustomTab):
         # 监控页「最后一次读到的值」缓存（只用于展示，见 `_sticky`）：
         # 某一拍 OCR 没抓到 → 保持上一拍，不闪成「—」。
         self._last_seen: dict = {}
+        # 新开局引导弹窗（懒创建；见 guide_dialog.py）
+        self._guide_dialog = None
+        self._guide_stage = None
+        self._guide_seen_active = False
+        self._guide_seen_progress = False
 
         self._build_view()
         self._apply_style()
@@ -357,7 +366,7 @@ class MonitorTab(CustomTab):
                  右列整列放最近训练；hero 高度 204 → 184（四行排版）。
         v7 → v8：赛事卡补「增强功能」标题（旧布局已到 v7，不会自动拿到新默认值）。
         v8 → v9：准备页模式删「预配置」，卡片改名「准备与扭蛋」
-                 （模式选项以 `prep.MODES` 为准）。
+                 （v12 又删掉模式单选，换成懒鬼开关 + 训练代码下拉）。
         v9 → v10：赛事卡【试炼赛】按钮改名【满星通关】。
         其它 section 和手工加的卡片项保留；用户对默认卡片自身的改动会被覆盖。
         """
@@ -386,8 +395,7 @@ class MonitorTab(CustomTab):
         cards = next((s for s in sections if s.get("type") == "cards"), None)
         if version < 2 and cards is not None:
             hero = next((s for s in sections if s.get("type") == "hero"), None)
-            new_items = [{"id": "prep", "title": "准备与扭蛋",
-                          "options": list(prep.MODES)}]
+            new_items = [{"id": "prep", "title": "准备与扭蛋"}]
             for item in cards.get("items") or []:
                 if item.get("id") in ("prep", "risk"):
                     continue
@@ -466,12 +474,10 @@ class MonitorTab(CustomTab):
                         item["title"] = "增强功能"
         if version < 9:
             # v8 → v9：准备页模式删「预配置」，卡片改名「准备与扭蛋」。
-            # 旧布局 options 里还写着预配置，统一按 prep.MODES 重置。
             for section in _layout_card_sections(data):
                 for item in section.get("items") or []:
                     if item.get("id") == "prep":
                         item["title"] = "准备与扭蛋"
-                        item["options"] = list(prep.MODES)
         if version < 10:
             # v9 → v10：赛事卡【试炼赛】按钮改名【满星通关】。
             for section in _layout_card_sections(data):
@@ -479,6 +485,20 @@ class MonitorTab(CustomTab):
                     for ctrl in item.get("controls") or []:
                         if ctrl.get("action") == "trial":
                             ctrl["label"] = "满星通关"
+        if version < 11:
+            # v10 → v11：第一栏去掉「指定流派 / 指定队长」文字标签（2026-12-30），
+            # label / hint 不再渲染，老布局里残留的键一并清掉。
+            for s in data.get("sections") or []:
+                if s.get("type") == "captain":
+                    s.pop("label", None)
+                    s.pop("hint", None)
+        if version < 12:
+            # v11 → v12：准备页模式单选删除（懒鬼开关 + 训练代码下拉内置），
+            # 老布局 prep 项里的 options 键不再使用。
+            for section in _layout_card_sections(data):
+                for item in section.get("items") or []:
+                    if item.get("id") == "prep":
+                        item.pop("options", None)
         data["version"] = DEFAULT_LAYOUT["version"]
         return data, True
 
@@ -516,9 +536,10 @@ class MonitorTab(CustomTab):
         return self._mtime(self._layout_path()) != self._layout_mtime
 
     def _update_data(self):
-        if self._view is None:
-            return
-        self._view.update_data(self._collect())
+        data = self._collect()
+        if getattr(self, "_view", None) is not None:
+            self._view.update_data(data)
+        self._sync_guide(data)
 
     # ---------- 数据 ----------
 
@@ -648,7 +669,9 @@ class MonitorTab(CustomTab):
             "score_stop": bool(config.get("刷到目标分")),
             "score_target": str(config.get("目标分") or ""),
             "stamina_allowed": bool(config.get("自动恢复专注")),
-            "prep_mode": config.get(prep.KEY) or prep.MODE_AUTO,
+            "lazy_mode": prep.lazy(task),
+            "training_code": season.value_of(task),
+            "training_locked": self._training_locked(task, self._start_busy()),
             "prep_wait": info.get("prep_wait") or "",
             "prep_hint": info.get("prep_hint") or "",
             "fail_limit": config.get("失败率上限(%)", MISSING),
@@ -905,7 +928,7 @@ class MonitorTab(CustomTab):
                 task.config["刷到目标分"] = False
                 logger.info("监控页：刷到目标分 → 关（跑完一局就结束；设置已保存）")
                 if getattr(task, "running", False):
-                    self._notify("已关闭「刷到目标分」：本局跑完就停，不再开新局")
+                    self._notify("已关闭「连续刷至」：本局跑完就停，不再开新局")
             self._update_data()
             return
         captain = (task.config.get("指定队长") or "").strip()
@@ -915,7 +938,7 @@ class MonitorTab(CustomTab):
                 task.config["目标分"] = target
             task.config["刷到目标分"] = True
             logger.info("监控页：刷到目标分 → 开（未指定队长：开局用游戏恢复的队长读评分）")
-            self._notify("已开启「刷到目标分」：开局沿用游戏恢复的队长，按他的训练评分刷到停")
+            self._notify("已开启「连续刷至」：开局沿用游戏恢复的队长，按他的训练评分刷到停")
             self._update_data()
             return
         if target and int(task.config.get("目标分") or 0) != target:
@@ -927,13 +950,13 @@ class MonitorTab(CustomTab):
                                  and not getattr(task, "_run_target", None))
         if running_without_queue:
             logger.info("监控页：刷到目标分 → 开（本局已开始，下次 run 生效）")
-            self._notify("已开启「刷到目标分」：本局已开始，刷分从下次【开始】生效")
+            self._notify("已开启「连续刷至」：本局已开始，刷分从下次【开始】生效")
         elif target:
             logger.info(f"监控页：刷到目标分 → 开（{captain} 刷到 {target} 分后停止；设置已保存）")
         else:
             logger.warning(f"监控页：刷到目标分 → 开（{captain}，目标分未填 —— "
                            f"填入「目标分」输入框后自动生效）")
-            self._notify(f"「刷到目标分」已开（{captain}）：请在「目标分」里填分数，"
+            self._notify(f"「连续刷至」已开（{captain}）：请在「目标分」里填分数，"
                          f"否则会一直刷到手动停止")
         self._update_data()
 
@@ -997,22 +1020,59 @@ class MonitorTab(CustomTab):
                                               if value else "关（专注不足也不喝，宁停不耗）"))
         self._update_data()
 
-    def set_prep_mode(self, mode):
-        """监控页「准备页模式」：写配置键 `准备页模式`（落盘，重启保留）。"""
+    def set_lazy_mode(self, enabled):
+        """监控页「懒鬼模式」开关：写配置键 `懒鬼模式`（落盘，重启保留）。"""
         task = self._task()
         if task is None:
-            logger.warning("监控页：没有找到训练任务，「准备页模式」未保存")
+            logger.warning("监控页：没有找到训练任务，「懒鬼模式」未保存")
             return
-        mode = (mode or "").strip()
-        if mode not in prep.MODES:
-            logger.warning(f"监控页：未知准备页模式 {mode!r}，忽略")
+        value = bool(enabled)
+        if bool(task.config.get(prep.KEY)) == value:
+            self._update_data()
             return
-        if (task.config.get(prep.KEY) or prep.MODE_AUTO) == mode:
-            return
-        task.config[prep.KEY] = mode
-        logger.info(f"监控页：准备页模式 → {mode}（设置已保存）")
-        self._notify(f"准备页模式：{mode}")
+        task.config[prep.KEY] = value
+        label = "开" if value else "关"
+        logger.info(f"监控页：懒鬼模式 → {label}（设置已保存）")
+        self._notify(f"懒鬼模式：{label}")
         self._update_data()
+
+    def set_training_code(self, value):
+        """监控页「训练代码」下拉：写配置键 `训练代码`（运行中锁定不允许改）。"""
+        task = self._task()
+        if task is None:
+            logger.warning("监控页：没有找到训练任务，「训练代码」未保存")
+            return
+        value = (value or "").strip()
+        if value not in season.OPTIONS:
+            logger.warning(f"监控页：未知训练代码 {value!r}，忽略")
+            return
+        if self._training_locked(task, self._start_busy()):
+            logger.warning("监控页：运行中不允许切换训练代码")
+            self._notify("运行中不能切换训练代码，请先停止任务", error=True)
+            self._update_data()
+            return
+        if (task.config.get(season.KEY) or season.DEFAULT) == value:
+            self._update_data()
+            return
+        task.config[season.KEY] = value
+        try:
+            from src.tasks.training import codex
+            codex.set_season(value)
+        except Exception as e:  # noqa: BLE001
+            logger.error(f"切换训练代码图鉴清单失败: {e}")
+        logger.info(f"监控页：训练代码 → {value}（设置已保存，下次开始生效）")
+        self._notify(f"训练代码：{value}")
+        self._update_data()
+
+    @staticmethod
+    def _training_locked(task, starting=False) -> bool:
+        """训练代码是否锁定（任务运行/排队/暂停/正在连接游戏都算运行中）。"""
+        if starting:
+            return True
+        if task is None:
+            return False
+        return bool(getattr(task, "enabled", False)
+                    or getattr(task, "running", False))
 
     def set_buy_player_position(self, enabled):
         """监控页「购买球员位置」：写配置键 `扭蛋购买球员位置`（落盘，重启保留）。
@@ -1112,8 +1172,9 @@ class MonitorTab(CustomTab):
 
         - `enabled and paused`（挂起态）→ `task.unpause()`（框架那颗按钮此时显示 Resume）
         - 在跑（enabled 且 running）→ `task.pause()`
-        - 其余（未启用 / 未连接 / 刚停）→ `start_controller.start(task)`：
-          框架同一句，自己刷设备、必要时拉起游戏，连上后 enable 这个任务。
+        - 其余（未启用 / 未连接 / 刚停）→ 先弹新开局引导弹窗；
+          点弹窗里的【开始】才 `start_controller.start(task)`（自己刷设备、必要时拉起游戏，
+          连上后 enable 这个任务）。
 
         没有 `_connected()` 判断，也不在这里抢前台 —— B（任务卡的【开始】）本来就不判断这些。
         """
@@ -1141,14 +1202,114 @@ class MonitorTab(CustomTab):
                 task.unpause()
                 logger.info("监控页：自动训练 → 继续（task.unpause）")
             else:
-                # 未启用 / 未连接 / 刚停：与框架 TaskCard.start_clicked 同款 ——
-                # `start_controller.start(task)` 自己会刷设备、必要时拉起游戏，
-                # 连上之后 enable 这个任务。这里不需要 `_connected()` 判断。
-                logger.info("监控页：自动训练 → 开始（start_controller.start(task)）")
-                og.app.start_controller.start(task)
+                # 未启用 / 未连接 / 刚停：先弹新开局引导（选择队友页 → 读队长/流派
+                # → 选笔记/器材 → 确认编队）；弹窗【开始】才真正 start_controller。
+                logger.info("监控页：自动训练 → 弹出新开局引导弹窗")
+                self._show_guide()
         except Exception as e:  # noqa: BLE001
             logger.error(f"自动训练开关失败: {e}")
         self._update_data()
+
+    # ---------- 新开局引导弹窗（2026-12-30） ----------
+
+    def _ensure_guide(self):
+        guide = getattr(self, "_guide_dialog", None)
+        if guide is not None:
+            return guide
+        from src.ui.guide_dialog import GuideOverlay
+        guide = GuideOverlay(
+            self.window(),
+            on_start=self._on_guide_start,
+            on_cancel=self._on_guide_cancel)
+        self._guide_dialog = guide
+        return guide
+
+    def _show_guide(self):
+        guide = self._ensure_guide()
+        self._guide_stage = "team"
+        self._guide_seen_active = False
+        self._guide_seen_progress = False
+        guide.show_team()
+
+    def _on_guide_cancel(self):
+        self._hide_guide()
+        self._update_data()
+
+    def _on_guide_start(self):
+        task = self._task()
+        if task is None:
+            logger.warning("监控页：没找到训练任务")
+            self._notify("没找到训练任务：可能还在加载，稍后再点一次", error=True)
+            self._hide_guide()
+            return
+        guide = getattr(self, "_guide_dialog", None)
+        if guide is not None:
+            guide.set_stage("note")
+        self._guide_stage = "note"
+        self._guide_seen_active = False
+        self._guide_seen_progress = False
+        try:
+            logger.info("监控页：自动训练 → 开始（引导弹窗【开始】→ "
+                        "start_controller.start(task)）")
+            og.app.start_controller.start(task)
+        except Exception as e:  # noqa: BLE001
+            logger.error(f"启动自动训练失败: {e}")
+            self._notify(f"启动自动训练失败: {e}", error=True)
+            self._hide_guide()
+        self._update_data()
+
+    def _hide_guide(self):
+        guide = getattr(self, "_guide_dialog", None)
+        if guide is not None:
+            guide.hide()
+        self._guide_stage = None
+        self._guide_seen_active = False
+        self._guide_seen_progress = False
+
+    @staticmethod
+    def _action_name(action: str) -> str:
+        """`info["action"]`（如 `入口 · confirm_team`）里的 handler 名。"""
+        return (action or "").rsplit(" · ", 1)[-1].strip()
+
+    def _sync_guide(self, data: dict):
+        """随任务进度切换引导弹窗：选择笔记 → 选择器材 → 确认编队时关闭。"""
+        guide = getattr(self, "_guide_dialog", None)
+        if guide is None or not guide.isVisible():
+            return
+        stage = getattr(self, "_guide_stage", None)
+        if stage not in ("note", "equip"):
+            return
+        action = data.get("action") or ""
+        name = self._action_name(action)
+        prep_wait = data.get("prep_wait") or ""
+        active = bool(data.get("training_enabled") or data.get("training_active")
+                      or data.get("state") in ("running", "queued", "paused"))
+        # 刚点弹窗【开始】时 info["action"] 可能还是上一局的（比如 confirm_team）：
+        # 先看到本局流程页（选择队友/队长/笔记/器材）才算「进流程了」，再认确认编队。
+        if not getattr(self, "_guide_seen_progress", False):
+            if prep_wait or name in ("team", "captain", "note_select"):
+                self._guide_seen_progress = True
+            elif name == "equipment" and active:
+                # 懒鬼模式开/快速跳过笔记页时，监控 0.5 秒轮询可能直接看到器材页
+                self._guide_seen_progress = True
+        if name == "confirm_team" and getattr(self, "_guide_seen_progress", False):
+            self._hide_guide()
+            return
+        # 懒鬼开时笔记/器材直接自动选择，不会写 prep_wait —— 同时认 handler 动作切图
+        if prep_wait == "选择器材" or (
+                name == "equipment" and getattr(self, "_guide_seen_progress", False)):
+            if stage != "equip":
+                guide.set_stage("equip")
+                self._guide_stage = "equip"
+        elif prep_wait == "选择笔记" or name in ("team", "captain", "note_select"):
+            if stage != "note":
+                guide.set_stage("note")
+                self._guide_stage = "note"
+        if data.get("training_enabled") or data.get("training_active"):
+            self._guide_seen_active = True
+        elif getattr(self, "_guide_seen_active", False):
+            # 跑起来了又停（任务停止 / 提前结束）→ 弹窗跟着关
+            self._hide_guide()
 
     def stop_auto_training(self):
         """第二栏【■ 停止】—— 只停这一个任务，**不唤醒执行器**。
@@ -1168,6 +1329,7 @@ class MonitorTab(CustomTab):
         if task is None:
             logger.warning("监控页：没找到训练任务，停止未执行")
             return
+        self._hide_guide()
         try:
             task.disable()
             task._paused = False    # 只清标志；不能用 unpause()，它会 executor.start()

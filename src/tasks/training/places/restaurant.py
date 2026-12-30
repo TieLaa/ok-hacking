@@ -27,6 +27,7 @@
 
 import re
 
+from src.tasks.training import season
 from src.tasks.training.constants import WORK_STAMINA_COST
 from src.tasks.training.strategy import styles
 from src.tasks.training.strategy.context import WorkContext
@@ -49,7 +50,9 @@ class RestaurantPlace:
 
     def restaurant_page(self, texts):
         """这是不是餐厅内页？"""
-        return self.match_text(texts, labels.RESTAURANT_TITLE) is not None
+        titles = (labels.RESTAURANT_TITLE if season.is_winter(self)
+                  else labels.RESTAURANT_TITLE_EASTERN)
+        return self.match_text(texts, titles) is not None
 
     # ---------- 选哪张卡（纯判断） ----------
 
@@ -73,13 +76,15 @@ class RestaurantPlace:
         卡片上写明消耗时以卡片为准。
         """
         opts = self.texts_in_region(texts, "weekend_options")
+        options = (labels.RESTAURANT_OPTIONS if season.is_winter(self)
+                   else labels.RESTAURANT_OPTIONS_EASTERN)
         found = []
-        for name in labels.RESTAURANT_OPTIONS:
+        for name in options:
             box = self.exact_text(opts, (name,)) or self.match_text(opts, (name,))
             if box is not None:
                 found.append(box)
         if not found:
-            return labels.RESTAURANT_OPTIONS
+            return options
 
         stamina = self.top_bar(texts).get("stamina")
         blocked = self.blocked_activities()

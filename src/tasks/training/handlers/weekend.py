@@ -11,7 +11,7 @@ import re
 import time
 
 from src.tasks.ui import labels
-from src.tasks.training import attributes, codex, config_spec, params, roster, winter_review
+from src.tasks.training import attributes, codex, config_spec, params, roster, season, winter_review
 from src.tasks.training import pages as page_registry
 from src.tasks.training.constants import SHOP_SEASON_WEEKS
 from src.tasks.training.places import activities
@@ -420,8 +420,9 @@ class WeekendHandlers:
                         f"({item['price']}/{item['quality']})")
         # 新版商店（2026-12-24）：一页 3x2 最多 6 件。进店第一屏就是顶部 6 件，
         # 不再一进店就上下翻页（无效点击）；只有当前页没有可买的了才上滑一次翻页。
-        winter_shop = (self.match_text(texts, "本期商店已补给") is not None
-                       or bool(getattr(self, "_winter_shelf_acc", None)))
+        winter_shop = (season.is_winter(self)
+                       and (self.match_text(texts, "本期商店已补给") is not None
+                            or bool(getattr(self, "_winter_shelf_acc", None))))
         shelf_items = items
         guarded = winter_review.guard_active(self)
         if ready and guarded and winter_shop:
@@ -496,7 +497,7 @@ class WeekendHandlers:
             frozen_names = self._shop_frozen_names = set()
         # 2026-12-25 用户口径：名单不释放，但温度到寒冷（≥ -20℃）时忽略名单；
         # 仍低温或温度读不到时照名单跳过冻结商品。
-        if (frozen_names
+        if (season.is_winter(self) and frozen_names
                 and self.winter_temp_low(getattr(self, "_shop_temp", None))
                 is not False):
             items = [i for i in items if i["name"] not in frozen_names]
@@ -1373,7 +1374,11 @@ class WeekendHandlers:
 
         交互是两步：先点卡片选中（四角亮黄角框、「预选」由灰变黄），再点「预选」。
         每拍重算当前选中态，不缓存「我点过了」，选错卡会自己纠正回来。
+
+        2026-12-30：只在「雪原越冬」训练代码下启用。
         """
+        if not season.is_winter(self):
+            return False
         if not page_registry.is_page(self, texts, "winter_outing_pick"):
             return False
         ticks = getattr(self, "_winter_outing_ticks", 0) + 1
@@ -1540,7 +1545,8 @@ class WeekendHandlers:
             # 2026-10-27 事故：地图页有对白「告诉她公园的草坪是假的」「要去野餐」，
             # match_text 的包含匹配会命中长句，click_box 点到句子中间（图上什么都没发生），
             # 下一拍又判「都去过了」→ 返回死循环。
-            display = labels.WEEKEND_PLACE_DISPLAY.get(place)
+            display = (labels.WEEKEND_PLACE_DISPLAY.get(place)
+                       if season.is_winter(self) else None)
             names = (place, display) if display else (place,)
             target = None
             for nm in names:

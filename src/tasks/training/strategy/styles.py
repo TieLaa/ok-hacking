@@ -424,6 +424,8 @@ STYLES = {s.name: s() for s in
 # 队长只决定开局选谁、不改流派）。
 UNSET_STYLE = "未选择"
 STYLE_OPTIONS = tuple(STYLES)
+# 监控页流派下拉：用户 2026-12-30 口径 —— 隐藏「小游戏流」。
+MONITOR_STYLE_OPTIONS = tuple(s for s in STYLE_OPTIONS if s != "小游戏流")
 # 任务配置卡的下拉：多一个「未选择」（监控页用不可选的占位项，不放进这里）。
 CONFIG_STYLE_OPTIONS = (UNSET_STYLE, *STYLE_OPTIONS)
 

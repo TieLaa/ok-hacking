@@ -8,7 +8,7 @@ import time
 
 from ok.task.exceptions import TaskDisabledException
 
-from src.tasks.training import codex, pages, params, prep, results, roster, winter_review
+from src.tasks.training import codex, pages, params, prep, results, roster, season, winter_review
 from src.tasks.training.handlers.match import new_match_flags
 from src.tasks.training.strategy import styles
 from src.tasks.ui import labels
@@ -162,6 +162,7 @@ class TrainingFlowMixin:
         self._run_score = None           # 上一局的分不能带进这次 run
         self._run_captain = ""
         self._run_target = self.target_score() or 0
+        codex.set_season(season.value_of(self))
         max_runs = max(1, int(self.config.get("最大局数")))
         runs = 0
         while True:
@@ -211,23 +212,41 @@ class TrainingFlowMixin:
                 self._steps,
                 captain=getattr(self, "_style_name", "") or self.configured_captain(),
                 style=getattr(self, "_style", "") or "")
-            try:
-                winter_review.write_round_report(self)
-            except Exception as e:                    # noqa: BLE001
-                self.log_warning(f"冬季审查包写盘失败：{type(e).__name__}: {e}")
+            if season.is_winter(self):
+                try:
+                    winter_review.write_round_report(self)
+                except Exception as e:                    # noqa: BLE001
+                    self.log_warning(f"冬季审查包写盘失败：{type(e).__name__}: {e}")
 
-    def start_round_evidence(self):
-        """定下本局的存证目录（回大厅之后调用：那段时间不属于这一局）。"""
-        captain = self.configured_captain()
+    def start_round_evidence(self, captain=None, handover=None):
+        """定下本局的存证目录（回大厅/认出队长之后调用：那段时间不属于这一局）。"""
+        if captain is None:
+            captain = self.configured_captain()
+        if handover is None:
+            handover = not captain
         self.evidence.begin_round(
             captain=captain,
-            handover=not captain,          # 没指定队长 = 快速接手别人开好的局
+            handover=handover,
             round_no=getattr(self, "_round_no", 0),
             style=getattr(self, "_style", "") or "",
             entry="MCP" if self.mcp_driven else "GUI",
             keep_days=self.config.get("日志保留天数"),
             save=bool(self.config.get("保存调试存证")),
         )
+
+    def _start_at_team_page(self, texts):
+        """开局这一帧是不是「选择队友」页（新开局读队长/流派的入口）。
+
+        主判据 `pages.is_page(..., "team")` 要求「选择队友」+「队伍能力」；
+        小字「队伍能力」偶尔漏读时，只要页面有「选择队友」且读得到固定框里的
+        队长或流派，也算选择队友页，避免误判成中途接手去点返回/日历。
+        """
+        if pages.is_page(self, texts, "team"):
+            return True
+        if self.match_text(texts, "选择队友") is None:
+            return False
+        return (self.read_team_captain(texts) is not None
+                or self.read_team_style(texts) is not None)
 
     def _run_one_round(self):
         self._steps = 0
@@ -254,8 +273,7 @@ class TrainingFlowMixin:
             else:
                 self.log_info("GUI 运行：已回到大厅，开始跑流程")
         # 回大厅之后再开局目录：局ID 的时间戳 = 真正开始跑这一局的时刻
-        self.start_round_evidence()
-        self.log_info(f"本局存证：{self.evidence.round_dir}")
+        # （目录要等「选择队友」页认出队长/流派后再建，见下方）
         STOP.ensure_started()
         self.log_info(f"紧急停止热键：{STOP.label or '（注册失败，F8/F12 轮询兜底已启用）'}")
         # 代码版本戳：确认跑的是哪份 parsers.py（圈识别调效果时排查过「改了不生效」）
@@ -271,23 +289,46 @@ class TrainingFlowMixin:
         if interaction is not None and hasattr(interaction, "abort_check"):
             interaction.abort_check = self.input_blocked
             self._gate_interaction = interaction      # 退出时按这个引用摘掉（见 run）
-        # 2026-12-11 用户口径：流派只在监控页/配置里定，不再回训练室点日历。
-        #   0. 监控页选了「指定流派」→ 直接用它；
-        #   A. 流派为空、但配置了「指定队长」→ 查表定流派（老存档/MCP 兼容）；
-        #   B. 两者都没有 → **提示并停止**，让用户在监控页选流派后再开始。
-        # 认不出就静默兜底「训练流」会让扭蛋流跑成训练流（2026-11-01 事故），
-        # 所以这里不保底，也不去猜。
+        # 2026-12-30：新开局在「选择队友」页读队长/流派；中途接手（开局不在
+        # 那一页）恢复点日历识别队长：返回带日期页 → 点日历 → 读「XX的训练计划」
+        # → 写回两个下拉。识别期间主循环不跑别的动作（见 `_resolve_style_step`）。
+        mcp_driven = getattr(self, "mcp_driven", False)
+        start_texts = [] if mcp_driven else (self._ocr_region() or [])
+        if not mcp_driven and not start_texts:
+            # 刚启动可能抓到空帧：再等半秒读一次，别把「选择队友」页误判成接手局
+            self.sleep(0.3)
+            start_texts = self._ocr_region() or []
+        at_team_page = (not mcp_driven
+                        and self._start_at_team_page(start_texts))
         self.reset_style()
-        if not self.resolve_style_by_config():
-            self.log_error(
-                "未指定流派：请在监控页选择流派（或指定队长）后再开始",
-                notify=True)
-            return False
+        if at_team_page:
+            if not self.resolve_style_from_team_page(start_texts):
+                return False
+            style_pending = False
+        elif mcp_driven or getattr(self, "_round_no", 1) > 1:
+            # MCP / 连续刷的后续局：配置已在（新开局读回 / 上一局写回），直接用。
+            if not self.resolve_style_by_config():
+                self.log_error(
+                    "未指定流派：请在监控页选择流派（或指定队长）后再开始",
+                    notify=True)
+                return False
+            style_pending = False
+        else:
+            style_pending = True
+            self.log_info("开局不在「选择队友」页 → 中途接手：点日历识别队长")
         # 运行期状态每次开局都要清（2026-10-29 实机：连开第二把时任务秒退，
         # 因为 _register_stage 还停在上次的 "back"，run() 的终点判据立刻命中）
         self.reset_run_state()
-        self._winter_guard = True
+        self._style_pending = style_pending
+        self._winter_guard = season.is_winter(self)
         self.log_info(f"流派：{self.style}")
+        # 队长/流派已定（或中途接手待日历识别）后再建局目录：
+        # 新开局用刚读回的队长；接手局先标「接手」、队长留空，等日历认出后 end_round 合并。
+        if style_pending:
+            self.start_round_evidence(captain="", handover=True)
+        else:
+            self.start_round_evidence()
+        self.log_info(f"本局存证：{self.evidence.round_dir}")
         # 用户 2026-11-04 口径：「2000 步的限制不要了」—— 正常运行**不封顶**。
         # 只有 MCP 的 tick harness（`tools/mcp/training_tick.py`）会用
         # `单局最大操作数` 注入一个临时上限（跑 N 拍就停），所以这里只在
@@ -453,6 +494,14 @@ class TrainingFlowMixin:
                 self._no_change = 0
                 self.sleep(interval)
                 continue
+
+            # ---- 队长/流派还没定 → 先专心认队长，不做别的 ----
+            # 中途接手（开局不在「选择队友」页）：点返回回到带日期页 → 点日历
+            # 读「XX的训练计划」→ 匹配角色表 → 写回下拉。识别期间不跑别的动作。
+            if self.style_pending():
+                if self._resolve_style_step(texts):
+                    self.sleep(interval)
+                    continue
 
             # ---- 一局的终点：注册球员收尾走完、**回到大厅**才算跑完 ----
             # 2026-10-27 用户补充：打完训练赛 → 注册球员 → 回大厅，
@@ -1328,17 +1377,24 @@ class TrainingFlowMixin:
         return bool(getattr(self, "_style", None))
 
     def reset_style(self):
-        """清空流派（新的一局 / 接管一局）：下一拍由 `resolve_style_by_config` 重新定。"""
+        """清空流派（新的一局 / 接管一局）：下一拍由 `resolve_style_by_config` 重新定。
+
+        日历识别的状态机和计数器必须一起清：ok-script 复用同一个 Task 实例，
+        上一局停在「抓名字」且 tries 已到 3，新局会直接进「抓名字」→ 一次读不到就放弃。
+        """
         self._style = None
         self._style_name = None
+        self._style_pending = False
+        self._style_probe_state = None
+        self._style_return_tries = 0
+        self._style_calendar_tries = 0
 
     def apply_style_choice(self):
         """监控页改了「指定流派」→ **立即生效**（用户 2026-11-23 口径）。
 
         配置的流派直接换 `_style`，下一拍决策就用新流派。当天已经去过/买过
         的记录是事实，不回滚；剩余行程按新流派重算（`DayState.style` 每拍同步）。
-        流派为空（还没选）时：有队长就查表带出；两者都没有 → 提示并停止本局
-        （2026-12-11：不再回训练室点日历）。
+        正在点日历识别中途接手局时改流派 → 停止识别，按新流派跑。
         """
         name = getattr(self, "_style_name", None)   # 队长身份不是流派，保留
         self.reset_style()
@@ -1363,22 +1419,13 @@ class TrainingFlowMixin:
         return self.configured_captain() or (getattr(self, "_style_name", "") or "").strip()
 
     def normalize_captain_style(self):
-        """流派有值、指定队长属于别的流派 → 清掉指定队长并告警。
+        """流派与队长解耦（2026-12-30）：4 带 1 时队长可以不属于主流派，不清队长。
 
-        这是唯一的「流派-队长不一致」归口：界面负责即时清，MCP / 手改配置 /
-        老存档都在这里兜底。只清 `指定队长`，不动 `指定流派`。
+        流派由右上「队伍能力」人数最多的那行决定，队长由「指导」徽章决定，
+        两者本来就可以不同（例：4 商店流 + 1 扭蛋流队长 → 跑商店流、队长仍是扭蛋流角色）。
+        保留方法名给旧调用点用，不再修改配置。
         """
-        style = self.configured_style()
-        name = self.configured_captain()
-        if not style or not name:
-            return False
-        other = self.style_for_name(name)
-        if not other or other == style:
-            return False
-        self.config["指定队长"] = ""
-        self.log_warning(f"指定流派「{style}」与队长「{name}」（{other}）不一致"
-                         f" → 已取消指定队长", notify=True)
-        return True
+        return False
 
     def apply_configured_captain(self):
         """「指定流派」/ 选中的队长 → 定流派，**不点日历**。

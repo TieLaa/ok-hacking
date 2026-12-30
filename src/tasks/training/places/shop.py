@@ -41,6 +41,7 @@ from src.tasks.training import attributes
 from src.tasks.training import codex
 from src.tasks.training import params
 from src.tasks.training import roster
+from src.tasks.training import season
 from src.tasks.training.constants import (LATE_SHOP_FROM_WEEK,
                                           SHOP_BASE_CATEGORY, SHOP_BLUE_OK_FROM_WEEK,
                                           SHOP_ITEMS, SHOP_ITEM_PREFIX,
@@ -197,9 +198,10 @@ class ShopPlace:
         """
         if self.match_text(texts, "干点什么好呢") is not None:
             return False
-        if self.exact_text(
-                texts, labels.PARK_OPTIONS
-                + tuple(labels.PARK_OPTION_ALIASES)) is not None:
+        park_names = labels.PARK_OPTIONS
+        if season.is_winter(self):
+            park_names = park_names + tuple(labels.PARK_OPTION_ALIASES)
+        if self.exact_text(texts, park_names) is not None:
             return False
         if self.match_text(texts, "商店") is None:
             return False
@@ -601,10 +603,11 @@ class ShopPlace:
             return None, "没有新品上市，待买清单为空"
         # 冻结名单进了店里也买不了（2026-12-26 实拍：防守秘籍++冻结后在清单里
         # 连进 4 天店都空手出来）；和 handle_shop 同一开关：低温照名单过滤，
-        # 寒冷（≥ -20℃）忽略名单。
+        # 寒冷（≥ -20℃）忽略名单；「东部大师」训练代码不启用冻结过滤。
+        from src.tasks.training import season
         frozen = getattr(self, "_shop_frozen_names", None)
-        if frozen and self.winter_temp_low(
-                getattr(self, "_shop_temp", None)) is not False:
+        if (season.is_winter(self) and frozen and self.winter_temp_low(
+                getattr(self, "_shop_temp", None)) is not False):
             kept = [i for i in items if i.get("name") not in frozen]
             if not kept:
                 return None, "待买清单里的商品都冻结了（温度需回到 -20℃ 以上）"

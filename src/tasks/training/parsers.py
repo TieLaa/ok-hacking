@@ -4659,6 +4659,49 @@ class TrainingParsersMixin:
                 best = t
         return best.name.strip() if best is not None else None
 
+    def read_team_captain(self, texts):
+        """「选择队友」页：固定识别框 `Defs.region("team_captain")` 里的队长名牌。
+
+        2026-12-30 用户口径：队长名牌固定在「指导」徽章右侧（1600x900 实拍：
+        SSR野上 (662,531)-(789,593) / SSR百目鬼 (663,525)-(817,593)），
+        直接读固定框里的角色名 → 角色表全名；框里没有可识别的名字就返回 None
+        （不按最近名字猜，避免队长名牌漏读时误认成远处队友）。
+        """
+        x1, y1, x2, y2 = Defs.region("team_captain")
+        best = None
+        for t in texts or []:
+            cx = (t.x + t.width / 2) / self.width
+            cy = (t.y + t.height / 2) / self.height
+            if not (x1 <= cx <= x2 and y1 <= cy <= y2):
+                continue
+            name = self.canon_scene_name(t.name)
+            if not name or name == "球队经理":
+                continue
+            # 框里正常只有队长名牌；万一 OCR 多框，取最宽的（完整名牌）
+            if best is None or t.width > best[0]:
+                best = (t.width, name)
+        return best[1] if best else None
+
+    def read_team_style(self, texts):
+        """「选择队友」页：右上「队伍能力」第一行（人数最多的流派）→ 流派名。
+
+        2026-12-30 用户口径：流派不再按队长查角色表 —— 4 带 1 时队长是少数派，
+        按右上角显示人数最多的那个流派跑。固定识别框 `Defs.region("team_style")`。
+        """
+        from src.tasks.training.strategy import styles
+
+        x1, y1, x2, y2 = Defs.region("team_style")
+        for t in texts or []:
+            cx = (t.x + t.width / 2) / self.width
+            cy = (t.y + t.height / 2) / self.height
+            if not (x1 <= cx <= x2 and y1 <= cy <= y2):
+                continue
+            s = (t.name or "").strip()
+            for style in styles.STYLES:
+                if style in s:
+                    return style
+        return None
+
     def _card_texts(self, texts, idx):
         x1 = 0.05 + idx * 0.31
         x2 = x1 + 0.28

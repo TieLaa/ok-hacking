@@ -1,15 +1,16 @@
-"""准备页两模式（自动选择 / 半自动）的决策层。
+"""准备页决策层（2026-12-30：懒鬼开关，队友页不再自动选择/等待）。
 
 只做**判断**，不点击；点击仍由 `handlers/entry.py` 的三个 handler 执行。
-这样模式规则只有一份，三个页面不会各写一遍。
+这样规则只有一份，三个页面不会各写一遍。
 
-2026-12-14 用户口径：删除「预配置」占位模式；旧存档里的「预配置」
-由 `_ALIASES` 回落到自动选择。
-
-2026-12-27 用户口径：半自动下槽位填满后**不要立刻**点「下一步」——
-用户反馈太快、来不及反悔。改成「填满 → 等 `prep.full_confirm_seconds`
-秒 → 才点下一步」；这段时间里用户改选（槽位又空了）就作废重来。
-时长放在 `strategy/params.json`（内部参数，玩家改不了）。
+- 选择队友页：游戏新开一把会自动沿用上一把队友 → 一律直接 `next`，
+  不再自动选择、也不等待用户。
+- 选择笔记 / 选择器材：
+  - 懒鬼模式（`懒鬼模式` 配置键，默认关）**开**：复用自动选择代码
+    （`auto` = 点「自动选择」，满槽直接 `next`）；
+  - 懒鬼模式**关**：手动等人 —— 空槽 `wait`，填满后等
+    `prep.full_confirm_seconds` 秒确认期（改选就作废重来）→ `next`。
+  - MCP / CLI：不等用户，空槽 `auto`、满槽 `next`。
 
 状态机（都记在 `task._prep_wait` 这一个字典里）：
 
@@ -20,21 +21,14 @@
         │ 期满
         ▼
       next ──▶ 点「下一步」
-
-`decide()` 是唯一的决策入口；半自动分支自己管确认期计时（`semi_decide`）。
 """
 
 import time
 
 from src.tasks.training import params
 
-MODE_AUTO = "自动选择"
-MODE_SEMI = "半自动"
-MODES = (MODE_AUTO, MODE_SEMI)
-KEY = "准备页模式"
-
-# 旧叫法（用户早期口径）→ 新选项
-_ALIASES = {"全自动": MODE_AUTO, "预配置": MODE_AUTO}
+KEY = "懒鬼模式"
+DEFAULT = False
 
 PAGE_LABELS = {
     "team": "选择队友",
@@ -69,24 +63,20 @@ def _confirm_seconds():
     return float(params.prep.full_confirm_seconds)
 
 
-def mode(task):
-    """当前准备页模式；配置缺失/非法一律回落到自动选择。"""
+def lazy(task):
+    """懒鬼模式是否开启；配置缺失/非法一律回落关闭。"""
     if getattr(task, "config", None) is None:
-        return MODE_AUTO
-    # 写成 `task.config.get("准备页模式")` 是为了过 check_handlers 的配置门禁；
+        return DEFAULT
+    # 写成 `task.config.get("懒鬼模式")` 是为了过 check_handlers 的配置门禁；
     # 其它地方写回时用 `prep.KEY`，两处必须保持一致。
-    value = (task.config.get("准备页模式") or MODE_AUTO).strip()
-    value = _ALIASES.get(value, value)
-    return value if value in MODES else MODE_AUTO
+    value = task.config.get("懒鬼模式")
+    if isinstance(value, str):
+        return value.strip().lower() in ("1", "true", "on", "开", "是")
+    return bool(value)
 
 
 def page_label(page):
     return PAGE_LABELS.get(page, page)
-
-
-def is_first_round(task):
-    """本 run 的第一局。`run_rounds` 在每局开头写 `_round_no`（从 1 开始）。"""
-    return int(getattr(task, "_round_no", 0) or 0) <= 1
 
 
 def decide(task, page, empty):
@@ -94,6 +84,9 @@ def decide(task, page, empty):
 
     `empty`：每个槽位是否为空（True=空）；`None` = 没识别出状态。
     """
+    if page == "team":
+        return "next"
+
     any_empty = True if empty is None else any(empty)
     full = empty is not None and not any_empty
 
@@ -101,19 +94,15 @@ def decide(task, page, empty):
     if getattr(task, "mcp_driven", False):
         return "next" if full else "auto"
 
-    current = mode(task)
-    if current == MODE_SEMI:
-        return semi_decide(task, page, empty)
-
-    # 自动选择：
-    # 第一局保持现状，始终点自动选择；后续局满了才直接下一步。
-    if is_first_round(task):
+    if lazy(task):
+        # 懒鬼模式：复用自动选择笔记/器材的代码（进页面直接点「自动选择」）。
         return "auto"
-    return "next" if full else "auto"
+
+    return manual_decide(task, page, empty)
 
 
-def semi_decide(task, page, empty):
-    """半自动的决策（自己管确认期计时）。
+def manual_decide(task, page, empty):
+    """手动模式（懒鬼关）的决策（自己管确认期计时）。
 
     返回 `wait` / `confirm` / `next`：
       - 有空位（或状态读不到）→ `wait`：等用户来填；
@@ -127,8 +116,6 @@ def semi_decide(task, page, empty):
     是图像判据，卡片高亮时某一帧可能没认出 `+`（`prep_slots.py` 注释：
     「黄色是当前待选高亮，空/满都可能黄」）——单帧抖动不该把用户的
     确认期作废。要连续两拍都读到空位，才认定用户真的改选了。
-
-    确认期 **只在半自动下生效**：自动选择照旧（点了「自动选择」就是定了）。
     """
     if empty is None:
         # 状态读不到（没有帧）→ **不算**改选（读不到 ≠ 读出空位），

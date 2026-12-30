@@ -42,6 +42,16 @@ class SystemUIHandlers:
     # 「菜单」**禁止点击**（误触会毁局，见 Defs 里的注释）。
     TOP_ICON = ("speed", "history", "menu", "back")
 
+    # 左上角「训练计划日历」按钮（训练日 / 校门口都是它，点开是同一页）。
+    # 2026-12-30 恢复：中途接手时靠它认队长（见 daycycle._resolve_style_step）。
+    CALENDAR_POINT = (0.035, 0.06)
+
+    def click_calendar(self, after_sleep=0.8):
+        """点左上角打开训练计划日历（系统级固定位置）。"""
+        x, y = self.CALENDAR_POINT
+        self.click(int(self.width * x), int(self.height * y), after_sleep=after_sleep)
+        return True
+
     def click_top_icon(self, name, after_sleep=0.5):
         """点顶栏右上角的某个图标（菜单除外）。"""
         if name == "menu":

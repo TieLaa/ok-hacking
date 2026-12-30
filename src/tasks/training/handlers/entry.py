@@ -5,7 +5,7 @@
 """
 
 
-from src.tasks.training import roster
+from src.tasks.training import roster, season
 from src.tasks.training import page_signatures
 from src.tasks.training import prep, prep_slots
 from src.tasks.ui import Defs
@@ -34,6 +34,9 @@ class EntryHandlers:
 
     def handle_winter_static(self, texts):
         """雪原越冬纯展示页：天气、营地说明、功能建筑详情、越冬合训导览（各有唯一出口）。"""
+        # 2026-12-30：冬季专属页面只在「雪原越冬」训练代码下启用。
+        if not season.is_winter(self):
+            return False
         # 「雪原越冬合训」导览页：右下角黄色「下一步」；剧情页 handler 会点空白卡死
         if (self.match_text(texts, ("雪原越冬合训", "越终合训", "越冬合训")) is not None
                 and self.match_text(texts, labels.BUTTONS["next"]) is not None):
@@ -585,7 +588,9 @@ class EntryHandlers:
         frame = getattr(self, "_tick_frame", None)
         if frame is None:
             frame = getattr(self, "frame", None)
-        empty = prep_slots.empty_slots(frame, page) if frame is not None else None
+        # 选择队友页直接下一步，不需要读槽位空位（省一次图像检测）
+        empty = (None if page == "team" or frame is None
+                 else prep_slots.empty_slots(frame, page))
         action = prep.decide(self, page, empty)
         label = prep.page_label(page)
         if action == "wait":
@@ -602,32 +607,19 @@ class EntryHandlers:
             if prep.waiting_page(self) is not None:
                 prep.clear_wait(self)
                 self.log_info(f"准备页：{label} 空位已满 → 继续")
-            self.log_info(f"准备页：{label} 模式={prep.mode(self)} "
+            self.log_info(f"准备页：{label} 懒鬼模式={prep.lazy(self)} "
                           f"空位={empty} → {action}")
         return action
 
     def handle_team(self, texts):
+        """选择队友页：游戏新开一把会自动沿用上一把队友 → 直接点「下一步」。
+
+        2026-12-30 用户口径：队友不再自动选择、也不等用户；新开局用户已在
+        弹窗引导下配好队伍，后续局游戏自己沿用。
+        """
         if self.match_text(texts, "选择队友") is None:
             return False
-        action = self.prep_action("team")
-        if action == "wait":
-            return True
-        if action == "confirm":
-            # 已填满、还在确认期 → 这一拍不点（2026-12-27 用户口径）。
-            return True
-        if action == "auto":
-            auto = self.match_text(texts, "自动选择")
-            if auto is not None:
-                self.click_box(auto, after_sleep=0.7)
-                self.log_info("队友：自动选择")
-            # 自动选择后队伍从 1 人变 5 人，底部面板会整体下移 40~50px，
-            # 必须重新 OCR「下一步」，不能复用点击前的坐标（实训 2026-10-26）。
-            # 2026-10-29：再等 0.8 秒让面板动画走完，否则新帧读到的还是旧位置，
-            # 于是每次都要等 8 秒超时、白打一条 stall5s。
-            # 2026-10-30 实测新流程：队长 → 队友 → 选择笔记 → 器材 → 确认编队。
-            # 这里原来只等「选择器材」，而下一屏其实是「选择笔记」→ 每次白等 8 秒
-            # 超时 + 5 秒兜底（用户感受到的「发呆十几秒」）。两个都算成功。
-            self.sleep(0.8)
+        self.prep_action("team")
         ok = self.click_button_and_expect("next", ("选择笔记", "选择器材"), timeout=8)
         if not ok:
             x, y = self.flow_point("next_step")
@@ -636,11 +628,10 @@ class EntryHandlers:
         return True
 
     def handle_note_select(self, texts):
-        """「选择笔记」页：先点「自动选择」，再点「下一步」。
+        """「选择笔记」页：懒鬼模式开 → 先点「自动选择」；关 → 等用户选。
 
         用户 2026-10-29 截图：标题「选择笔记」，右边一网格笔记（评分/属性），
         底部「重置 / 自动选择」，右下黄色「下一步」。
-        口径变更（2026-10-30）：**先自动选择，再下一步**（旧口径是不选直接过）。
         判据用标题整词，避免和「器材」页混。
         """
         # 必须**整词**：确认编队页有「未选择笔记 / 请携带笔记一起训练吧」，
@@ -705,6 +696,7 @@ class EntryHandlers:
             # 已填满、还在确认期 → 这一拍不点（2026-12-27 用户口径）。
             return True
         if action == "auto":
+            # 懒鬼模式开：复用自动选择器材的代码。
             auto = self.match_text(texts, "自动选择")
             if auto is not None:
                 self.click_box(auto, after_sleep=0.7)

@@ -20,7 +20,7 @@
 
 from collections import namedtuple
 
-from src.tasks.training import params
+from src.tasks.training import params, season
 from src.tasks.training.constants import SHOP_SEASON_WEEKS, WEEKEND_PARK_GAP
 from src.tasks.training.strategy import styles
 from src.tasks.training.strategy.context import VenueContext, WeekendContext
@@ -74,9 +74,12 @@ class MapPlace:
         """
         if self.match_text(texts, "出行") is not None:
             return False
+        names = labels.WEEKEND_PLACES
+        if not season.is_winter(self):
+            names = tuple(n for n in names if n not in labels.WEEKEND_PLACE_ALIASES)
         places = [t for t in texts
                   if len(t.name.strip()) <= 4
-                  and t.name.strip().rstrip("+") in labels.WEEKEND_PLACES]
+                  and t.name.strip().rstrip("+") in names]
         return len(places) >= 2
 
     # ---------- 周末缺口（训练流） ----------
@@ -379,7 +382,9 @@ class MapPlace:
 
     def _venue_box(self, texts, place):
         """地点名对应的文本框（整词优先，其次 ≤4 字的短框；兼容新版雪原地名）。"""
-        names = (place, labels.WEEKEND_PLACE_DISPLAY.get(place))
+        display = (labels.WEEKEND_PLACE_DISPLAY.get(place)
+                   if season.is_winter(self) else None)
+        names = (place, display)
         for name in [n for n in names if n]:
             box = self.exact_text(texts, (name,))
             if box is not None:

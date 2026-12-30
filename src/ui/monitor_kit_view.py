@@ -16,7 +16,6 @@ import os
 from PySide6.QtCore import QPropertyAnimation, Qt, QTimer
 from PySide6.QtGui import QIntValidator
 from PySide6.QtWidgets import (
-    QButtonGroup,
     QCheckBox,
     QFrame,
     QGraphicsOpacityEffect,
@@ -26,7 +25,6 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QProgressBar,
     QPushButton,
-    QRadioButton,
     QScrollArea,
     QScrollBar,
     QSizePolicy,
@@ -37,7 +35,7 @@ from PySide6.QtWidgets import (
 from ok.ui.qt.kit import Button, Card, ComboBox, Label, Switch
 from ok.util.file import get_relative_path
 
-from src.tasks.training import prep
+from src.tasks.training import prep, season
 from src.ui.MonitorTab import (
     ATTR_ICON_DIR,
     ATTR_PANEL_ORDER,
@@ -136,7 +134,6 @@ class MonitorKitView(QWidget):
         self.captains = captains or {}
         self.style_options = list(style_options or [])
 
-        self._captain_check: QCheckBox | None = None
         self._captain_combo: ComboBox | None = None
         self._style_combo: ComboBox | None = None
         self._btn_capture: QPushButton | None = None
@@ -153,7 +150,8 @@ class MonitorKitView(QWidget):
         self._check_score_stop: QCheckBox | None = None
         self._edit_target: QLineEdit | None = None
         self._check_stamina: QCheckBox | None = None
-        self._prep_radios: dict[str, QRadioButton] | None = None
+        self._switch_lazy: Switch | None = None
+        self._combo_training_code: ComboBox | None = None
         self._prep_hint: QLabel | None = None
         self._prep_hint_text = "队友/笔记/器材"
         self._syncing_prep = False
@@ -463,10 +461,10 @@ class MonitorKitView(QWidget):
         lay.setContentsMargins(16, 0, 16, 0)
         lay.setSpacing(10)
 
-        # 2026-12-13：先选流派，再勾队长。队长下拉只列所选流派的角色；
-        # 改流派会清掉已勾队长，回到「未选择」。
+        # 2026-12-30：去掉「流派」「指定队长」文字标签，两个下拉框保留。
+        # 两个值都由程序从画面读出来写回（选择队友页 / 点日历），也可手改：
+        # 改流派立即生效（清掉不属于新流派的队长）。
         if self.style_options:
-            lay.addWidget(self._label(spec.get("style_label", "指定流派"), "rowLeft"))
             style_combo = ComboBox()
             style_combo.setMinimumWidth(int(spec.get("style_width", 104)))
             for option in self.style_options:
@@ -474,25 +472,17 @@ class MonitorKitView(QWidget):
             style_combo.setPlaceholderText("── 未选择 ──")
             style_combo.setCurrentIndex(-1)
             style_combo.setToolTip(
-                "训练逻辑按哪个流派跑。先选流派；队长下拉只列该流派的角色，"
-                "改流派会清掉已选队长（立即生效）")
+                "训练逻辑按哪个流派跑（程序从画面读回；可手改，立即生效）")
             self._style_combo = style_combo
             lay.addWidget(style_combo)
-
-        self._captain_check = QCheckBox(spec.get("label", "指定队长"))
-        self._captain_check.setChecked(False)
-        lay.addWidget(self._captain_check)
 
         combo = ComboBox()
         combo.setMinimumWidth(int(spec.get("combo_width", 220)))
         combo.setPlaceholderText("── 未选择 ──")
-        combo.setToolTip("只显示当前流派的队长；不勾选 = 沿用游戏恢复的队长")
+        combo.setToolTip("队长（程序从画面读回；只列当前流派的角色）")
         combo.setEnabled(False)
         self._captain_combo = combo
         lay.addWidget(combo)
-
-        self._captain_check.setToolTip(
-            spec.get("hint", "勾选 = 开局自动选这个人；不勾 = 沿用游戏恢复的队长"))
 
         if spec.get("show_auto_training", True):
             self._train_text = (spec.get("start_text", "开始"),
@@ -514,10 +504,10 @@ class MonitorKitView(QWidget):
                 lay.addWidget(self._btn_stop)
 
         if spec.get("show_score_stop", True):
-            self._check_score_stop = QCheckBox("刷到目标分")
+            self._check_score_stop = QCheckBox("连续刷至")
             self._check_score_stop.setToolTip(
                 "勾上后反复练到一局结束的「训练评分」≥ 目标分才停"
-                "（没指定队长时沿用游戏恢复的队长读评分；取消勾选 = 跑完一局就结束）")
+                "（取消勾选 = 跑完一局就结束）")
             self._check_score_stop.toggled.connect(self._on_score_stop)
             lay.addWidget(self._check_score_stop)
 
@@ -526,7 +516,7 @@ class MonitorKitView(QWidget):
             self._edit_target.setFixedWidth(int(spec.get("target_width", 96)))
             self._edit_target.setClearButtonEnabled(True)
             self._edit_target.setValidator(QIntValidator(0, 99999))
-            self._edit_target.setToolTip("训练评分达到这个数就停止（勾选「刷到目标分」后生效）")
+            self._edit_target.setToolTip("训练评分达到这个数就停止（勾选「连续刷至」后生效）")
             self._edit_target.textEdited.connect(self._on_target_typed)
             self._edit_target.editingFinished.connect(self._on_target_edited)
             lay.addWidget(self._edit_target)
@@ -542,7 +532,6 @@ class MonitorKitView(QWidget):
         lay.addStretch(1)
 
         combo.currentIndexChanged.connect(self._on_captain_index)
-        self._captain_check.toggled.connect(self._on_captain_check)
         if self._style_combo is not None:
             self._style_combo.currentIndexChanged.connect(self._on_style_index)
 
@@ -624,25 +613,36 @@ class MonitorKitView(QWidget):
         head.addWidget(self._prep_hint)
         lay.addLayout(head)
 
-        self._prep_radios = {}
-        group = QButtonGroup(card)
-        group.setExclusive(True)
-        tags = {"自动选择": "默认", "半自动": "等人"}
-        # 旧布局里可能还写着「预配置」：只渲染 prep.MODES 里的模式。
-        options = [m for m in item.get("options", prep.MODES) if m in prep.MODES]
-        for mode in options or prep.MODES:
-            row_frame, row = self._row()
-            row.setSpacing(6)
-            radio = QRadioButton(mode)
-            radio.setToolTip(self._prep_tooltip(mode))
-            group.addButton(radio)
-            self._prep_radios[mode] = radio
-            radio.toggled.connect(
-                lambda checked, m=mode: self._on_prep_mode(m, checked))
-            row.addWidget(radio)
-            row.addStretch(1)
-            row.addWidget(self._label(tags.get(mode, ""), "hintText"))
-            lay.addWidget(row_frame)
+        # 2026-12-30：自动选择/半自动模式删除，换成懒鬼开关（默认关）+ 训练代码下拉。
+        row_frame, row = self._row()
+        row.addWidget(self._label("懒鬼模式", "rowLeft"))
+        row.addStretch(1)
+        hint = self._label("关", "hintText")
+        switch = Switch()
+        switch.setToolTip("开：选择笔记/器材直接点「自动选择」；"
+                          "关：等你手动选（填满确认期后下一步）。"
+                          "队友页不自动选择（游戏自动沿用上一把队友）")
+        switch.toggled.connect(
+            lambda checked, lb=hint: lb.setText("开" if checked else "关"))
+        switch.toggled.connect(self._on_lazy_mode)
+        self._switch_lazy = switch
+        row.addWidget(hint)
+        row.addWidget(switch)
+        lay.addWidget(row_frame)
+
+        row_frame, row = self._row()
+        row.addWidget(self._label("训练代码", "rowLeft"))
+        row.addStretch(1)
+        combo = ComboBox()
+        combo.setMinimumWidth(120)
+        for option in season.OPTIONS:
+            combo.addItem(option, option)
+        combo.setCurrentIndex(combo.findData(season.DEFAULT))
+        combo.setToolTip("选择要装载的训练代码（运行中锁定，停止后可切换）")
+        combo.currentIndexChanged.connect(self._on_training_code)
+        self._combo_training_code = combo
+        row.addWidget(combo)
+        lay.addWidget(row_frame)
 
         # 2026-12-14 用户口径：预配置删除，换成球员位置扭蛋开关
         # （与任务配置卡的「扭蛋购买球员位置」是同一个键）。
@@ -663,13 +663,6 @@ class MonitorKitView(QWidget):
 
         lay.addStretch(1)
         return card
-
-    @staticmethod
-    def _prep_tooltip(mode):
-        return {
-            "自动选择": "进页面直接点「自动选择」",
-            "半自动": "有空位停下来等你选，填满后自动下一步",
-        }.get(mode, "")
 
     def _build_recent(self, spec: dict, item: dict):
         """「最近训练」卡：最近几局的最终结果（队长 / 分数 / 结束时间），最新在最上面。"""
@@ -787,10 +780,18 @@ class MonitorKitView(QWidget):
             return
         self.actions.set_stamina_allowed(checked)
 
-    def _on_prep_mode(self, mode: str, checked: bool):
-        if self._syncing_prep or not checked:
+    def _on_lazy_mode(self, checked: bool):
+        if self._syncing_prep:
             return
-        self.actions.set_prep_mode(mode)
+        self.actions.set_lazy_mode(bool(checked))
+
+    def _on_training_code(self, index: int):
+        combo = self._combo_training_code
+        if self._syncing_prep or combo is None:
+            return
+        value = combo.itemData(index)
+        if value:
+            self.actions.set_training_code(str(value))
 
     def _on_player_position(self, checked: bool):
         self.actions.set_buy_player_position(bool(checked))
@@ -801,10 +802,6 @@ class MonitorKitView(QWidget):
         """当前流派下拉里能选的队长（``captains`` 已按可见流派裁过）。"""
         return list(self.captains.get(self._filled_style or "", []))
 
-    def _first_captain(self) -> str:
-        names = self._style_names()
-        return names[0] if names else ""
-
     def _fill_captain_combo(self, style: str):
         """按流派重建队长下拉；同一个流派不重复清空（update_data 每秒一次）。"""
         combo = self._captain_combo
@@ -814,6 +811,10 @@ class MonitorKitView(QWidget):
         if style == self._filled_style:
             return
         names = list(self.captains.get(style, []))
+        # 4 带 1：队长可以不属于当前流派，已选队长仍要留在下拉里显示。
+        cur = self._last_captain or ""
+        if cur and cur not in names:
+            names.append(cur)
         self._syncing_captain = True
         try:
             combo.clear()
@@ -828,13 +829,10 @@ class MonitorKitView(QWidget):
             self._syncing_captain = False
 
     def _refresh_captain_enabled(self):
-        combo, check = self._captain_combo, self._captain_check
-        if combo is None or check is None:
+        combo = self._captain_combo
+        if combo is None:
             return
-        checked = check.isChecked()
-        combo.setEnabled(checked)
-        # 有可选角色才允许勾；已勾着但当前流派没有列表时仍允许取消
-        check.setEnabled(bool(self._style_names()) or checked)
+        combo.setEnabled(bool(self._style_names()))
 
     def _index_of(self, name: str) -> int:
         combo = self._captain_combo
@@ -869,40 +867,6 @@ class MonitorKitView(QWidget):
         data = combo.itemData(combo.currentIndex())
         return str(data) if isinstance(data, str) and data != GROUP else ""
 
-    def _on_captain_check(self, checked: bool):
-        if self._syncing_captain:
-            return
-        combo = self._captain_combo
-        if not checked:
-            if combo is not None:
-                combo.setEnabled(False)
-            self.actions.set_captain("", memory=self._last_captain or self._combo_name())
-            return
-        names = self._style_names()
-        if not names:
-            # 流派未选 / 隐藏流派没有可选队长：不允许勾上
-            self._syncing_captain = True
-            try:
-                self._captain_check.setChecked(False)
-            finally:
-                self._syncing_captain = False
-            self._refresh_captain_enabled()
-            return
-        name = self._combo_name()
-        if not name:
-            # 下拉停在「未选择」：记忆里的角色必须属于当前流派，否则用第一个
-            memory = self._last_captain
-            name = (memory if memory and self._index_of(memory) >= 0
-                    else self._first_captain())
-        index = self._index_of(name)
-        if index >= 0:
-            self._last_valid_index = index
-            self._select_index(index)
-        self._last_captain = name
-        if combo is not None:
-            combo.setEnabled(True)
-        self.actions.set_captain(name)
-
     def _on_captain_index(self, index: int):
         combo = self._captain_combo
         if self._syncing_captain or combo is None:
@@ -924,19 +888,16 @@ class MonitorKitView(QWidget):
         if not data:
             return
         self._last_valid_style_index = index
-        was_checked = bool(self._captain_check and self._captain_check.isChecked())
         old = self._last_captain or self._combo_name()
         self.actions.set_style(str(data))
+        # 2026-12-30：流派与队长解耦（4 带 1），改流派不清队长；旧队长不在新流派
+        # 列表里也保留在下拉中显示（_fill_captain_combo 会把它补回去）。
         self._fill_captain_combo(str(data))
-        if was_checked:
-            # 改流派 = 已勾队长失效；下拉回到「未选择」，并清掉配置。
-            self._syncing_captain = True
-            try:
-                self._captain_check.setChecked(False)
-            finally:
-                self._syncing_captain = False
-            self._refresh_captain_enabled()
-            self.actions.set_captain("", memory=old)
+        if old:
+            idx = self._index_of(old)
+            if idx >= 0:
+                self._last_valid_index = idx
+                self._select_index(idx)
 
     def _select_style_index(self, index: int):
         combo = self._style_combo
@@ -963,30 +924,31 @@ class MonitorKitView(QWidget):
         if style != self._filled_style:
             self._fill_captain_combo(style)
 
-    def _sync_captain(self, name: str, memory: str = ""):
-        combo, check = self._captain_combo, self._captain_check
-        if combo is None or check is None:
+    def _sync_captain(self, name: str):
+        combo = self._captain_combo
+        if combo is None:
             return
         if combo.view().isVisible():
             return
-        # 指定队长必须属于当前流派；不属于时只显示未勾选，不在这里写配置
-        # （真正清理由 flow.normalize_captain_style 在开局时完成）。
+        # 4 带 1：队长可能不属于当前流派（列表里没有）——把配置里的队长补进下拉，
+        # 否则从画面读回并写回的队长显示不出来。
+        if name and self._index_of(name) < 0:
+            self._syncing_captain = True
+            try:
+                combo.addItem(name, name)
+            finally:
+                self._syncing_captain = False
         valid = bool(name) and self._index_of(name) >= 0
-        checked = valid
         shown = name if valid else ""
-        if not checked and memory and self._index_of(memory) >= 0:
-            shown = memory
         self._syncing_captain = True
         try:
-            if check.isChecked() != checked:
-                check.setChecked(checked)
             index = self._index_of(shown)
             if index >= 0:
                 self._last_captain = shown
                 self._last_valid_index = index
                 if combo.currentIndex() != index:
                     combo.setCurrentIndex(index)
-            elif not checked:
+            else:
                 self._last_captain = ""
                 if combo.currentIndex() != -1:
                     combo.setCurrentIndex(-1)
@@ -1018,12 +980,8 @@ class MonitorKitView(QWidget):
         if self._recent_box is not None:
             self._fill_recent(data.get("recent") or [])
 
-        if self._captain_check is not None:
-            self._sync_style(data.get("style_choice") or "")
-            self._sync_captain(data.get("captain") or "",
-                               data.get("captain_memory") or "")
-        else:
-            self._sync_style(data.get("style_choice") or "")
+        self._sync_style(data.get("style_choice") or "")
+        self._sync_captain(data.get("captain") or "")
         self._sync_run_button(data)
         self._sync_switches(data)
         self._sync_action_buttons(data)
@@ -1031,14 +989,28 @@ class MonitorKitView(QWidget):
         self._sync_prep(data)
 
     def _sync_prep(self, data: dict):
-        if self._prep_radios:
-            current = data.get("prep_mode") or "自动选择"
+        if self._switch_lazy is not None:
+            value = bool(data.get("lazy_mode"))
+            if self._switch_lazy.isChecked() != value:
+                self._syncing_prep = True
+                try:
+                    self._switch_lazy.setChecked(value)
+                finally:
+                    self._syncing_prep = False
+        if self._combo_training_code is not None:
+            value = data.get("training_code") or season.DEFAULT
+            index = self._combo_training_code.findData(value)
             self._syncing_prep = True
             try:
-                for mode, radio in self._prep_radios.items():
-                    radio.setChecked(mode == current)
+                if (index >= 0
+                        and self._combo_training_code.currentIndex() != index):
+                    self._combo_training_code.setCurrentIndex(index)
             finally:
                 self._syncing_prep = False
+            locked = bool(data.get("training_locked"))
+            self._combo_training_code.setEnabled(not locked)
+            self._combo_training_code.setToolTip(
+                "运行中锁定，停止后可切换" if locked else "选择要装载的训练代码")
         if self._prep_hint is not None:
             page = data.get("prep_wait") or ""
             hint = data.get("prep_hint") or ""

@@ -29,10 +29,11 @@
 
 import time
 
-from src.tasks.ui import Defs
+from src.tasks.ui import Defs, labels
 from src.tasks.training.constants import (SHOP_ENTRY_TRIES,
                                           SHOP_SEASON_WEEKS)
 from src.tasks.training.strategy import styles
+from src.tasks.training import season
 from src.tasks.training.strategy.context import RestContext
 
 
@@ -235,7 +236,10 @@ class DayCycleMixin:
 
         2026-12-25 用户口径：冻结跳过名单**不释放**；温度是寒冷（≥ -20℃）时
         忽略跳过名单（`handle_shop` 过滤处判断），仍极寒/严寒时照名单跳过。
+        2026-12-30：只在「雪原越冬」训练代码下记录。
         """
+        if not season.is_winter(self):
+            return
         temp = self.read_winter_temperature(texts)
         if temp.get("value") is None and not temp.get("label"):
             return
@@ -392,6 +396,137 @@ class DayCycleMixin:
         self.remember_style(style, name)
         self.log_info(f"流派：{style}（配置指定队长「{name}」，跳过日历）")
         return True
+
+    def remember_captain(self, name, style=None):
+        """识别出队长 → 写回两个下拉（指定队长 / 指定流派）+ 运期。
+
+        `style` 不传就按角色表查（`style_for_name`）。查不到流派返回 False。
+        """
+        full = (self.canon_scene_name(name) or name or "").strip()
+        style = style or self.style_for_name(full)
+        if not full or not style:
+            return False
+        if (self.config.get("指定队长") or "") != full:
+            self.config["指定队长"] = full
+        if (self.config.get("队长下拉选择") or "") != full:
+            self.config["队长下拉选择"] = full
+        self.remember_style(style, full)
+        return True
+
+    def resolve_style_from_team_page(self, texts):
+        """新开局：已在「选择队友」页 → 读带「指导」徽章的队长 + 右上队伍能力主流派。
+
+        流派读固定识别框（`read_team_style`，人数最多的那行），不是按队长查角色表
+        （4 带 1 时队长可以是少数派）；两者一起写回两个下拉。
+        读不到/不在角色表 → 弹窗提醒并返回 False（不猜、不保底）。
+        """
+        name = self.read_team_captain(texts)
+        if not name:
+            msg = "「选择队友」页没读到带「指导」徽章的队长，请配好队伍后再开始"
+            self.log_error(msg, notify=True)
+            self.alert("认不出队长", msg)
+            return False
+        style = self.read_team_style(texts)
+        if not style:
+            style = self.read_team_style(self._ocr_region() or [])
+        if not style:
+            msg = "没读到右上角「队伍能力」的流派，请确认停在「选择队友」页后再开始"
+            self.log_error(msg, notify=True)
+            self.alert("认不出流派", msg)
+            return False
+        if not self.remember_captain(name, style=style):
+            msg = f"队长「{name}」不在角色表，认不出流派"
+            self.log_error(msg, notify=True)
+            self.alert("认不出队长", msg)
+            return False
+        self.log_info(f"「选择队友」页：队长「{name}」· 流派「{self.style}」"
+                      "（已写回下拉）", notify=True)
+        return True
+
+    # ---------- 中途接手：点日历识别队长（2026-12-30 恢复） ----------
+
+    CAPTAIN_ALERT_TITLE = "认不出队长"
+    CAPTAIN_RETURN_MAX = 8         # 点「返回」的上限，防止点不动时无限循环
+
+    def style_pending(self):
+        """还在等识别队长吗？"""
+        return bool(getattr(self, "_style_pending", False))
+
+    def probe_captain_from_calendar(self, texts):
+        """读日历页左上角「XX的训练计划」里的队长名；不是日历页 → None。"""
+        if not self.is_training_plan(texts):
+            return None
+        return self.read_plan_captain(texts)
+
+    def resolve_style_by_calendar_name(self, name):
+        """日历拿到队长名字 → 查表定流派 → 写回两个下拉。"""
+        if not self.remember_captain(name):
+            return False
+        self.log_info(f"流派：{self.style}（日历队长「{name}」）")
+        return True
+
+    def captain_alert(self):
+        """识别不出队长：弹窗提醒，不许保底。"""
+        self.log_error("未能识别到队长", notify=True)
+        self.alert(self.CAPTAIN_ALERT_TITLE, "未能识别到队长")
+        return False
+
+    def _looks_like_calendar_host(self, texts):
+        """这一页能不能点左上角日历（训练日 / 校门口）？
+
+        要有顶栏日期（第N周 + 星期X）；地点内页/周末地图（有地点名）不算；
+        日历页本身也不算（再点就关了）。
+        """
+        state = self.top_bar(texts)
+        if not state.get("week") or not state.get("day"):
+            return False
+        if any(t.name.strip() in labels.WEEKEND_PLACES for t in texts):
+            return False
+        if self.is_training_plan(texts):
+            return False
+        return True
+
+    def _resolve_style_step(self, texts):
+        """中途接手的一步：返回带日期的页 → 点日历 → 读名字 → 写回下拉。
+
+        返 True = 这一拍处理完了（主循环别进 handler）。
+        """
+        state = getattr(self, "_style_probe_state", None) or "返回"
+        if self.is_announcement(texts):
+            return self.handle_announcement(texts)
+        if state == "返回":
+            if self._looks_like_calendar_host(texts):
+                self._style_probe_state = "点日历"
+                self.log_info("已回到带日历的页面 → 点左上角日历")
+                return True
+            tries = getattr(self, "_style_return_tries", 0)
+            if tries >= self.CAPTAIN_RETURN_MAX:
+                self._style_pending = False
+                return self.captain_alert()
+            self._style_return_tries = tries + 1
+            self.click_back(after_sleep=0.6)
+            self.log_info(f"队长识别：点返回（第 {self._style_return_tries} 次）")
+            return True
+        if state == "点日历":
+            self.click_calendar(after_sleep=0.8)
+            self._style_probe_state = "抓名字"
+            return True
+        if state == "抓名字":
+            name = self.probe_captain_from_calendar(texts)
+            if name:
+                self._style_pending = False
+                self._style_probe_state = None
+                if self.resolve_style_by_calendar_name(name):
+                    return True
+                return self.captain_alert()
+            tries = getattr(self, "_style_calendar_tries", 0) + 1
+            self._style_calendar_tries = tries
+            if tries >= 3:
+                self._style_pending = False
+                return self.captain_alert()
+            self.click_calendar(after_sleep=0.8)
+            return True
+        return False
 
     def outing_used(self):
         """今天的额外出行机会用过了吗？"""

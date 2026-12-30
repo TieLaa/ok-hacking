@@ -42,6 +42,6 @@ class MonitorKitTab(MonitorTab):
         captain = (config.get("指定队长") or "").strip()
         self._view = MonitorKitView(self._layout_data, _Actions(self),
                                     captains=self._captains(captain),
-                                    style_options=list(styles.STYLE_OPTIONS))
+                                    style_options=list(styles.MONITOR_STYLE_OPTIONS))
         self.add_widget(self._view)
         self._update_data()

@@ -10,7 +10,7 @@ import time
 from ok.feature.Box import Box
 
 from src.tasks import retention
-from src.tasks.training import attributes, page_signatures, params, records, roster
+from src.tasks.training import attributes, page_signatures, params, records, roster, season
 from src.tasks.training import pages as page_registry
 from src.tasks.training import results as round_results
 from src.tasks.ui import labels
@@ -233,7 +233,8 @@ class TrainingHandlers:
             self.snapshot_lounge_once(texts, "_training_hub_snapshot_done")
             # 雪原越冬（2026-12-24 实拍）：周日/暴风雪日右下角是黄色「迎战」按钮，
             # 不是「训练/VS」；按文字框点，避免随机点主按钮区域落空。
-            if name == "迎战":
+            # 2026-12-30：迎战是冬季专属规则，只在「雪原越冬」训练代码下启用。
+            if name == "迎战" and season.is_winter(self):
                 self.click_box(button, after_sleep=0.8)
                 self.log_info("雪原休息室：点「迎战」")
                 return True
@@ -242,7 +243,8 @@ class TrainingHandlers:
 
         # 主按钮格读不到词：只有雪原休息室过渡帧（结算/升级动画时主按钮文字
         # 还没画出来）才等几拍，别让未标注页/未知兜底去点场上角色名或属性数字。
-        if (self.match_text(texts, "球场") is not None
+        if (season.is_winter(self)
+                and self.match_text(texts, "球场") is not None
                 and self.match_text(texts, "餐车") is not None
                 and self.match_text(texts, "营舍") is not None):
             wait = getattr(self, "_winter_hub_wait", 0) + 1
@@ -648,7 +650,14 @@ class TrainingHandlers:
         # 旧规则（2026-11-20「没有队友不能入选」）的前提是「队友=基数」；
         # 现在基数来自预览主+副（已含器材/等级），队友只是乘数，所以
         # 「只有金框/彩框、没有小人」的科目同样可能赢（实拍 71×1.25 > 25×1.4）。
-        winter = self.is_winter_subject_page(texts)
+        winter_page = self.is_winter_subject_page(texts)
+        if winter_page and not season.is_winter(self):
+            self._abort_reason = (
+                "训练代码选的是「东部大师」，但当前是雪原越冬科目页"
+                " → 请先停止并把训练代码切到「雪原越冬」")
+            self.log_error(self._abort_reason, notify=True)
+            return True
+        winter = winter_page and season.is_winter(self)
         ring_hit = [n for n in boxes
                     if self.has_crit_border(texts, subject=n, quiet=True)
                     or self.has_gold_border(texts, subject=n, quiet=True)]

@@ -209,8 +209,9 @@ def clear_resume():
 
 
 def guard_active(task):
-    """真实运行（含开发版界面）才启用未知拦截；单测直接调 handler 不启用。"""
-    return bool(getattr(task, "_winter_guard", False))
+    """真实运行（含开发版界面）且选「雪原越冬」代码时才启用未知拦截。"""
+    from src.tasks.training import season
+    return bool(getattr(task, "_winter_guard", False)) and season.is_winter(task)
 
 
 def guard_unknown(task, kind, name, texts=None, detail="", extra=None):

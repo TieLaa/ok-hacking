@@ -123,7 +123,7 @@ class MonitorLayoutMigration(unittest.TestCase):
         self.assertNotIn("stats", hero)
 
     def test_v8_drops_preset_mode(self):
-        """v8 → v9：准备页模式删「预配置」，卡片改名「准备与扭蛋」。"""
+        """v8 → v9 → v12：准备卡改名「准备与扭蛋」，旧 options 键被 v12 清掉。"""
         layout = copy.deepcopy(DEFAULT_LAYOUT)
         layout["version"] = 8
         prep_card = next(i for i in _side_cards(layout, "left")["items"]
@@ -137,7 +137,22 @@ class MonitorLayoutMigration(unittest.TestCase):
         migrated = next(i for i in _side_cards(data, "left")["items"]
                         if i["id"] == "prep")
         self.assertEqual(migrated["title"], "准备与扭蛋")
-        self.assertEqual(migrated["options"], ["自动选择", "半自动"])
+        self.assertNotIn("options", migrated)
+
+    def test_v11_drops_prep_options(self):
+        """v11 → v12：懒鬼开关 + 训练代码下拉替代模式单选，旧 options 清掉。"""
+        layout = copy.deepcopy(DEFAULT_LAYOUT)
+        layout["version"] = 11
+        prep_card = next(i for i in _side_cards(layout, "left")["items"]
+                         if i["id"] == "prep")
+        prep_card["options"] = ["自动选择", "半自动"]
+
+        data, changed = MonitorTab._migrate_layout(layout)
+
+        self.assertTrue(changed)
+        migrated = next(i for i in _side_cards(data, "left")["items"]
+                        if i["id"] == "prep")
+        self.assertNotIn("options", migrated)
 
     def test_v9_renames_trial_button(self):
         """v9 → v10：赛事卡【试炼赛】按钮改名【满星通关】。"""
@@ -154,6 +169,21 @@ class MonitorLayoutMigration(unittest.TestCase):
                     if i["id"] == "race")
         trial = next(c for c in race["controls"] if c["action"] == "trial")
         self.assertEqual(trial["label"], "满星通关")
+
+    def test_v10_drops_captain_labels(self):
+        """v10 → v11：第一栏去掉文字标签 label / hint（两个下拉保留）。"""
+        layout = copy.deepcopy(DEFAULT_LAYOUT)
+        layout["version"] = 10
+        captain = _section(layout, "captain")
+        captain["label"] = "指定队长"
+        captain["hint"] = "勾选 = 开局自动选这个人"
+
+        data, changed = MonitorTab._migrate_layout(layout)
+
+        self.assertTrue(changed)
+        captain = _section(data, "captain")
+        self.assertNotIn("label", captain)
+        self.assertNotIn("hint", captain)
 
     def test_current_version_untouched(self):
         """已经是当前版本：原样返回，不重写文件。"""

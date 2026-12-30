@@ -34,6 +34,7 @@
 import time
 
 from src.tasks.ui import Defs, labels
+from src.tasks.training import season
 
 # 页面 ID → 优先级（数字越小越先；和 HANDLERS 的顺序保持同一口径）
 #
@@ -147,11 +148,14 @@ def only_expected_overlaps(page, candidates):
                for c in candidates)
 
 
-def _short_place_names(texts):
+def _short_place_names(texts, task=None):
     """地图上的整框地点名（允许「公园+」这种带加号的短标签）。"""
+    names = labels.WEEKEND_PLACES
+    if task is not None and not season.is_winter(task):
+        names = tuple(n for n in names if n not in labels.WEEKEND_PLACE_ALIASES)
     return [t for t in texts
             if len(t.name.strip()) <= 4
-            and t.name.strip().rstrip("+") in labels.WEEKEND_PLACES]
+            and t.name.strip().rstrip("+") in names]
 
 
 # ---------- 每个页面的锚点 ----------
@@ -468,9 +472,10 @@ def _is_park_detail(task, texts):
     和 `park`（公园首页）分开 —— 详情页上才有「前往XX」。
     冬季雪原选项改名后同样平行替换（前往雾湖泛舟 / 前往雪见便当 / 前往后山鹿道）。
     """
-    names = tuple(f"前往{x}"
-                  for x in labels.PARK_OPTIONS + tuple(labels.PARK_OPTION_ALIASES))
-    return task.match_text(texts, names) is not None
+    names = labels.PARK_OPTIONS
+    if season.is_winter(task):
+        names = names + tuple(labels.PARK_OPTION_ALIASES)
+    return task.match_text(texts, tuple(f"前往{x}" for x in names)) is not None
 
 
 def _is_game_title(task, texts):
@@ -747,7 +752,7 @@ def _is_go_out(task, texts):
     那是训练日入口，不是周末首页（实拍 `logs/1115-155619_百目鬼剑/events/
     1115-160121_handle_go_out.jpg`：训练框 1332,548、出行框 1296,702）。
     """
-    if len(_short_place_names(texts)) >= 2:
+    if len(_short_place_names(texts, task)) >= 2:
         return False
     box = task.main_button_box(texts)
     if box is None or box.name.strip() != "出行":
@@ -885,7 +890,7 @@ def _is_event_choice(task, texts):
         return False
     if task.match_text(texts, labels.STOCK_PICK_TITLE) is not None:
         return False
-    if len(_short_place_names(texts)) >= 2:
+    if len(_short_place_names(texts, task)) >= 2:
         return False
     # 比赛进行中（2026-12-27 路由回放发现）：比赛画面里有大量「像选项」的东西 ——
     # 中央的球员名（`羽田`/`渐入佳境`）、黄色技能卡（`得分高手`）、底部队容栏
@@ -927,7 +932,7 @@ def _is_event_choice(task, texts):
 def _is_weekend_map(task, texts):
     if task.match_text(texts, "出行") is not None:
         return False
-    return len(_short_place_names(texts)) >= 2
+    return len(_short_place_names(texts, task)) >= 2
 
 
 def _is_training_plan(task, texts):
@@ -958,7 +963,10 @@ def _is_restaurant(task, texts):
     「桌游GM」「野餐」—— 32 帧因此被误判成餐厅页。
     排除：训练计划页有自己独有的左上角标题。
     """
-    if task.exact_text(texts, labels.RESTAURANT_TITLE) is not None:
+    titles = labels.RESTAURANT_TITLE
+    if not season.is_winter(task):
+        titles = labels.RESTAURANT_TITLE_EASTERN
+    if task.exact_text(texts, titles) is not None:
         if _is_training_plan(task, texts):
             return False
         return True
@@ -977,7 +985,7 @@ def _is_street(task, texts):
         name = t.name.strip()
         if any(w in name for w in labels.STREET_TITLE_EXCLUDE):
             return False
-    return len(_short_place_names(texts)) < 2
+    return len(_short_place_names(texts, task)) < 2
 
 
 def _is_park(task, texts):
@@ -990,9 +998,11 @@ def _is_park(task, texts):
     """
     if task.match_text(texts, "出行") is not None:
         return False
-    if len(_short_place_names(texts)) >= 2:
+    if len(_short_place_names(texts, task)) >= 2:
         return False
-    names = labels.PARK_TITLE + (labels.PARK_OPTION_DISPLAY.get("野餐"),)
+    names = labels.PARK_TITLE
+    if season.is_winter(task):
+        names = names + (labels.PARK_OPTION_DISPLAY.get("野餐"),)
     for name in names:
         if name and task.exact_text(texts, (name,)) is not None:
             return True
@@ -1056,10 +1066,13 @@ def _is_story_arrow(task, texts):
     """
     if task.match_text(texts, ("失败率", "决定", "休息", "赢得比赛", "VS")) is not None:
         return False
-    if len(_short_place_names(texts)) >= 2:
+    if len(_short_place_names(texts, task)) >= 2:
         return False
     # 有其它页面的强特征就不是剧情页
-    if task.exact_text(texts, labels.RESTAURANT_TITLE) is not None:
+    titles = labels.RESTAURANT_TITLE
+    if not season.is_winter(task):
+        titles = labels.RESTAURANT_TITLE_EASTERN
+    if task.exact_text(texts, titles) is not None:
         return False
     if task.match_text(texts, labels.STREET_TITLE) is not None:
         return False

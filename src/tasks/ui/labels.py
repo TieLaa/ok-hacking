@@ -190,10 +190,14 @@ WEEKEND_PLACE_ALIASES = {
 WEEKEND_PLACE_DISPLAY = {old: new for new, old in WEEKEND_PLACE_ALIASES.items()}
 # 周末子页面
 # 2026-12-24 雪原越冬：餐厅改名为渔港食堂，选项改为食堂帮厨/渔获搬运
-RESTAURANT_TITLE = ("在餐厅", "桌游GM", "当服务员", "在渔港食堂", "食堂帮厨", "渔获搬运")
+RESTAURANT_TITLE_EASTERN = ("在餐厅", "桌游GM", "当服务员")
+RESTAURANT_TITLE_WINTER = ("在渔港食堂", "食堂帮厨", "渔获搬运")
+RESTAURANT_TITLE = RESTAURANT_TITLE_EASTERN + RESTAURANT_TITLE_WINTER
 # 雪原越冬「出行建材预选」三选一浮层（点「出行」后弹出，顶部横幅或底部提示任一命中即可）
 WINTER_OUTING_PICK_MARKS = ("今日出行可额外获得建筑材料", "确认出行前可以随时进行调整")
-RESTAURANT_OPTIONS = ("当服务员", "桌游GM", "食堂帮厨", "渔获搬运")
+RESTAURANT_OPTIONS_EASTERN = ("当服务员", "桌游GM")
+RESTAURANT_OPTIONS_WINTER = ("食堂帮厨", "渔获搬运")
+RESTAURANT_OPTIONS = RESTAURANT_OPTIONS_EASTERN + RESTAURANT_OPTIONS_WINTER
 PARK_TITLE = ("在公园", "干点什么好呢", "野餐")
 PARK_OPTIONS = ("野餐", "划船", "散步")
 # 2026-12-25 雪原越冬：湖边步道（=旧公园）三个圆形选项平行改名的映射，

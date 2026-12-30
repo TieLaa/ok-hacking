@@ -89,7 +89,7 @@ class TrainingTask(TrainingFlowMixin, TrainingParsersMixin, TrainingScoringMixin
         self._shop_seen = False
         # 失败率超限时置 True：退出科目页后强制休息
         self._force_rest = False
-        # 准备页等人（半自动）：非 None 时主循环挂起两套「点了没反应」看门狗
+        # 准备页等人（懒鬼关）：非 None 时主循环挂起两套「点了没反应」看门狗
         self._prep_wait = None
         # 每局结果（2026-11-21）：run() 开头清空，停止时写 logs/reports/
         self._run_results = []

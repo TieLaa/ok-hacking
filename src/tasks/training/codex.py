@@ -11,6 +11,7 @@ import json
 import os
 
 from src.tasks.ui import labels
+from src.tasks.training import season
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _PATH = os.path.join(_HERE, "strategy", "codex_catalog.json")
@@ -18,6 +19,7 @@ _PATH = os.path.join(_HERE, "strategy", "codex_catalog.json")
 _data = None
 _by_name = None
 _shop_windows = None
+_season = season.DEFAULT
 
 # 商品名 OCR 纠错：PP-OCRv6 把「特调」读成「持调」（logs/1216-134747、1216-200222），
 # 以及长名「特调专属饮料++」两端截断时读成「寺调专属饮料+」（2026-12-20 第7周实拍）。
@@ -58,8 +60,11 @@ def _load():
     global _data, _by_name, _shop_windows
     if _by_name is None:
         items = []
-        # 新赛季清单优先，旧清单退为只读兜底（2026-12-24）。
-        for path in (*_winter_paths(), _PATH):
+        # 2026-12-30：按「训练代码」选清单 —— 雪原越冬 = 新赛季清单优先 + 旧清单
+        # 只读兜底；东部大师 = 只用冬季前的旧清单。
+        paths = ((*_winter_paths(), _PATH) if _season == season.WINTER
+                 else (_PATH,))
+        for path in paths:
             items.extend(_read(path))
         _data = {"items": items}
         _by_name = {}
@@ -88,6 +93,20 @@ def reload():
     _data = None
     _by_name = None
     _shop_windows = None
+
+
+def set_season(value):
+    """切换图鉴清单对应的训练代码（东部大师只读旧清单 / 雪原越冬读冬+旧）。"""
+    global _season
+    value = value if value in season.OPTIONS else season.DEFAULT
+    if value == _season:
+        return
+    _season = value
+    reload()
+
+
+def active_season():
+    return _season
 
 
 def _shop_fragment_candidates(s):

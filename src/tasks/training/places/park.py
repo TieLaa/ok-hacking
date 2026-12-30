@@ -46,6 +46,7 @@
     所以：标题只当**判据**，实际点击永远走选项文字框。
 """
 
+from src.tasks.training import season
 from src.tasks.training.constants import WEEKEND_PICNIC_FALLBACK
 from src.tasks.training.strategy import styles
 from src.tasks.training.strategy.context import ParkContext
@@ -89,7 +90,8 @@ class ParkPlace:
 
     def park_option_label(self, texts, option):
         """规范选项名 → 当前界面显示名（冬季为 雪见便当/雾湖泛舟/后山鹿道）。"""
-        display = labels.PARK_OPTION_DISPLAY.get(option)
+        display = (labels.PARK_OPTION_DISPLAY.get(option)
+                   if season.is_winter(self) else None)
         if display and self.match_text(texts, (display,)) is not None:
             return display
         return option
@@ -203,9 +205,10 @@ class ParkPlace:
         """
         opts = self.texts_in_region(texts, "weekend_options")
         found = {}
+        displays = labels.PARK_OPTION_DISPLAY if season.is_winter(self) else {}
         for name in labels.PARK_OPTIONS:
             box = None
-            for label in (name, labels.PARK_OPTION_DISPLAY.get(name)):
+            for label in (name, displays.get(name)):
                 if not label:
                     continue
                 box = self.exact_text(opts, (label,)) or self.match_text(opts, (label,))

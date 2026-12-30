@@ -4,8 +4,12 @@
 `Dialog`（主题、遮罩、居中与其它弹窗一致）。文案里把新用户最常踩的坑写进来：
 PC 版要管理员 + 先手动开一次游戏；MuMu 模拟器截图方式选 ADB、窗口别最小化
 （默认抓帧回退见 `src/config.py` 顶部的 `fallback_capture`）。
+
+2026-12-30 用户口径：版本号跟随 hacking 版本（`pyappify.app_version`），
+每次更新后再弹一次；`configs/welcome.json` 记已看过的版本。
 """
 
+import pyappify
 from ok import Logger
 
 logger = Logger.get_logger(__name__)
@@ -17,21 +21,30 @@ WELCOME_WIDTH = 560
 WELCOME_TEXT = """第一次使用先看这几条（之后可在 About 页重新查看）：
 
 ① 连接游戏
-· PC 客户端：程序会自动以管理员身份运行；第一次先手动打开一次游戏，程序会自动记住路径。
-· MuMu 模拟器：点左上角设备名 →「截图方式」选 ADB（MuMu 12 4.0+ 可选 Ipc）；窗口不要最小化。
+· PC 客户端：受限于 Unity 架构，运行时必须独占前台，推荐用 MuMu 模拟器。
+· MuMu 模拟器：默认 ADB 模式，有条件选 Ipc 模式（识别快很多）；窗口别最小化。
 
 ② 开始训练
-· 在「监控」页选「指定流派」；「指定队长」可不选（留空沿用上次队长）。
-· 全自动默认自动选择队友笔记器材；半自动有空位就停下等你选，填满后稍等一下再推进。
-· 要连续刷分就勾「刷到目标分」并填目标分；下一局按选好的配置自动重开。
+· 「流派」「队长」可不选，新开局会自动从「选择队友」页读回；手动改流派立即生效。
+· 点【开始】弹引导弹窗：配好队伍后点弹窗【开始】，按提示选「选择笔记」→「选择器材」，
+  确认编队时自动关闭。
+· 「懒鬼模式」默认关：笔记/器材手动选，填满稍等再推进；打开则自动选。
+· 「训练代码」在「准备与扭蛋」卡：东部大师 / 雪原越冬（默认），运行中锁定，停止后切换、下次生效。
+· 要连续刷分就勾「连续刷至」并填目标分，下一局自动重开。
+· 开局不在「选择队友」页会自动点日历识别，视为中途接手。
 
-③ 配好队以后，点【全国大赛】/【满星通关】按钮开始。
-· 全国大赛：自动爬塔。
-· 满星通关：活动关卡刷满星。
+③ 其他赛事入口
+· 【全国大赛】：自动爬塔。
+· 【满星通关】：活动关卡刷满星。
 
 ④ 常用页面
-· 监控：当前进度、精力、六维、分数预测。
-· Tasks：详细配置，改完自动保存；Log：运行日志，出问题先看这里。"""
+· 监控：进度、精力、六维、分数预测。
+· Tasks：详细配置；Log：运行日志，出问题先看这里。"""
+
+
+def current_version():
+    """当前 hacking 版本（pyappify 注入）；开发检出无版本时回落到 "dev"。"""
+    return getattr(pyappify, "app_version", None) or "dev"
 
 
 def welcome_message() -> str:
@@ -39,12 +52,12 @@ def welcome_message() -> str:
 
 
 def welcome_due(state) -> bool:
-    """还没看过这份说明（state 是 ok-script 的 Config / 普通 dict）。"""
-    return not bool(state.get("seen"))
+    """当前 hacking 版本还没看过这份说明（更新版本后会再弹一次）。"""
+    return (state.get("version") or "") != current_version()
 
 
 def mark_welcome_done(state) -> None:
-    state["seen"] = True
+    state["version"] = current_version()
 
 
 def show_welcome(parent):

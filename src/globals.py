@@ -27,7 +27,7 @@ class Globals(QObject):
         if self._welcome_checked:
             return
         self._welcome_checked = True
-        self._welcome_state = Config("welcome", {"seen": False})
+        self._welcome_state = Config("welcome", {"version": ""})
         if not welcome.welcome_due(self._welcome_state):
             return
         self._wait_window_then_welcome()
