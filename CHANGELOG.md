@@ -7,6 +7,12 @@ here, it falls back to that version's commit messages.
 Format: `## <version>` starts a version, `- ` starts one change. The About page
 lists the entries of **every** version between the installed one and the target.
 
+## v0.4.2
+
+- Fixed captains 稻叶杏里, 林原树里 and 日向巡 not being recognized on a new run: the roster now includes these three characters.
+- Fixed the low-focus popup opening and closing repeatedly: the main button is now read as "确认" per the actual screen, and the task stops with a notice when it cannot be found.
+- Fixed the start guide sticking on "正在识别队长和流派…" when taking over mid-run: it closes automatically once recognition finishes.
+
 ## v0.4.1
 
 - Fixed MuMu 15 emulators always failing with "Screencap image decode error": capture now retries through alternative channels and remembers the working one; emulator instance detection no longer errors out.
