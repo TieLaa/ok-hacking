@@ -415,7 +415,7 @@ def _is_breath_difficulty(task, texts):
 
 
 def _is_stamina_short(task, texts):
-    """专注不足弹框：「训练所需专注还差 N，是否进行回复呢？」。
+    """专注不足弹框：「训练所需专注还差 N，是否进行恢复呢？」（2026-12-30 实拍）。
 
     2026-11-14 实跑（logs/1114-231948_第2局_野上泷）：点「开始训练」时
     专注差 20，弹出这个框。但分类器看到底下的「选择器材 / 自动选择」，
@@ -426,7 +426,7 @@ def _is_stamina_short(task, texts):
 
     弹框是**叠加在任何页面上的**，所以它的优先级要比所有页面都高。
     """
-    return task.match_text(texts, ("专注还差", "是否进行回复")) is not None
+    return task.match_text(texts, ("专注还差", "是否进行恢复")) is not None
 
 
 def _is_stamina_recover(task, texts):

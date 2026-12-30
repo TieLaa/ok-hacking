@@ -1009,9 +1009,8 @@ class MonitorTab(CustomTab):
         """「允许吃专注药」：映射到 `自动恢复专注`。
 
         关掉后 `ensure_stamina` 不再进恢复页；「训练所需专注还差 N」弹窗
-        仍会点「回复」进页 —— 但没有可用饮料时（用户不勾 = 通常没饮料）
-        `handle_stamina_recover` 会「没有可喝的 → 关页」，不会喝、更不会
-        碰钻石行（钻石行永远 `forbidden`，写死在 stamina.py）。
+        点「取消」并停止任务，一口都不喝；恢复页万一出现也只关页不喝
+        （`handle_stamina_recover`，钻石行永远 `forbidden`，写死在 stamina.py）。
         """
         task = self._task()
         if task is None:

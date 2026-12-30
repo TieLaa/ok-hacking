@@ -259,27 +259,75 @@ class StaminaRecoverHandler(unittest.TestCase):
         task = task_with(texts)
         self.assertFalse(task.handle_stamina_recover(texts))
 
-    def test_short_popup_clicks_reply_not_cancel(self):
-        texts = [box(380, 322, "训练所需专注还差25，是否进行回复呢？", 534, 31),
-                 box(700, 470, "回复", 160, 50),
-                 box(500, 470, "取消", 160, 50)]
-        task = task_with(texts)
+    def test_short_popup_clicks_confirm_not_cancel(self):
+        """2026-12-30 实拍（主人截图）：正文「是否进行恢复呢？」，按钮「取消」（左）+「确认」（右黄）。
+
+        旧代码只认「回复/确定/是」，漏了「确认」→ 认不出主按钮 → 交给 popup 点取消 → 死循环。
+        """
+        texts = [box(380, 240, "提示", 120, 36),
+                 box(400, 420, "训练所需专注还差7，是否进行恢复呢？", 560, 34),
+                 box(390, 630, "取消", 280, 60),
+                 box(820, 630, "确认", 280, 60)]
+        task = task_with(texts, size=(1600, 900))
         self.assertTrue(task.handle_stamina_short(texts))
         clicks = [a for a in task.actions if a[0] == "click_box"]
-        self.assertEqual(clicks[0][1], "回复")
-        self.assertEqual(task._stamina_need, 25)
+        self.assertEqual([c[1] for c in clicks], ["确认"])
+        self.assertEqual(task._stamina_need, 7)
 
     def test_medicine_forbidden_short_popup_cancels_and_forces_rest(self):
         """「允许吃专注药」= 关：先点「取消」关弹窗 → 停任务 → 弹提示（2026-11-05）。"""
-        texts = [box(380, 322, "训练所需专注还差25，是否进行回复呢？", 534, 31),
-                 box(700, 470, "回复", 160, 50),
+        texts = [box(380, 322, "训练所需专注还差25，是否进行恢复呢？", 534, 31),
+                 box(700, 470, "确认", 160, 50),
                  box(500, 470, "取消", 160, 50)]
         task = task_with(texts, {"自动恢复专注": False})
         self.assertTrue(task.handle_stamina_short(texts))
         clicks = [a for a in task.actions if a[0] == "click_box"]
-        self.assertEqual([c[1] for c in clicks], ["取消"])  # 只点取消，绝不点「回复」
+        self.assertEqual([c[1] for c in clicks], ["取消"])  # 只点取消，绝不点「确认」
         self.assertFalse(hasattr(task, "_stamina_need"))   # 没记「还差N」→ 没打算喝
         self.assertTrue(task._abort_reason)                # run() 下一拍就退出
+
+    def test_short_popup_confirm_with_surrounding_spaces(self):
+        """OCR 把「确认」读成「确 认」也要认（整词前先去掉字间空格）。"""
+        texts = [box(380, 322, "训练所需专注还差25，是否进行恢复呢？", 534, 31),
+                 box(700, 470, "确 认", 160, 50),
+                 box(500, 470, "取消", 160, 50)]
+        task = task_with(texts)
+        self.assertTrue(task.handle_stamina_short(texts))
+        clicks = [a for a in task.actions if a[0] == "click_box"]
+        self.assertEqual([c[1] for c in clicks], ["确 认"])
+
+    def test_short_popup_misread_confirm_clicks_button_right_of_cancel(self):
+        """只认出「取消」、认不出「确认」时 → 点「取消」同行右侧的按钮，绝不交回 popup 点取消。"""
+        texts = [box(380, 322, "训练所需专注还差25，是否进行恢复呢？", 534, 31),
+                 box(700, 470, "确人", 160, 50),      # OCR 误读，不是整词「确认」
+                 box(500, 470, "取消", 160, 50)]
+        task = task_with(texts)
+        self.assertTrue(task.handle_stamina_short(texts))
+        clicks = [a for a in task.actions if a[0] == "click_box"]
+        self.assertEqual([c[1] for c in clicks], ["确人"])
+        self.assertFalse(getattr(task, "_abort_reason", None))
+
+    def test_short_popup_unreadable_button_never_falls_to_popup_cancel(self):
+        """认不出「确认」时也必须占住这一拍（返回 True、不点取消），连续几拍后停任务。"""
+        texts = [box(380, 322, "训练所需专注还差25，是否进行恢复呢？", 534, 31),
+                 box(500, 470, "取消", 160, 50)]
+        task = task_with(texts)
+        for _ in range(task.SHORT_MISS_LIMIT):
+            self.assertTrue(task.handle_stamina_short(texts))
+            self.assertFalse(any(a[0] == "click_box" for a in task.actions))
+        self.assertTrue(task._abort_reason)
+
+    def test_short_popup_after_no_drink_stops_instead_of_looping(self):
+        """恢复页刚发现没饮料可喝（_stamina_giveup_at）→ 弹窗不再点「确认」，直接停任务。"""
+        import time as _time
+        texts = [box(380, 322, "训练所需专注还差25，是否进行恢复呢？", 534, 31),
+                 box(700, 470, "确认", 160, 50),
+                 box(500, 470, "取消", 160, 50)]
+        task = task_with(texts)
+        task._stamina_giveup_at = _time.monotonic()
+        self.assertTrue(task.handle_stamina_short(texts))
+        self.assertFalse(any(a[0] == "click_box" for a in task.actions))
+        self.assertTrue(task._abort_reason)
 
     def test_medicine_forbidden_recover_page_closes_without_drinking(self):
         """「允许吃专注药」= 关：恢复页（哪怕进了）也不喝，直接关页。"""

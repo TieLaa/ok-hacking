@@ -53,13 +53,20 @@ class StaminaHandlers:
     # 超过就认「这页走不掉」，记 giveup 后主动关页，别等到 STALL_LIMITS 的 60 拍。
     STAMINA_PAGE_MAX_TICKS = 8
 
-    # 「训练所需专注还差25，是否进行回复呢？」—— 大厅点训练时专注不够就会弹。
-    # 实测文案（logs/debug/1027-192726_nochange3/ocr.txt 整条 1.00 分）：
-    #     训练所需专注还差25，是否进行回复呢？
-    SHORT_TEXTS = ("专注还差", "是否进行回复")
+    # 专注不足弹窗（2026-12-30 主人实拍 1600x900，确认编队页点「开始训练」时弹）：
+    #   标题「提示」、正文「训练所需专注还差7，是否进行恢复呢？」、
+    #   按钮左「取消」（蓝）右「确认」（黄）。
+    # 旧版按钮候选只找「回复/确定/是」、漏了「确认」→ 认不出主按钮 → 交给 popup
+    # 点取消 → 下一拍又点开始训练 → 死循环（2026-12-30 实跑 380 次）。
+    SHORT_TEXTS = ("专注还差", "是否进行恢复")
+    SHORT_CONFIRM_BUTTONS = ("确认",)
+    # 认不出主按钮时最多等几拍再停任务（5 拍 ≈ 几秒，够放大重读/人工接手）。
+    # 2026-12-30 实跑：只认出「取消」→ 返回 False 交给 handle_popup 点「取消」→
+    # 下一拍确认编队又点「开始训练」→ 弹窗再来，循环 380 次拖了 3 小时。
+    SHORT_MISS_LIMIT = 5
 
     def handle_stamina_short(self, texts):
-        """「训练所需专注还差 N」弹窗：点「回复」进恢复页（**不点取消**）。
+        """「训练所需专注还差 N」弹窗：点主按钮（实拍是「确认」）进恢复页（**不点取消**）。
 
         必须排在 `handle_popup` 之前：那个 handler 在没有「确定」时会点「取消」，
         于是「差 25 → 取消 → 再点训练 → 又差 25」无限循环（和 2026-10-26 休息确认
@@ -86,15 +93,61 @@ class StaminaHandlers:
                                   "勾上开关或手动喝药后再继续")
             self.log_warning(self._abort_reason, notify=True)
             return True
+        # 允许吃专注药，但上一趟刚发现没有可喝的饮料（恢复页关了）→ 再点「确认」只会
+        # 在「弹窗 → 恢复页 → 关页 → 再点开始训练」里空转，直接停任务。
+        giveup = getattr(self, "_stamina_giveup_at", 0.0)
+        if giveup and time.monotonic() - giveup < 60:
+            self._abort_reason = ("专注不足且没有可喝的饮料（允许吃专注药=开）→ 已停止自动训练；"
+                                  "补充饮料或手动喝药后再继续")
+            self.log_warning(self._abort_reason, notify=True)
+            return True
         self._stamina_need = self.stamina_short_need(texts)
-        for name in ("回复", "确定", "是"):
-            target = self.exact_text(texts, (name,))
-            if target is not None:
-                self.click_box(target, after_sleep=1.0)
-                self.log_info(f"专注不足：点「{name}」（还差 {self._stamina_need}）→ 恢复页")
-                return True
-        self.log_warning("专注不足弹窗：认不出「回复」按钮 → 交给下一拍重试")
-        return False
+        target = self._stamina_short_confirm(texts)
+        if target is not None:
+            self._short_miss = 0
+            self.click_box(target, after_sleep=1.0)
+            self.log_info(f"专注不足：点「{target.name.strip()}」（还差 {self._stamina_need}）→ 恢复页")
+            return True
+        # 认不出主按钮也**不能**返回 False：handle_popup 会点「取消」，下一拍确认编队
+        # 又点「开始训练」→ 弹窗再来（2026-12-30 实跑 380 次）。占住这一拍，连续认不出就停。
+        self._short_miss = getattr(self, "_short_miss", 0) + 1
+        seen = "、".join(str(t.name).strip() for t in texts if str(t.name).strip())[:200]
+        if self._short_miss >= self.SHORT_MISS_LIMIT:
+            self._abort_reason = (f"专注不足弹窗连续 {self._short_miss} 拍认不出确认按钮 → "
+                                  f"已停止自动训练；屏幕文字：{seen}")
+            self.log_warning(self._abort_reason, notify=True)
+        else:
+            self.log_warning(f"专注不足弹窗：认不出「确认」按钮（第 {self._short_miss} 拍）→ "
+                             f"这一拍不点，避免被「取消」关掉后再点开始训练；屏幕文字：{seen}")
+        return True
+
+    def _stamina_short_confirm(self, texts):
+        """「专注不足」弹窗主按钮「确认」的框（找不到返回 None）。
+
+        1. 整词匹配（去掉 OCR 插进字间的空格）：实拍按钮是「确认」；
+        2. 兜底：「确认」与「取消」并排（同 y、在右侧），文字认不出时取
+           「取消」同行右侧最近的那个文字框。只认这一种几何，不猜固定坐标。
+        """
+        by_name = {}
+        for t in texts:
+            s = "".join(str(t.name).split())
+            if s in self.SHORT_CONFIRM_BUTTONS and s not in by_name:
+                by_name[s] = t
+        for name in self.SHORT_CONFIRM_BUTTONS:
+            if name in by_name:
+                return by_name[name]
+        cancel = next((t for t in texts
+                       if "".join(str(t.name).split()) == "取消"), None)
+        if cancel is None:
+            return None
+        cy = cancel.y + cancel.height / 2
+        cx = cancel.x + cancel.width / 2
+        right = [t for t in texts
+                 if t is not cancel
+                 and abs((t.y + t.height / 2) - cy) <= max(cancel.height, 20)
+                 and cx < (t.x + t.width / 2) <= cx + self.width * 0.35
+                 and t.width <= self.width * 0.30]
+        return min(right, key=lambda t: t.x) if right else None
 
     def stamina_short_need(self, texts):
         """从「还差N」里取 N（取不到返回 None，调用方按「补到下限」处理）。"""

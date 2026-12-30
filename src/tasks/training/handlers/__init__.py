@@ -47,7 +47,7 @@ HANDLERS = (
     # 排在后面会被 popup 抢走（用户 2026-10-27 提供的 6 屏流程）。
     MatchHandlers.handle_register_player,
     PopupHandlers.handle_resume_training,
-    # 专注不足弹窗（「训练所需专注还差25，是否进行回复呢？」）必须在 handle_popup
+    # 专注不足弹窗（「训练所需专注还差7，是否进行恢复呢？」）必须在 handle_popup
     # 之前：popup 在没有「确定」时会点「取消」，于是「差 25 → 取消 → 再点训练」死循环。
     StaminaHandlers.handle_stamina_short,
     # 注册球员达到上限弹窗（「注册球员达到上限无法开始新的训练」）叠在确认编队页上，
@@ -247,6 +247,8 @@ LEAVE_RESETS = {
     "handle_stock_pick": {"_stock_ticks": 0},
     # 钓鱼场三选一的「上一拍卡片位置」：离开就清零，下次进这页重新等动画停
     "handle_fishing_ground": {"_ground_anchor": None},
+    # 「专注不足」弹窗认不出主按钮的连续计数：离开这页就清零
+    "handle_stamina_short": {"_short_miss": 0},
     # 「专注恢复」页喝饮料的点击锁：离开这页就清（下次进来重新计），
     # `_stamina_ticks` 是「这页连续占了多少拍」的兜底计数（见 STAMINA_PAGE_MAX_TICKS）
     "handle_stamina_recover": {"_stamina_use_at": 0.0, "_stamina_ticks": 0},
