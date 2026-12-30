@@ -8142,7 +8142,8 @@ class StylePlanRules(unittest.TestCase):
         self.assertTrue(task.handle_training_plan(task._texts))
         self.assertEqual(task.style, "训练流")
         self.assertEqual(task.actions[-1][0], "click")
-        self.assertGreaterEqual(task.actions[-1][1], int(task.width * 0.94))
+        # 2026-12-30：日历的 X 在右上角 (0.898w, 0.128h)，不是 exit_page 的 (0.945w, 0.040h)
+        self.assertGreaterEqual(task.actions[-1][1], int(task.width * 0.88))
 
     def test_calendar_records_captain_without_config(self):
         """流派已定但没指定队长：日历上的队长只记运行期，不回写配置。"""
@@ -8164,7 +8165,8 @@ class StylePlanRules(unittest.TestCase):
                  box(721, 283, "意识训练", 108, 32)]
         task = FakeTask(texts)
         self.assertTrue(task.handle_training_plan(texts))
-        self.assertGreaterEqual(task.actions[-1][1], int(task.width * 0.94))
+        # 2026-12-30：关日历点右上角 X (0.898w)，不是 exit_page 的 (0.945w, 0.040h)
+        self.assertGreaterEqual(task.actions[-1][1], int(task.width * 0.88))
         self.assertEqual(task.style, "训练流")       # 查不到 → 兜底
 
     def test_training_day_dialogue_not_claimed_as_calendar(self):
