@@ -653,8 +653,8 @@ class TrainingHandlers:
         winter_page = self.is_winter_subject_page(texts)
         if winter_page and not season.is_winter(self):
             self._abort_reason = (
-                "训练代码选的是「东部大师」，但当前是雪原越冬科目页"
-                " → 请先停止并把训练代码切到「雪原越冬」")
+                "训练剧本选的是「东部大师」，但当前是雪原越冬科目页"
+                " → 请先停止并把训练剧本切到「雪原越冬」")
             self.log_error(self._abort_reason, notify=True)
             return True
         winter = winter_page and season.is_winter(self)

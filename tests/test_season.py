@@ -1,4 +1,4 @@
-"""训练代码（东部大师 / 雪原越冬）与懒鬼开关配置的纯逻辑测试。"""
+"""训练剧本（雪原越冬 / 东部大师）与懒鬼开关配置的纯逻辑测试。"""
 
 import json
 import os
@@ -27,7 +27,7 @@ class SeasonChoiceTest(unittest.TestCase):
 
     def test_default_is_winter(self):
         self.assertEqual(season.DEFAULT, "雪原越冬")
-        self.assertEqual(season.OPTIONS, ("东部大师", "雪原越冬"))
+        self.assertEqual(season.OPTIONS, ("雪原越冬", "东部大师"))
         task = types.SimpleNamespace(config={})
         self.assertEqual(season.value_of(task), "雪原越冬")
         self.assertTrue(season.is_winter(task))
@@ -50,7 +50,7 @@ class SeasonChoiceTest(unittest.TestCase):
         self.assertTrue(types_[prep.KEY]["hidden"])
         self.assertTrue(types_[season.KEY]["hidden"])
         self.assertEqual(types_[season.KEY]["options"],
-                         ["东部大师", "雪原越冬"])
+                         ["雪原越冬", "东部大师"])
         tmp = tempfile.mkdtemp(prefix="season-cfg-")
         try:
             with open(os.path.join(tmp, "TrainingTask.json"), "w",

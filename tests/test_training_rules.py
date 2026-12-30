@@ -14157,21 +14157,31 @@ class MonitorButtons(unittest.TestCase):
                          ("训练流", "商店流", "扭蛋流"))
 
     def test_prep_card_has_lazy_switch_and_training_code(self):
-        """「准备与扭蛋」卡：懒鬼开关默认关；训练代码下拉默认雪原越冬。"""
+        """「准备与扭蛋」卡：训练剧本下拉默认雪原越冬且排最上；懒鬼开关默认关放最后；
+        下拉高度不超出固定行高（否则底部被裁）。"""
+        from PySide6.QtWidgets import QLabel
         view, actions = self._view()
         self.assertIsNotNone(view._switch_lazy)
         self.assertFalse(view._switch_lazy.isChecked())
         self.assertEqual(
             [view._combo_training_code.itemData(i)
              for i in range(view._combo_training_code.count())],
-            ["东部大师", "雪原越冬"])
+            ["雪原越冬", "东部大师"])
         self.assertEqual(view._combo_training_code.currentData(), "雪原越冬")
+        combo_row = view._combo_training_code.parentWidget()
+        self.assertGreaterEqual(combo_row.maximumHeight(),
+                                view._combo_training_code.sizeHint().height())
+        card = view._combo_training_code.parentWidget().parentWidget()
+        texts = [w.text() for w in card.findChildren(QLabel)]
+        self.assertIn("训练剧本", texts)
+        self.assertLess(texts.index("训练剧本"), texts.index("购买球员位置"))
+        self.assertLess(texts.index("购买球员位置"), texts.index("懒鬼模式"))
         # 懒鬼开关切换 → 回调 set_lazy_mode
         view._switch_lazy.setChecked(True)
         self.assertIn(("lazy_mode", True), actions.log)
         view._switch_lazy.setChecked(False)
         self.assertIn(("lazy_mode", False), actions.log)
-        # 训练代码下拉切换 → 回调 set_training_code
+        # 训练剧本下拉切换 → 回调 set_training_code
         actions.log.clear()
         view._combo_training_code.setCurrentIndex(
             view._combo_training_code.findData("东部大师"))

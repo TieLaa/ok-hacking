@@ -247,10 +247,10 @@ class MonitorKitView(QWidget):
     def _label(self, text: str = "", role: str = "") -> QLabel:
         return Label(text, ROLE.get(role, "body"))
 
-    def _row(self) -> tuple[QFrame, QHBoxLayout]:
-        """卡片内一行：高度固定成 `ROW_HEIGHT`，按钮行和文字行不再各撑各的。"""
+    def _row(self, height: int = ROW_HEIGHT) -> tuple[QFrame, QHBoxLayout]:
+        """卡片内一行：默认高度固定成 `ROW_HEIGHT`，按钮行和文字行不再各撑各的。"""
         frame = QFrame()
-        frame.setFixedHeight(ROW_HEIGHT)
+        frame.setFixedHeight(height)
         lay = QHBoxLayout(frame)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(8)
@@ -613,32 +613,18 @@ class MonitorKitView(QWidget):
         head.addWidget(self._prep_hint)
         lay.addLayout(head)
 
-        # 2026-12-30：自动选择/半自动模式删除，换成懒鬼开关（默认关）+ 训练代码下拉。
-        row_frame, row = self._row()
-        row.addWidget(self._label("懒鬼模式", "rowLeft"))
-        row.addStretch(1)
-        hint = self._label("关", "hintText")
-        switch = Switch()
-        switch.setToolTip("开：选择笔记/器材直接点「自动选择」；"
-                          "关：等你手动选（填满确认期后下一步）。"
-                          "队友页不自动选择（游戏自动沿用上一把队友）")
-        switch.toggled.connect(
-            lambda checked, lb=hint: lb.setText("开" if checked else "关"))
-        switch.toggled.connect(self._on_lazy_mode)
-        self._switch_lazy = switch
-        row.addWidget(hint)
-        row.addWidget(switch)
-        lay.addWidget(row_frame)
-
-        row_frame, row = self._row()
-        row.addWidget(self._label("训练代码", "rowLeft"))
+        # 2026-12-30 用户口径：训练剧本下拉 → 购买球员位置 → 懒鬼模式（放最后）。
+        # 下拉自身带 kit 样式 min-height（36），这一行单独给 36 高，其余行仍 32；
+        # 卡片内容总高 159 ≤ 160，不裁下拉也不改卡片结构。
+        row_frame, row = self._row(36)
+        row.addWidget(self._label("训练剧本", "rowLeft"))
         row.addStretch(1)
         combo = ComboBox()
         combo.setMinimumWidth(120)
         for option in season.OPTIONS:
             combo.addItem(option, option)
         combo.setCurrentIndex(combo.findData(season.DEFAULT))
-        combo.setToolTip("选择要装载的训练代码（运行中锁定，停止后可切换）")
+        combo.setToolTip("选择要装载的训练剧本（运行中锁定，停止后可切换）")
         combo.currentIndexChanged.connect(self._on_training_code)
         self._combo_training_code = combo
         row.addWidget(combo)
@@ -657,6 +643,22 @@ class MonitorKitView(QWidget):
             lambda checked, lb=hint: lb.setText("开" if checked else "关"))
         switch.toggled.connect(self._on_player_position)
         self._switch_player_position = switch
+        row.addWidget(hint)
+        row.addWidget(switch)
+        lay.addWidget(row_frame)
+
+        row_frame, row = self._row()
+        row.addWidget(self._label("懒鬼模式", "rowLeft"))
+        row.addStretch(1)
+        hint = self._label("关", "hintText")
+        switch = Switch()
+        switch.setToolTip("开：选择笔记/器材直接点「自动选择」；"
+                          "关：等你手动选（填满确认期后下一步）。"
+                          "队友页不自动选择（游戏自动沿用上一把队友）")
+        switch.toggled.connect(
+            lambda checked, lb=hint: lb.setText("开" if checked else "关"))
+        switch.toggled.connect(self._on_lazy_mode)
+        self._switch_lazy = switch
         row.addWidget(hint)
         row.addWidget(switch)
         lay.addWidget(row_frame)
@@ -1010,7 +1012,7 @@ class MonitorKitView(QWidget):
             locked = bool(data.get("training_locked"))
             self._combo_training_code.setEnabled(not locked)
             self._combo_training_code.setToolTip(
-                "运行中锁定，停止后可切换" if locked else "选择要装载的训练代码")
+                "运行中锁定，停止后可切换" if locked else "选择要装载的训练剧本")
         if self._prep_hint is not None:
             page = data.get("prep_wait") or ""
             hint = data.get("prep_hint") or ""

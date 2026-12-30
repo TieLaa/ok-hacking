@@ -104,7 +104,7 @@ class MonitorActions:
         pass
 
     def set_training_code(self, value):
-        """「训练代码」下拉：东部大师 / 雪原越冬（运行中锁定）。"""
+        """「训练剧本」下拉：雪原越冬 / 东部大师（运行中锁定）。"""
         pass
 
     def set_buy_player_position(self, enabled):
@@ -1037,18 +1037,18 @@ class MonitorTab(CustomTab):
         self._update_data()
 
     def set_training_code(self, value):
-        """监控页「训练代码」下拉：写配置键 `训练代码`（运行中锁定不允许改）。"""
+        """监控页「训练剧本」下拉：写配置键 `训练代码`（运行中锁定不允许改）。"""
         task = self._task()
         if task is None:
-            logger.warning("监控页：没有找到训练任务，「训练代码」未保存")
+            logger.warning("监控页：没有找到训练任务，「训练剧本」未保存")
             return
         value = (value or "").strip()
         if value not in season.OPTIONS:
-            logger.warning(f"监控页：未知训练代码 {value!r}，忽略")
+            logger.warning(f"监控页：未知训练剧本 {value!r}，忽略")
             return
         if self._training_locked(task, self._start_busy()):
-            logger.warning("监控页：运行中不允许切换训练代码")
-            self._notify("运行中不能切换训练代码，请先停止任务", error=True)
+            logger.warning("监控页：运行中不允许切换训练剧本")
+            self._notify("运行中不能切换训练剧本，请先停止任务", error=True)
             self._update_data()
             return
         if (task.config.get(season.KEY) or season.DEFAULT) == value:
@@ -1059,14 +1059,14 @@ class MonitorTab(CustomTab):
             from src.tasks.training import codex
             codex.set_season(value)
         except Exception as e:  # noqa: BLE001
-            logger.error(f"切换训练代码图鉴清单失败: {e}")
-        logger.info(f"监控页：训练代码 → {value}（设置已保存，下次开始生效）")
-        self._notify(f"训练代码：{value}")
+            logger.error(f"切换训练剧本图鉴清单失败: {e}")
+        logger.info(f"监控页：训练剧本 → {value}（设置已保存，下次开始生效）")
+        self._notify(f"训练剧本：{value}")
         self._update_data()
 
     @staticmethod
     def _training_locked(task, starting=False) -> bool:
-        """训练代码是否锁定（任务运行/排队/暂停/正在连接游戏都算运行中）。"""
+        """训练剧本是否锁定（任务运行/排队/暂停/正在连接游戏都算运行中）。"""
         if starting:
             return True
         if task is None:
