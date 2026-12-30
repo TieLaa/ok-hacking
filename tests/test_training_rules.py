@@ -2358,6 +2358,135 @@ class SubjectScoreWeights(unittest.TestCase):
         self.assertTrue(ring_is_border(0.333, None, floor=CRIT_RING_MIN))
 
 
+class PtPointsPage(unittest.TestCase):
+    """PT 活动积分结算页（2026-12-30 修：这一页以前会把机器人卡死）。
+
+    实跑证据（logs/ok-script.log 2026-12-30 01:48、ok-script.2026-12-29.log 22:49）：
+    这一页**没有按钮**，推进方式是点「游戏进度」下面那条积分横幅，每点一下
+    奖励预览往前滚一格，滚到底才出现右下角「下一步」。
+
+    旧版没人认领它 → 机器人退到「点最大的非按钮文字」兜底（flow._unknown_anchor）
+    → 每拍点积分数字（837,564）→ 数字只是滚动、页面不推进 → 13 拍后被冬季
+    未知拦截挂起（「冬季图鉴：未识别页面「活动积分580000pt」」）。
+
+    夹具坐标取自 2026-12-30 01:48 实跑 OCR（1600x900）。
+    """
+
+    def page(self, with_next=False):
+        """这一页的 OCR 框（1600x900 实拍坐标，项目自己的 OCR 量出来的）。"""
+        texts = [
+            box(685, 147, "恭喜获得", 221, 60),
+            box(715, 253, "获得活动积分", 166, 31),
+            box(375, 309, "· 评分", 78, 38),
+            box(1097, 311, "+14764pt", 128, 35),
+            box(375, 363, "·活动加成总计", 180, 31),
+            box(1148, 363, "+40%", 75, 30),
+            box(376, 416, "· 获得的活动积分", 204, 28),
+            box(1097, 413, "+15000pt", 129, 34),
+            box(741, 488, "游戏进度", 117, 35),
+            box(674, 540, "活动积分580000pt", 327, 46),
+            box(481, 630, "冰岚结晶", 115, 36),
+            box(512, 679, "下一奖励", 94, 29),
+            box(670, 680, "剩余37150pt", 153, 28),
+        ]
+        if with_next:
+            texts.append(box(1275, 800, "下一步", 260, 65))
+        return texts
+
+    def test_page_is_recognized(self):
+        from src.tasks.training.pages import is_page
+        task = FakeTask(self.page())
+        self.assertTrue(is_page(task, self.page(), "pt_points"))
+
+    def test_regular_settlement_page_is_not_pt_points(self):
+        """普通「恭喜获得 / 训练奖励」页不是活动积分页（别抢走）。"""
+        from src.tasks.training.pages import is_page
+        texts = [box(561, 118, "恭喜获得", 182, 55),
+                 box(607, 211, "训练奖励", 93, 32),
+                 box(682, 622, "下一步", 282, 59)]
+        task = FakeTask(texts)
+        self.assertFalse(is_page(task, texts, "pt_points"))
+
+    def test_never_clicks_the_point_number(self):
+        """绝不点积分数字：它是纯展示文本，点了没反应（用户 2026-12-30 确认）。
+
+        旧版每拍点它 (838,563)，数字只是自己滚到最终值、页面不推进 ——
+        点了 13 下后被冬季未知拦截挂起。
+        """
+        texts = self.page()
+        number = next(t for t in texts if "活动积分" in t.name and "pt" in t.name)
+        num_cx = number.x + number.width / 2
+        num_cy = number.y + number.height / 2
+        task = FakeTask(texts)
+        self.assertTrue(task.handle_pt_points(texts))
+        x, y = task.actions[-1][1], task.actions[-1][2]
+        self.assertNotAlmostEqual(x / task.width, num_cx / task.width, places=2)
+        self.assertNotAlmostEqual(y / task.height, num_cy / task.height, places=2)
+
+    def test_clicks_gap_between_background_buttons(self):
+        """还没推进 → 点背景层两颗按钮中间的缝隙（用户 2026-12-30 指出）。"""
+        task = FakeTask(self.page())
+        self.assertTrue(task.handle_pt_points(self.page()))
+        self.assertEqual(task.actions[-1][0], "click")
+        x, y = task.actions[-1][1], task.actions[-1][2]
+        # 实测 1600x900 → (800, 799)：缝隙在两颗背景按钮中间、正中偏下
+        # （断言放宽到 0.3%：比例换算后 int 截断有 1px 误差）
+        self.assertAlmostEqual(x / task.width, 0.4997, places=2)
+        self.assertAlmostEqual(y / task.height, 0.8878, places=2)
+
+    def test_clicks_next_when_it_appears(self):
+        """滚到底出现「下一步」→ 点掉它。"""
+        texts = self.page(with_next=True)
+        task = FakeTask(texts)
+        self.assertTrue(task.handle_pt_points(texts))
+        self.assertEqual(task.actions[-1][1], "下一步")
+
+    def test_register_player_does_not_claim_this_page(self):
+        """这页归 handle_pt_points，注册球员 handler 不许抢（也不许误报卡住）。"""
+        texts = self.page()
+        task = FakeTask(texts)
+        task._register_stage = "next"
+        self.assertFalse(task.handle_register_player(texts))
+        self.assertEqual(task.actions, [])
+
+    def test_handler_order_pt_before_register(self):
+        """顺序表里 handle_pt_points 必须排在 handle_register_player 前面。"""
+        from src.tasks.training.handlers import HANDLERS
+        names = [h.__name__ for h in HANDLERS]
+        self.assertIn("handle_pt_points", names)
+        self.assertLess(names.index("handle_pt_points"),
+                        names.index("handle_register_player"))
+
+    def test_classifier_picks_pt_points_not_result(self):
+        """分类器必须判成 pt_points（这页带「恭喜获得」，会被 result 也命中）。
+
+        `PRIORITY` 没登记的话这里会 KeyError —— 页面一多就炸。
+        """
+        from src.tasks.training.pages import classify_page
+        texts = self.page()
+        task = FakeTask(texts)
+        page, candidates = classify_page(task, texts)
+        self.assertEqual(page, "pt_points")
+        self.assertIn("result", candidates)      # 有意重叠：登记在白名单里
+
+    def test_priority_table_covers_all_anchors(self):
+        """每个页面锚点都要在 PRIORITY 里登记（漏一个 = 分类时 KeyError）。"""
+        from src.tasks.training.pages import PRIORITY, _ANCHORS
+        self.assertEqual(set(_ANCHORS) - set(PRIORITY), set())
+        self.assertEqual(set(PRIORITY) - set(_ANCHORS), set())
+
+    def test_pt_points_beats_result_in_priority(self):
+        """pt_points 必须排在 result 前面，否则路由交给 handle_result 会卡住。"""
+        from src.tasks.training.pages import PRIORITY
+        self.assertLess(PRIORITY["pt_points"], PRIORITY["result"])
+
+    def test_overlap_is_registered_as_expected(self):
+        """pt_points/result 的重叠要登记，否则每局刷「分类冲突」告警。"""
+        from src.tasks.training.pages import only_expected_overlaps
+        self.assertTrue(only_expected_overlaps(
+            "pt_points", ("pt_points", "result")))
+
+
 class RegisterPlayerFlow(unittest.TestCase):
     """一局打完的注册球员收尾（用户 2026-10-27 提供的 6 屏截图）。
 

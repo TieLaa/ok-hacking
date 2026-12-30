@@ -34,6 +34,13 @@ class MatchHandlers:
     # 真跳不过一直停在原赛前页，窗口到期后照常降级点「开始比赛」。
     SKIP_CONFIRM_SECONDS = 3.5
 
+    # --- PT 活动积分结算页：背景层两颗按钮中间的缝隙（用户 2026-12-30 指出）---
+    # 实测 1600x900 存证帧：左（蓝）按钮 x 418..776 / 中轴 y=800，
+    # 右（黄）按钮 x 823..1169 / 中轴 y=798，缝隙 x 776..823 → 点击 (800, 799)。
+    # 换算成比例：(0.4997w, 0.8878h)。x 几乎正中，分辨率变化时按比例取即可。
+    PT_GAP_X = 0.4997
+    PT_GAP_Y = 0.8878
+
     # --- 左下角 ▶▶ 快进按钮的像素判据（见 Defs.MATCH_FF_ROI）---
     # 标定：历史 4895 帧（docs/shots + logs/unknown）只有 18 帧过，
     # 全是「准备跳球 / 对位 / 比赛内二选一」这些比赛画面，无一误判（2026-10-31）。
@@ -628,6 +635,44 @@ class MatchHandlers:
             return True
         return self._advance_result(texts)
 
+    def handle_pt_points(self, texts):
+        """PT 活动积分结算页：点背景层底部两颗按钮的**中间缝隙**推进。
+
+        这一页是**模态弹窗盖在背景上**（背景被虚化）。推进方式不是页面里的
+        任何文字，而是点背景层最下方那颗蓝按钮与黄按钮**中间的空隙**
+        （用户 2026-12-30 指出并确认）。
+
+        实测几何（1600x900，存证帧
+        `screenshots/2026-12-30_01-48-57-921_winter_page_…_original.png`）：
+            左（蓝）按钮 x 418..776，y 766..834，中轴 y=800
+            右（黄）按钮 x 823..1169，y 771..825，中轴 y=798
+            缝隙 x 776..823（47px）→ **点击 (800, 799)** = (0.4997w, 0.8878h)
+        x 几乎正中（0.4997），分辨率变化时按比例取即可。
+
+        旧版为什么卡住：没人认领这一页 → 落到「点最大的非按钮文字」兜底
+        （`flow._unknown_anchor`）→ 每拍点**积分数字**（838,563）。那个数字
+        是纯展示文本，点了没反应（用户 2026-12-30 确认），只是让数字自己
+        滚到最终值；页面不推进，13 拍后被冬季未知拦截挂起
+        （2026-12-29 22:49、12-30 01:48 两局都卡）。
+
+        「下一步」出现后直接点掉（这一页的「下一步」在右下角，和别的结算页一样）。
+        """
+        if not pages.is_page(self, texts, "pt_points"):
+            return False
+        # 1) 「下一步」已经出现 → 点掉，结束这一页
+        nxt = self.exact_text(texts, labels.BUTTONS["next"])
+        if nxt is not None:
+            cx = (nxt.x + nxt.width / 2) / self.width
+            if cx > 0.60:                       # 右下角那颗才是真的
+                self.click_box(nxt, after_sleep=0.6)
+                self.log_info("活动积分页：点「下一步」")
+                return True
+        # 2) 还没推进 → 点背景层两颗按钮中间的缝隙
+        self.click(int(self.width * self.PT_GAP_X), int(self.height * self.PT_GAP_Y),
+                   after_sleep=0.45)
+        self.log_info("活动积分页：点背景层按钮缝隙（推进）")
+        return True
+
     def handle_register_player(self, texts):
         """一局打完的**注册球员**收尾流程（用户 2026-10-27 提供 6 屏截图）。
 
@@ -644,8 +689,10 @@ class MatchHandlers:
         stage = getattr(self, "_register_stage", None)
         # 活动积分结算页（PT 活动：分数进池换奖品）是正常展示，不是「卡住」：
         # 这页停留十几拍，旧判据会误报 register_stuck（2026-11-12 17:28 实跑 21 拍）。
-        # 只清计数、不认领页面 —— 这页仍交给 popup / 兜底去点，别在这里抢。
-        if self.match_text(texts, "获得活动积分") is not None:
+        # 只清计数、不认领页面 —— 这页归 `handle_pt_points`（排在前面）。
+        # 2026-12-30 修正：判据收紧成「页面锚点」（同时要有「获得活动积分」
+        # 和「游戏进度」），否则正文里提到「获得活动积分」的别的页面也会被误清。
+        if pages.is_page(self, texts, "pt_points"):
             self._reg_tick_stage, self._reg_ticks = None, 0
             return False
         # 拍数上限：连续 20 拍停在同一 stage 上（页面没推进）就存证 + 放弃，

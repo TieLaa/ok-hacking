@@ -25,6 +25,7 @@ PAGE_HANDLERS = {
     "announcement": "handle_announcement",
     "game_title": "handle_game_title",
     "training_score": "handle_training_score",
+    "pt_points": "handle_pt_points",
     "register_player": "handle_register_player",
     "stamina_short": "handle_stamina_short",
     "stamina_recover": "handle_stamina_recover",

@@ -38,6 +38,11 @@ HANDLERS = (
     # 必须排在 handle_popup / handle_tap_to_continue 之前 —— 它们会直接点「点击屏幕继续」翻页，
     # 翻过去评分就再也读不到了。
     MatchHandlers.handle_training_score,
+    # PT 活动积分结算页（恭喜获得 / 获得活动积分 / 游戏进度）：**没有按钮**，
+    # 靠点积分横幅往前滚奖励预览，滚到底才出现「下一步」。
+    # 必须在 handle_register_player 之前 —— 那页的判据里有「恭喜获得」，
+    # 会把这页抢走（2026-12-30 01:48 实跑卡死在这）。
+    MatchHandlers.handle_pt_points,
     # 注册球员收尾流程必须排在 handle_popup 之前：它有「关闭」按钮，
     # 排在后面会被 popup 抢走（用户 2026-10-27 提供的 6 屏流程）。
     MatchHandlers.handle_register_player,

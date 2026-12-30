@@ -59,6 +59,12 @@ PRIORITY = {
     # 必须排在 result(30)、match_result(65)、weekend_map(66) 之前，避免路由抢走。
     "winter_outing_pick": 28,
     "result": 30,
+    # PT 活动积分结算页（「恭喜获得 / 获得活动积分 / 游戏进度 / 活动积分 NNNpt」）：
+    # **长期存在的机制**（每次版本更新都有积分兑换），不是冬季一次性页面。
+    # 判据要同时有「获得活动积分」+「游戏进度」，但这页还有个「恭喜获得」，
+    # 会被 result(30) 命中 —— 必须排在 result 前面，否则路由把它交给
+    # handle_result，那儿只会点「下一步」（这页没这按钮）→ 无人推进。
+    "pt_points": 29,
     # --- 独有整句标题 ---
     "boost_training": 35,
     "prepare": 40,
@@ -129,6 +135,9 @@ EXPECTED_OVERLAPS = {
     # 浮层优先级更高，由它先认领处理。
     frozenset(("winter_outing_pick", "weekend_map")),
     frozenset(("winter_outing_pick", "event_choice")),
+    # PT 活动积分结算页本身带「恭喜获得」，result 的判据也会命中它。
+    # pt_points 优先级更高（29 < 30），由它先认领。
+    frozenset(("pt_points", "result")),
 }
 
 
@@ -1018,6 +1027,26 @@ def _is_result(task, texts):
     return task.match_text(texts, labels.TRAINING_SCORE_MARKS) is not None
 
 
+def _is_pt_points(task, texts):
+    """PT 活动积分结算页（「恭喜获得 / 获得活动积分 / 游戏进度 / 活动积分 NNNpt」）。
+
+    2026-12-30 实跑：这页**没有任何按钮**，靠点「游戏进度」下面那条积分横幅
+    推进 —— 点一下积分条会往前滚一格奖励预览（冰岚结晶 → 铲子 → …），
+    滚到最后一格才出现右下角「下一步」。旧版没人认领它，机器人退到
+    「点最大的非按钮文字」兜底，于是每拍去点积分数字（837,564），
+    点了 13 下也只是让数字滚动，页面永远不推进（2026-12-29 22:49、
+    12-30 01:48 两局都卡死）。
+
+    判据要**同时**有「获得活动积分」和「游戏进度」：
+    - 「获得活动积分」是这页独有的标题（注册球员页的奖励行没有它）；
+    - 「游戏进度」是这一栏的标题，普通结算页没有。
+    缺一个都不算，避免抢走别的结算页。
+    """
+    if task.match_text(texts, "获得活动积分") is None:
+        return False
+    return task.match_text(texts, "游戏进度") is not None
+
+
 def _is_story_arrow(task, texts):
     """剧情/事件推进页：底部台词条有 12 字以上长中文，且右下角有白色 ▼。
 
@@ -1122,6 +1151,7 @@ _ANCHORS = {
     "stamina_short": _is_stamina_short,
     "stamina_recover": _is_stamina_recover,
     "register_limit": _is_register_limit,
+    "pt_points": _is_pt_points,
 }
 
 
