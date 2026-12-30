@@ -214,6 +214,42 @@ class GachaRules(unittest.TestCase):
         self.assertEqual(task.actions[-1][0], "click")      # 仍无卡才退出
         self.assertGreater(task.actions[-1][1], task.width * 0.9)   # 右上角 ↩
 
+    def test_gacha_attr_result_page_is_waited_not_unknown(self):
+        """2026-12-30 实跑（16:07、16:20）：买完扭蛋的「属性提升」过场页。
+
+        整页只有顶栏 + 六维面板，没有按钮/建筑卡 → 兜底 anchor=None，和前一拍
+        「购买了扭蛋：…」提示页（含按钮词「购买」被排除）共用空 key 连续累加
+        到 10 拍 → 冬季未知拦截挂起。handle_street 要认领它、只等不点。
+        """
+        texts = [
+            box(55, 19, "第3周", 89, 37), box(182, 18, "星期五", 91, 36),
+            box(385, 17, "95/130", 121, 39), box(892, 21, "417", 59, 31),
+            box(400, 660, "投射", 80, 40), box(520, 650, "1,089", 100, 50),
+            box(900, 660, "体能", 80, 40), box(1020, 650, "983", 100, 50),
+            box(400, 740, "弹跳", 80, 40), box(400, 820, "运控", 80, 40),
+            box(900, 740, "防守", 80, 40), box(900, 820, "意识", 80, 40),
+        ]
+        task = FakeTask(texts)
+        self.assertTrue(task.gacha_result_page(texts))
+        self.assertTrue(task.handle_street(texts))
+        self.assertEqual(task.actions, [])          # 只等不点
+
+    def test_gacha_attr_result_page_skips_other_pages(self):
+        """休息室/科目页/扭蛋页都不是这个过场（有建筑卡/按钮/扭蛋标题）。"""
+        stats = [box(400, 660, "投射", 80, 40), box(900, 660, "体能", 80, 40),
+                 box(400, 740, "弹跳", 80, 40), box(900, 740, "防守", 80, 40),
+                 box(400, 820, "运控", 80, 40), box(900, 820, "意识", 80, 40)]
+        task = FakeTask(stats)
+        self.assertTrue(task.gacha_result_page(stats))
+        self.assertFalse(task.gacha_result_page(
+            stats + [box(100, 250, "球场Lv.3", 140, 44),
+                     box(100, 359, "餐车 Lv.2", 140, 44)]))
+        self.assertFalse(task.gacha_result_page(
+            stats + [box(1100, 200, "失败率0%", 160, 40),
+                     box(1500, 200, "决定", 80, 40)]))
+        self.assertFalse(task.gacha_result_page(
+            stats + [box(700, 130, "请选择1个扭蛋", 220, 36)]))
+
     def test_gacha_refresh_when_nothing_to_buy(self):
         """2026-12-03 用户口径：没可买先点一次「转运刷新」（零用钱 ≥ 120）。"""
         texts = gacha_texts([

@@ -1144,6 +1144,14 @@ class WeekendHandlers:
         这里只负责「认页面 → 问模块 → 照它说的点」。
         步行街模块只管自己的事（买哪张卡、试过没有），不需要知道别的地点。
         """
+        if self.gacha_result_page(texts):
+            # 买完扭蛋后的属性提升过场（自动播完）：只等不点，别掉进未知兜底。
+            # 最多认领 20 拍（约 8 秒），还不走就放手交给未知兜底。
+            self._gacha_result_wait = getattr(self, "_gacha_result_wait", 0) + 1
+            if self._gacha_result_wait <= 20:
+                return True
+        else:
+            self._gacha_result_wait = 0
         if not self.street_page(texts):
             return False
         if not self.street_enabled():

@@ -195,6 +195,8 @@ LEAVE_RESETS = {
     "handle_prepare": {"_skip_tries": 0},
     # 雪原出行建材预选浮层：离开浮层后下次遇到重新等淡入。
     "handle_winter_outing_pick": {"_winter_outing_ticks": 0},
+    # 扭蛋买完后的属性提升过场等待计数：离开步行街/过场就清零。
+    "handle_street": {"_gacha_result_wait": 0},
     # 比赛内的「手动修正/快进」标记：离开比赛界面就清空
     "handle_in_match": {
         "_match_flags": new_match_flags,

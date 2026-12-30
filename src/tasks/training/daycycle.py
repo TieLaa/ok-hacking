@@ -491,6 +491,16 @@ class DayCycleMixin:
 
         返 True = 这一拍处理完了（主循环别进 handler）。
         """
+        # 2026-12-30 实跑（17:00 从大厅点开始）：上一局刚回大厅（或用户在大厅点
+        # 开始）开的是一次新 run（_round_no=1），不在「选择队友」页被当成了中途
+        # 接手 → 点返回 8 次，把大厅右上角菜单页点开乱点后报「未能识别到队长」。
+        # 大厅没有日历，直接按配置定流派、交回主循环走正常开局。
+        if self.is_lobby(texts):
+            self._style_pending = False
+            self._style_probe_state = None
+            if self.resolve_style_by_config():
+                self.log_info(f"大厅开局：按配置流派「{self.style}」走正常开局")
+            return False
         state = getattr(self, "_style_probe_state", None) or "返回"
         if self.is_announcement(texts):
             return self.handle_announcement(texts)

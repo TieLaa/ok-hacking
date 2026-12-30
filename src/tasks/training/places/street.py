@@ -198,6 +198,30 @@ class StreetPlace:
                   if t.name.strip() in labels.WEEKEND_PLACES]
         return len(places) < 2
 
+    # 买完扭蛋后的「属性提升」过场页排除项：带这些词的都不是这个过场
+    # （休息室/训练日有建筑卡，科目页有失败率/决定，训练日有出行/休息，
+    # 商店/科目等内页有「下一步/请选择」）。
+    GACHA_RESULT_EXCLUDE = ("球场", "餐车", "营舍", "失败率", "决定",
+                            "出行", "休息", "下一步", "请选择")
+
+    def gacha_result_page(self, texts):
+        """买完扭蛋后的「属性提升」过场页？返回 True/False。
+
+        2026-12-30 实跑（16:07、16:20 两次）：买完扭蛋先出「购买了扭蛋：…」
+        提示页（2~3 秒），再切到这一页（整页只有顶栏 + 六维面板 + Q 版小人），
+        约 2 秒自动播完。这一页 OCR 全是面板数字，`flow._unknown_anchor`
+        返回 None；前一页文字含「购买」被按钮词排除，也是 None → 两页共用空
+        key 连续累加到 10 拍 → 冬季未知拦截挂起。`handle_street` 认领它只等
+        不点，不让它掉进未知兜底。
+        """
+        if self.match_text(texts, labels.STREET_TITLE) is not None:
+            return False
+        stats = [s for s in labels.TRAINING_SUBJECTS
+                 if self.match_text(texts, s) is not None]
+        if len(stats) < 4:
+            return False
+        return self.match_text(texts, self.GACHA_RESULT_EXCLUDE) is None
+
     def street_enabled(self):
         """配置开关「允许进步行街」开了吗？"""
         return bool(self.config.get("允许进步行街"))

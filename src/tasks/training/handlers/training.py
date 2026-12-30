@@ -290,6 +290,20 @@ class TrainingHandlers:
         self.log_info("度假：点主按钮")
         return True
 
+    def _close_training_plan(self, texts):
+        """关掉日历页：OCR 读到顶部 X 就点它，没读到就点右上角 X 固定坐标。
+
+        2026-12-30 16:48 实跑（`logs/1230-164801_接手/debug/1230-164831_noresp3s`）：
+        这页 OCR 读不出 X，`exit_page` 的 (0.945w, 0.040h) 落在日历弹窗外/顶栏空白上，
+        连点 20 多次关不掉 → 接管 3 次后停任务。日历的 X 在画面右上角 (0.898w, 0.128h)。
+        """
+        box = self.find_exit_control(texts)
+        if box is not None:
+            self.click_box(box, after_sleep=0.8)
+        else:
+            self.click(int(self.width * 0.898), int(self.height * 0.128),
+                       after_sleep=0.8)
+
     def handle_training_plan(self, texts):
         """训练计划（日历）页：读左上角「XX 的训练计划」，定流派，然后关掉日历。
 
@@ -313,7 +327,7 @@ class TrainingHandlers:
                 name = self.read_plan_captain(texts)
                 if name and self.style_for_name(name):
                     self._style_name = name
-            self.exit_page(after_sleep=0.8)
+            self._close_training_plan(texts)
             self.log_debug(f"日历：流派已定（{self.style}）→ 直接关掉")
             return True
         name = self.read_plan_captain(texts)
@@ -328,7 +342,7 @@ class TrainingHandlers:
             self.log_warning(f"训练计划：队长「{name}」不在角色表里 → 先按「{self.style}」跑")
         else:
             self.log_warning("训练计划：没读出队长名字 → 关掉日历，下一拍再试")
-        self.exit_page(after_sleep=0.8)
+        self._close_training_plan(texts)
         return True
 
     def handle_training_day(self, texts):
