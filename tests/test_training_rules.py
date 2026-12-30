@@ -8575,6 +8575,44 @@ class StylePlanRules(unittest.TestCase):
         self.assertIn("最优科目", task._force_reason)
         self.assertIn("超过上限 50%", task._force_reason)
 
+    def test_unreadable_top_fail_falls_back_to_next_subject(self):
+        """2026-12-30 用户口径：第一名失败率读不到（?%）→ 用次优可读且不超限的科目兜底。"""
+        task = self._subject_page_task({"投射": 0, "意识": None})
+        task.find_teammate_icons = lambda *a, **k: [(1820, 300), (1820, 420)]
+        self.assertTrue(task.handle_subject_select(task._texts))
+        self.assertFalse(task._force_rest)
+        self.assertTrue(any("最优科目「意识」失败率 ?%（读不到）→ 用「投射」"
+                            in m for m in task.logs), task.logs)
+        self.assertTrue(any("训练「投射」（失败率 0%）" in m for m in task.logs),
+                        task.logs)
+        self.assertEqual(task.actions[-1], ("button", "decide"))
+
+    def test_unreadable_top_fail_skips_over_limit_and_falls_back_further(self):
+        """第一名读不到、第二名超限 → 依次往下找第三名可读且不超限的兜底。"""
+        texts = [box(1150, 150, "失败率0%", 220, 40),
+                 box(1700, 300, "决定", 120, 50),
+                 box(1700, 300, "投射", 120, 40),
+                 box(1700, 420, "意识", 120, 40),
+                 box(1700, 540, "弹跳", 120, 40)]
+        task = self._subject_page_task({"投射": 0, "意识": 0})
+        task._texts = texts
+        task.find_teammate_icons = lambda *a, **k: [
+            (1820, 300), (1820, 420), (1820, 540)]
+        base = {"names": [], "mates": 0, "manager": 0, "equip": 0, "full": 0,
+                "gold": 0, "crit": False, "color": 0, "manager_crit": 0}
+        mates = {"意识": 3, "弹跳": 2, "投射": 1}
+        task.analyze_preview = lambda t, subject=None: dict(
+            base, mates=mates.get(subject, 0))
+        task.probe_subject = lambda name: dict(
+            base, mates=mates.get(name, 0), after=50,
+            fail={"意识": None, "弹跳": 60, "投射": 0}[name])
+        self.assertTrue(task.handle_subject_select(task._texts))
+        self.assertFalse(task._force_rest)
+        self.assertTrue(any("最优科目「意识」失败率 ?%（读不到）→ 用「投射」"
+                            in m for m in task.logs), task.logs)
+        self.assertTrue(any("训练「投射」（失败率 0%）" in m for m in task.logs),
+                        task.logs)
+
     def test_stamina_gate_day_rests_when_best_cannot_keep_stamina(self):
         """第4周周三：最优科目训练后精力 < 50 → 休息，不换第二名（2026-11-17）。"""
         task = self._subject_page_task({"投射": 0, "意识": 0})

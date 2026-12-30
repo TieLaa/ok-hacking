@@ -899,7 +899,19 @@ class TrainingHandlers:
         # 不再为了「不浪费一天」退而求其次去练低分科目。
         # 2026-11-18：去掉「失败率超限改休息」开关 —— 超限一律休息，不再暴露硬练选项。
         # 2026-12-24：雪原仍按上限严格执行（不再因训练后精力高而放行）。
+        # 2026-12-30 用户口径：第一名失败率**读不到（?%）**时按打分依次往下找第一个
+        # 可读且 ≤ 上限的科目兜底（明确超限有数字仍休息，不凑数）。
         top_fail = (results.get(name) or {}).get("fail")
+        if top_fail is None:
+            backup = next((n for n in sorted(ranked, key=ranked.get, reverse=True)
+                           if n != name
+                           and (results.get(n) or {}).get("fail") is not None
+                           and results[n]["fail"] <= fail_limit), None)
+            if backup is not None:
+                self.log_info(
+                    f"最优科目「{name}」失败率 ?%（读不到）→ 用「{backup}」"
+                    f"（失败率 {results[backup]['fail']}%）兜底")
+                name, top_fail = backup, results[backup]["fail"]
         if top_fail is None or top_fail > fail_limit:
             rates = "、".join(f"{n} {v if v is not None else '?'}%"
                               for n, v in fails.items())
