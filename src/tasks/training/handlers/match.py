@@ -14,6 +14,7 @@ import numpy as np
 from ok.feature.Box import Box
 
 from src.tasks.training import page_signatures, pages, results
+from src.tasks.training.constants import STAMINA_RECOVER_GAP_MIN
 from src.tasks.ui import Defs
 from src.tasks.ui import labels
 
@@ -1031,6 +1032,35 @@ class MatchHandlers:
             return 0
         return gain if room is None else min(gain, room)
 
+    # 2026-12-31 用户口径：器材事件（旧：精力恢复/资金援助）与冬季提灯事件
+    # （恢复精力/获得零用钱）统一按精力缺口选：缺口 ≥ 60 选精力，否则选零用钱；
+    # 属性选项暂不选；精力读不到时兜底选零用钱。
+    STAMINA_PICK_WORDS = ("恢复精力", "精力恢复", "回复精力")
+    MONEY_PICK_WORDS = ("获得零用钱", "资金援助", "零用钱")
+
+    def _pick_stamina_or_money(self, names, texts):
+        """在选项名里按精力缺口挑「精力」或「零用钱」；无这两类返回 (None, "")。"""
+        stamina_idx = next((i for i, n in enumerate(names)
+                            if any(w in n for w in self.STAMINA_PICK_WORDS)), None)
+        money_idx = next((i for i, n in enumerate(names)
+                          if any(w in n for w in self.MONEY_PICK_WORDS)), None)
+        if stamina_idx is None and money_idx is None:
+            return None, ""
+        bar = self.top_bar(texts) or {}
+        cur, mx = bar.get("stamina"), bar.get("stamina_max")
+        gap = int(mx) - int(cur) if (cur is not None and mx is not None and mx > 0) else None
+        if gap is not None and gap >= STAMINA_RECOVER_GAP_MIN:
+            if stamina_idx is not None:
+                return stamina_idx, f"精力缺口 {gap} ≥ {STAMINA_RECOVER_GAP_MIN} → 精力"
+            return money_idx, (f"精力缺口 {gap} ≥ {STAMINA_RECOVER_GAP_MIN}，"
+                               f"无精力选项 → 零用钱")
+        if money_idx is not None:
+            if gap is None:
+                return money_idx, "精力缺口读不到 → 零用钱"
+            return money_idx, f"精力缺口 {gap} < {STAMINA_RECOVER_GAP_MIN} → 零用钱"
+        return stamina_idx, (f"精力缺口 {gap if gap is not None else '?'} < "
+                             f"{STAMINA_RECOVER_GAP_MIN}，无零用钱选项 → 精力")
+
     @staticmethod
     def _pick_choice(infos, kind):
         """按用户规则挑选项，返回 (选中项, 理由)。
@@ -1269,25 +1299,17 @@ class MatchHandlers:
             return True
 
         # 竖向 2/3 选 1 的「水平圆角长条」：认形只看图像（choice_bars），
-        # 文字只用来挑哪条（属性上限/精力恢复/资金援助按既有口径，其余默认最上面）。
+        # 文字只用来挑哪条（精力缺口 ≥60 选精力，否则/读不到选零用钱；属性暂不选）。
         # 2026-12-19 礼物三选一「数位板和手绘笔 / 8090显卡 / 冬季大促」就是这里
         # 以前被数字过滤+间距阈值漏掉、连点灰「跳过」停任务的。
         bars = self.choice_bar_options(texts)
         if len(bars) >= 2:
-            limit_opt = next((o for o in bars if "属性上限" in o["name"]), None)
-            stamina_opt = next((o for o in bars if "精力恢复" in o["name"]), None)
-            money_opt = next((o for o in bars if "资金援助" in o["name"]), None)
-            if limit_opt is not None and (stamina_opt is not None or money_opt is not None):
-                pick, why = limit_opt, "属性上限优先"
-            elif stamina_opt is not None and money_opt is not None:
-                bar = self.top_bar(texts) or {}
-                cur, mx = bar.get("stamina"), bar.get("stamina_max")
-                low = bool(cur is not None and mx and cur / float(mx) < 0.5)
-                pick = stamina_opt if low else money_opt
-                why = "精力不足一半 → 回精力" if low else "精力够用 → 资金援助"
+            idx, why = self._pick_stamina_or_money([o["name"] for o in bars], texts)
+            if idx is not None:
+                pick = bars[idx]
             else:
                 non_stamina = [o for o in bars
-                               if "精力恢复" not in o["name"] and "回复精力" not in o["name"]]
+                               if not any(w in o["name"] for w in self.STAMINA_PICK_WORDS)]
                 pick = (non_stamina or bars)[0]       # choice_bars 已按 y 从上到下
                 why = ""
             self.log_info("事件选项（长条）：" + "、".join(o["name"] for o in bars)
@@ -1339,14 +1361,8 @@ class MatchHandlers:
                       and all(self._has_white_band(t) for t in group))
         if group and len(group) >= 2 and (has_skip or len(group) >= 3
                                           or short_pair or plate_pair):
-            # 2026-11-17 用户口径：纯回精力的选项先排掉（实拍器材事件
-            # 「精力恢复 / 属性上限 / 资金援助」，满精力还选了恢复），
-            # 剩下的仍按原来的「选第一个」。
-            # 2026-11-20 例外：「精力恢复 / 资金援助」这个二选一**不归通用规则管**，
-            # 看精力比例 —— 低于一半选精力恢复，否则选资金援助。
-            stamina_opt = next((t for t in group if "精力恢复" in t.name), None)
-            money_opt = next((t for t in group if "资金援助" in t.name), None)
-            limit_opt = next((t for t in group if "属性上限" in t.name), None)
+            # 2026-12-31 用户口径：精力恢复/零用钱类选项按精力缺口选——
+            # 缺口 ≥ 60 选精力，否则（含读不到）选零用钱；属性选项暂不选。
             names = [t.name.strip() for t in group]
             weekend_hub = (any("出行" in n for n in names)
                            and any("训练" in n for n in names)
@@ -1357,26 +1373,19 @@ class MatchHandlers:
                 self._force_rest = False
                 pick = next(t for t in group if "出行" in t.name)
                 why = "训练退出来 → 出行（周末没有休息）"
-            elif limit_opt is not None and (stamina_opt is not None or money_opt is not None):
-                # 2026-11-20 用户口径：这一组里有「属性上限」就先选上限，
-                # 不看精力（器材事件三选一：精力恢复 / 属性上限 / 资金援助）。
-                pick = limit_opt
-                why = "属性上限优先"
-            elif stamina_opt is not None and money_opt is not None:
-                bar = self.top_bar(texts) or {}
-                cur, mx = bar.get("stamina"), bar.get("stamina_max")
-                low = bool(cur is not None and mx and cur / float(mx) < 0.5)
-                pick = stamina_opt if low else money_opt
-                why = "精力不足一半 → 回精力" if low else "精力够用 → 资金援助"
             else:
-                non_stamina = [t for t in group
-                               if "精力恢复" not in t.name and "回复精力" not in t.name]
-                pick = min(non_stamina or group, key=lambda t: t.y)
-                why = ""
+                idx, why = self._pick_stamina_or_money(names, texts)
+                if idx is not None:
+                    pick = group[idx]
+                else:
+                    non_stamina = [t for t in group
+                                   if not any(w in t.name for w in self.STAMINA_PICK_WORDS)]
+                    pick = min(non_stamina or group, key=lambda t: t.y)
+                    why = ""
             if os.environ.get("OK_DUMP_CHOICES"):
                 self.dump_debug_once(texts, "choice_vertical")
             self.log_info("事件选项（竖向）：" + "、".join(t.name.strip() for t in group)
-                          + f" → 选第一个「{pick.name.strip()}」"
+                          + f" → 选「{pick.name.strip()}」"
                           + (f"（{why}）" if why else ""))
             self.click_box(pick, after_sleep=0.45)
             return True

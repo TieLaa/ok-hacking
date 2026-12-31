@@ -3798,6 +3798,56 @@ class ChoiceBarForm(unittest.TestCase):
         self.assertTrue(task.handle_event_choice(texts))
         self.assertEqual(task.actions[-1][1], "答应她们")
 
+    def test_torch_event_three_choice_uses_stamina_gap(self):
+        """2026-12-31：冬季提灯事件（薪火之灯）三选一按精力缺口选，属性暂不选。"""
+        if cv2 is None:
+            self.skipTest("没有 cv2")
+        bars = self.GIFT_BARS
+        def t(cx, cy, name, wr):
+            hh = int(self.H * 0.045)
+            ww = int(self.W * wr)
+            return box(int(self.W * cx - ww / 2), int(self.H * cy - hh / 2),
+                       name, ww, hh)
+        for stamina, stamina_max, want in ((18, 130, "恢复精力"),
+                                           (105, 130, "获得零用钱"),
+                                           (70, 130, "恢复精力")):
+            texts = [
+                box(int(self.W * 0.24), int(self.H * 0.04), f"{stamina}/{stamina_max}", 220, 52),
+                box(int(self.W * 0.06), int(self.H * 0.16), "器材事件", 115, 34),
+                box(int(self.W * 0.06), int(self.H * 0.21), "薪火之灯-70熟练度", 231, 36),
+                t(0.50, 0.34, "随机属性上限+100", 0.20),
+                t(0.50, 0.47, "恢复精力", 0.12),
+                t(0.50, 0.60, "获得零用钱", 0.15),
+                box(int(self.W * 0.88), int(self.H * 0.12), "跳过", 90, 40),
+            ]
+            task = FakeTask(texts)
+            self._fill_frame(task, bars)
+            task.top_bar = lambda texts=None, s=stamina, m=stamina_max: {
+                "stamina": s, "stamina_max": m}
+            self.assertTrue(task.handle_event_choice(texts))
+            self.assertEqual(task.actions[-1][1], want)
+
+    def test_torch_event_unreadable_stamina_falls_back_to_money(self):
+        """提灯事件精力读不到 → 兜底获得零用钱。"""
+        if cv2 is None:
+            self.skipTest("没有 cv2")
+        def t(cx, cy, name, wr):
+            hh = int(self.H * 0.045)
+            ww = int(self.W * wr)
+            return box(int(self.W * cx - ww / 2), int(self.H * cy - hh / 2),
+                       name, ww, hh)
+        texts = [
+            t(0.50, 0.34, "获得属性", 0.14),
+            t(0.50, 0.47, "恢复精力", 0.12),
+            t(0.50, 0.60, "获得零用钱", 0.15),
+            box(int(self.W * 0.88), int(self.H * 0.12), "跳过", 90, 40),
+        ]
+        task = FakeTask(texts)
+        self._fill_frame(task, self.GIFT_BARS)
+        task.top_bar = lambda texts=None: {}
+        self.assertTrue(task.handle_event_choice(texts))
+        self.assertEqual(task.actions[-1][1], "获得零用钱")
+
     def test_report_page_bars_rejected(self):
         texts = [
             box(500, 180, "成功！", 200, 50),
@@ -13073,8 +13123,8 @@ class TalentStockEvent(unittest.TestCase):
         self.assertEqual(task.actions[-1][1], "出行")
         self.assertFalse(task._force_rest)
 
-    def test_three_choice_prefers_attribute_cap(self):
-        """2026-11-20：精力恢复 / 属性上限 / 资金援助 → 先选属性上限。"""
+    def test_three_choice_ignores_attribute_cap_picks_recovery(self):
+        """2026-12-31：精力恢复 / 属性上限 / 资金援助 → 不选属性，缺口 ≥60 选精力恢复。"""
         texts = [box(69, 165, "器材事件", 115, 34),
                  box(70, 206, "器材加成-70熟练度", 231, 36),
                  box(686, 300, "精力恢复", 176, 54),
@@ -13083,7 +13133,41 @@ class TalentStockEvent(unittest.TestCase):
         task = FakeTask(texts)
         task.top_bar = lambda texts=None: {"stamina": 10, "stamina_max": 130}
         self.assertTrue(task.handle_event_choice(texts))
-        self.assertEqual(task.actions[-1][1], "获得属性上限")
+        self.assertEqual(task.actions[-1][1], "精力恢复")
+
+    def test_three_choice_picks_money_when_gap_under_60(self):
+        """同上三选一：缺口 <60 选资金援助，仍不选属性上限。"""
+        texts = [box(69, 165, "器材事件", 115, 34),
+                 box(70, 206, "器材加成-70熟练度", 231, 36),
+                 box(686, 300, "精力恢复", 176, 54),
+                 box(686, 410, "获得属性上限", 196, 54),
+                 box(684, 520, "资金援助", 179, 56)]
+        task = FakeTask(texts)
+        task.top_bar = lambda texts=None: {"stamina": 100, "stamina_max": 130}
+        self.assertTrue(task.handle_event_choice(texts))
+        self.assertEqual(task.actions[-1][1], "资金援助")
+
+    def test_stamina_gap_exactly_60_picks_recovery(self):
+        """缺口正好 60 归精力档（≥60 选精力）。"""
+        texts = [box(69, 165, "器材事件", 115, 34),
+                 box(70, 206, "器材加成-70熟练度", 231, 36),
+                 box(686, 322, "精力恢复", 176, 54),
+                 box(684, 434, "资金援助", 179, 56)]
+        task = FakeTask(texts)
+        task.top_bar = lambda texts=None: {"stamina": 70, "stamina_max": 130}
+        self.assertTrue(task.handle_event_choice(texts))
+        self.assertEqual(task.actions[-1][1], "精力恢复")
+
+    def test_stamina_unreadable_falls_back_to_money(self):
+        """精力读不到 → 兜底选零用钱（资金援助）。"""
+        texts = [box(69, 165, "器材事件", 115, 34),
+                 box(70, 206, "器材加成-70熟练度", 231, 36),
+                 box(686, 322, "精力恢复", 176, 54),
+                 box(684, 434, "资金援助", 179, 56)]
+        task = FakeTask(texts)
+        task.top_bar = lambda texts=None: {}
+        self.assertTrue(task.handle_event_choice(texts))
+        self.assertEqual(task.actions[-1][1], "资金援助")
 
     def test_enough_stamina_picks_money(self):
         """2026-11-20：精力够一半 → 仍然选资金援助。"""
