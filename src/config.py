@@ -39,7 +39,7 @@ try:
 except ImportError:
     pass
 
-# ok-script 3.0.34（2026-12-27 核对上游 master 就是该 tag）未修：DeviceManager 只要有
+# ok-script 3.0.37（2026-12-31 核对）仍未修：DeviceManager 只要有
 # windows 段就把默认 capture 定成 'windows'，而 do_start 的非 windows 设备分支仍按
 # capture == 'windows' 走窗口抓帧（WGC）。用 MuMu/ADB 模拟器的新装用户因此去抓模拟器窗口，
 # 窗口没有新帧时启动报 `Capture failed`（2026-12-26 用户实报）。
@@ -81,13 +81,12 @@ def _do_start_with_capture_fix(self, *args, **kwargs):
 
 _DeviceManager.do_start = _do_start_with_capture_fix
 
-# ok-script 3.0.35（2026-12-28 核对上游 master）未修：DeviceManager.do_refresh 把「扫模拟器、
-# 扫手机、扫 PC 窗口、扫浏览器」四步塞进同一个 try，且 adb 排在 PC 窗口之前。adb 不可用时
-# （连不上的 127.0.0.1:5037 会被本机过滤层静默丢弃 SYN，adb start-server 卡到超时，抛的是
-# subprocess.TimeoutExpired 而不是 AdbError）refresh_phones 直接把异常抛出来，后面的
-# update_pc_device 永远跑不到 —— 游戏窗口开着，设备下拉框却是空的，点开始报「未选择游戏窗口」
-# （2026-12-28 用户实报）。这里把不吃 adb 的窗口/浏览器提前先收尾一次，adb 失败后本次运行
-# 熔断；保存的首选是模拟器/手机时仍先扫 adb，避免首选被 PC 窗口占位符顶掉。上游修了以后可删。
+# ok-script 3.0.37 已修 #174（ADB 扫描失败不再挡住 PC/浏览器设备发现），但上游仍是
+# adb 先扫、PC/浏览器后扫且无失败熔断：adb 不可用时（连不上的 127.0.0.1:5037 会被本机
+# 过滤层静默丢弃 SYN，adb start-server 卡到超时，抛的是 subprocess.TimeoutExpired
+# 而不是 AdbError）每次刷新仍要先卡 20s 才轮到 update_pc_device。这里保留本地更快的
+# 收尾：把不吃 adb 的窗口/浏览器提前先收尾一次，adb 失败后本次运行熔断；保存的首选是
+# 模拟器/手机时仍先扫 adb，避免首选被 PC 窗口占位符顶掉。上游继续改进后再删。
 from ok.core.events import communicate as _communicate  # noqa: E402
 
 _adb_scan_failed = False
@@ -164,7 +163,7 @@ def _do_refresh_with_fast_pc(self, current=False):
 
 _DeviceManager.do_refresh = _do_refresh_with_fast_pc
 
-# ok-script 3.0.35 的 DeviceManager.do_screencap 只走 shell:（v1）一条通道，stdout/stderr
+# ok-script 3.0.37 的 DeviceManager.do_screencap 仍只走 shell:（v1）一条通道，stdout/stderr
 # 混在一起且受设备端 PTY 换行影响；解码失败只打一行 "Screencap image decode error" 就把
 # 字节丢了。2026-12-30 用户实报 MuMu 15（nx_device）：adb_imei 取得出、910 次 screencap
 # 全解码失败，启动循环一直报「MuMu安卓设备未连接」。这里在 v1 失败后依次用 shell,v2
@@ -240,7 +239,7 @@ def _do_screencap_with_fallback(self, device):
 
 _DeviceManager.do_screencap = _do_screencap_with_fallback
 
-# ok-script 3.0.35 的 MuMuPlayer12_id 只认实例名 `MuMuPlayer-12.0-N`（含 Global / 方舟特供），
+# ok-script 3.0.37 的 MuMuPlayer12_id 仍只认实例名 `MuMuPlayer-12.0-N`（含 Global / 方舟特供），
 # MuMu 15（nx_device，实例名 MuMuPlayer-15.0-0）返回 None → get_emulator_exe 拼 `-v None`，
 # 且在打包版无控制台时 print 抛 OSError [Errno 22]（2026-12-30 用户实报，日志
 # `Cannot get MuMu instance index from name MuMuPlayer-15.0-0`）。这里放宽版本号段。

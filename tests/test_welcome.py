@@ -13,7 +13,7 @@ from src.ui import welcome  # noqa: E402
 class WelcomeTest(unittest.TestCase):
     def test_text_covers_first_run_pitfalls(self):
         text = welcome.welcome_message()
-        for word in ("ADB", "Ipc", "Unity", "独占前台", "最小化", "流派", "队长",
+        for word in ("ADB", "IPC", "Unity", "独占前台", "最小化", "流派", "队长",
                      "懒鬼模式", "训练剧本", "连续刷至", "自动重开",
                      "全国大赛", "满星通关", "Tasks", "Log"):
             self.assertIn(word, text)
