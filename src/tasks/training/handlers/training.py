@@ -297,14 +297,15 @@ class TrainingHandlers:
         这页 OCR 读不出 X，`exit_page` 的 (0.945w, 0.040h) 落在日历弹窗外/顶栏空白上，
         连点 20 多次关不掉 → 接管 3 次后停任务。
 
-        2026-12-30 主人实拍 1600x900 像素级测量：X 的包围盒 x 1422~1443 / y 153~181，
-        中心 (1432, 166) = (0.895w, 0.185h)。0.945w = 1512，偏右 80px 落在空白上。
+        2026-12-31 实拍 1600x900（`logs/1231-165231_接手/events/1231-165234_handle_training_plan.jpg`）：
+        X 包围盒 (1427,104)-(1460,131)，中心 (1443.5, 117.5)，取整 (1444, 118)
+        = (0.9025w, 0.1312h)；旧值 (0.895w, 0.185h) 偏低 48px 落在标题栏下方空白上。
         """
         box = self.find_exit_control(texts)
         if box is not None:
             self.click_box(box, after_sleep=0.8)
         else:
-            self.click(int(self.width * 0.895), int(self.height * 0.185),
+            self.click(int(self.width * 0.9025), int(self.height * 0.1312),
                        after_sleep=0.8)
 
     def handle_training_plan(self, texts):
