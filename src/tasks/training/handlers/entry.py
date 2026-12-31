@@ -326,9 +326,13 @@ class EntryHandlers:
                 self._style_name = current
             elif winter_review.guard_active(self):
                 # 2026-12-24：角色表/流派查不到的新角色 → 记入冬季清单，开发版等待推理
+                # 2026-12-31：安装版**暂停**等适配 → 本拍同样不推进（别点「下一步」），
+                # 下一拍顶部 `wait_while_paused()` 挂住。
                 if winter_review.guard_unknown(
                         self, "character", current, texts,
                         detail="选队长页读到名字但角色表/流派认不出"):
+                    return True
+                if getattr(self, "paused", False):
                     return True
             self.log_info(f"选队长：沿用「{current}」→ 下一步")
         else:

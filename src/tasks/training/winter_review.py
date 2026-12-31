@@ -206,21 +206,21 @@ def notify_install_unknown(task, kind, name):
 
 
 def _pause(task):
-    """把任务挂起（安装版等适配用）。没这个能力就只记日志。"""
-    for name in ("pause", "set_paused"):
-        fn = getattr(task, name, None)
-        if callable(fn):
-            try:
-                fn(True)
-                return True
-            except Exception as e:                   # noqa: BLE001
-                _log(task, "log_debug", f"暂停失败：{type(e).__name__}: {e}")
-                return False
-    # 没有 pause 能力 → 退化成「停手等一拍拍」
+    """把任务挂起（安装版等适配用）。没这个能力就只记日志并返回 False。
+
+    真实 `BaseTask.pause(self)` 是**无参**的（ok/task/task.py:1261），`paused`
+    是只读 property（不能 `task.paused = True`）。2026-12-31 纠正：原来写
+    `fn(True)` → TypeError 被吞、兜底赋值也失败，结果「安装版已暂停」其实没停。
+    """
+    fn = getattr(task, "pause", None)
+    if not callable(fn):
+        _log(task, "log_debug", "暂停失败：任务没有 pause() 方法")
+        return False
     try:
-        task.paused = True
+        fn()
         return True
-    except Exception:                                # noqa: BLE001
+    except Exception as e:                           # noqa: BLE001
+        _log(task, "log_debug", f"暂停失败：{type(e).__name__}: {e}")
         return False
 
 

@@ -4024,6 +4024,28 @@ class CaptainFilterFlow(unittest.TestCase):
         self.assertIn("闪堂电", task._style_name)
         self.assertTrue(task.config["刷到目标分"])
 
+    def test_unknown_captain_paused_does_not_click_next(self):
+        """2026-12-31：安装版遇到未知角色会暂停 → 暂停后本拍不点「下一步」。
+
+        `guard_unknown` 在安装版返回 False（≠ 开发版的「等待推理」），
+        只看返回值会漏掉 → 要再看 `paused`。
+        """
+        from unittest import mock
+        from src.tasks.training import winter_review
+        texts = [
+            box(200, 100, "训练核心", 300, 50),
+            box(1500, 800, "下一步", 100, 40),
+            box(820, 730, "SSR 查无此人", 300, 50),
+        ]
+        task = FakeTask(texts, config={"指定队长": ""})
+        task._winter_guard = True
+        task._paused = True
+        with mock.patch.object(winter_review, "guard_unknown", return_value=False) \
+                as guarded:
+            self.assertTrue(task.handle_captain(texts))
+        guarded.assert_called_once()
+        self.assertNotIn("click_and_expect", [a[0] for a in task.actions])
+
     def test_no_captain_empty_picks_first_card_then_next(self):
         """没有指定队长、底部也没有名字 → 点第一张卡兜底，再点下一步。"""
         texts = [
@@ -5293,6 +5315,38 @@ class ConfigSpecRules(unittest.TestCase):
 
         self.assertEqual(saved["比赛日处理"],
                          "自动（先跳过，跳不了就进比赛加速）")
+
+    def test_legacy_clear_threshold_migrates_30_to_40(self):
+        """2026-12-31：清空卡精力门槛 30 → 40，老存档里的旧默认 30 自动升。
+
+        只有改 config_spec 默认值对老存档不生效（ok Config.verify_config 保留
+        已保存的值），所以走 LEGACY_VALUES 迁移；用户自己调过的值不动。
+        """
+        import json
+        import os
+        import tempfile
+        from src.tasks.training import config_spec
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "TrainingTask.json")
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump({"扭蛋清空精力阈值": 30}, f, ensure_ascii=False)
+            self.assertTrue(config_spec.migrate_saved_config("TrainingTask", folder))
+            with open(path, encoding="utf-8") as f:
+                saved = json.load(f)
+            # 再跑一次不该有任何改动（幂等）
+            self.assertFalse(config_spec.migrate_saved_config("TrainingTask", folder))
+        self.assertEqual(saved["扭蛋清空精力阈值"], 40)
+
+        # 用户自己改过的值（12）不迁
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "TrainingTask.json")
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump({"扭蛋清空精力阈值": 12}, f, ensure_ascii=False)
+            self.assertFalse(config_spec.migrate_saved_config("TrainingTask", folder))
+            with open(path, encoding="utf-8") as f:
+                saved = json.load(f)
+        self.assertEqual(saved["扭蛋清空精力阈值"], 12)
 
     def test_legacy_picnic_threshold_is_dropped(self):
         """2026-11-11 起「野餐阈值」是缺口（旧口径是绝对精力），旧值没有对应值，只删旧键。"""

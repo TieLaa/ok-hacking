@@ -554,12 +554,14 @@ class TrainingFlowMixin:
                 self._unknown_count = 0
             self._unknown_count = getattr(self, "_unknown_count", 0) + 1
             if self._unknown_count >= self.UNKNOWN_STOP_TICKS:
-                # 冬季赛季：认不出的页面先记证据；开发版原地等推理，安装版提示后停止
+                # 冬季赛季：认不出的页面先记证据；开发版原地等推理，
+                # 安装版**暂停**等手动推进（2026-12-31 口径：两版都停）——
+                # 暂停时本拍不推进，下一拍顶部 `wait_while_paused()` 挂住。
                 if winter_review.guard_active(self):
                     waited = winter_review.guard_unknown(
                         self, "page", key or "未知页面", texts,
                         detail="未知页面连续多拍无进展")
-                    if waited:
+                    if waited or getattr(self, "paused", False):
                         continue
                 else:
                     self.dump_unknown(texts, "unknown")

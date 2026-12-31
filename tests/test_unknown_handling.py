@@ -13,10 +13,16 @@ from unittest import mock
 
 
 class FakeTask:
+    """跟真实 `BaseTask` 对齐：`pause()` 是**无参**的，`paused` 是只读 property。
+
+    （2026-12-31：原来写 `pause(self, flag=True)`，签名和真实框架不一致，
+    把「`_pause` 调 `task.pause(True)` 抛 TypeError」这个 bug 掩盖了。）
+    """
+
     def __init__(self, mcp=False):
         self.logs = []
         self.notes = []
-        self.paused = False
+        self._paused = False
         self.pause_calls = []
         self._winter_wait = None
         self.mcp_driven = mcp
@@ -33,9 +39,13 @@ class FakeTask:
     def ui_note(self, event, detail, result=""):
         self.notes.append((event, detail, result))
 
-    def pause(self, flag=True):
-        self.pause_calls.append(flag)
-        self.paused = flag
+    def pause(self):
+        self.pause_calls.append(())
+        self._paused = True
+
+    @property
+    def paused(self):
+        return self._paused
 
 
 class UnknownHandlingByBuild(unittest.TestCase):
@@ -59,7 +69,7 @@ class UnknownHandlingByBuild(unittest.TestCase):
             self._guard(task)
             notified.assert_called_once()
             self.assertTrue(task.paused, "安装版必须暂停")
-            self.assertEqual(task.pause_calls, [True])
+            self.assertEqual(task.pause_calls, [()])
 
     def test_dev_waits_for_reasoning_without_pausing(self):
         """开发版：挂起等推理（清单补上后自动继续），不暂停。"""
@@ -142,6 +152,29 @@ class GachaPageEvidenceTest(unittest.TestCase):
         from src.tasks.training.flow import TrainingFlowMixin
         self.assertIn("_gacha_page_dumped",
                       inspect.getsource(TrainingFlowMixin.reset_run_state))
+
+
+class PausedGuardsTest(unittest.TestCase):
+    """2026-12-31：暂停后不再继续动作（flow 未知页面 / entry 未知角色）。"""
+
+    def test_pause_helper_uses_no_arg_framework_signature(self):
+        """真实 `BaseTask.pause(self)` 无参、`paused` 只读 → 调无参 `pause()`。"""
+        from src.tasks.training import winter_review
+        task = FakeTask()
+        self.assertTrue(winter_review._pause(task))
+        self.assertTrue(task.paused)
+        self.assertEqual(task.pause_calls, [()])
+
+    def test_flow_unknown_page_checks_paused(self):
+        """flow 未知页面分支：安装版暂停（guard_unknown 返回 False）也不能往下走。"""
+        from src.tasks.training.flow import TrainingFlowMixin
+        src = inspect.getsource(TrainingFlowMixin._run_one_round)
+        self.assertIn('getattr(self, "paused", False)', src)
+
+    def test_entry_unknown_captain_checks_paused(self):
+        from src.tasks.training.handlers.entry import EntryHandlers
+        src = inspect.getsource(EntryHandlers.handle_captain)
+        self.assertIn('getattr(self, "paused", False)', src)
 
 
 if __name__ == "__main__":
