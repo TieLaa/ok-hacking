@@ -54,7 +54,7 @@ class GuideOverlayTest(unittest.TestCase):
         self.assertTrue(overlay.isVisible())
         self.assertEqual(overlay.stage(), "team")
         self.assertEqual(overlay.caption_label.text(),
-                         "在「选择队友」页配好队伍后点「开始」")
+                         "在能点开「日历」的位置，或者配置好「队友/笔记/器材」后回到「休息室」页面，然后点「开始」进行识别")
         self.assertTrue(overlay.start_button.isVisible())
         self.assertTrue(overlay.cancel_button.isVisible())
         self.assertFalse(overlay.image_label.pixmap().isNull())
