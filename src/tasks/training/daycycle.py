@@ -423,6 +423,7 @@ class DayCycleMixin:
         name = self.read_team_captain(texts)
         if not name:
             msg = "「选择队友」页没读到带「指导」徽章的队长，请配好队伍后再开始"
+            self._abort_reason = msg
             self.log_error(msg, notify=True)
             self.alert("认不出队长", msg)
             return False
@@ -431,11 +432,13 @@ class DayCycleMixin:
             style = self.read_team_style(self._ocr_region() or [])
         if not style:
             msg = "没读到右上角「队伍能力」的流派，请确认停在「选择队友」页后再开始"
+            self._abort_reason = msg
             self.log_error(msg, notify=True)
             self.alert("认不出流派", msg)
             return False
         if not self.remember_captain(name, style=style):
             msg = f"队长「{name}」不在角色表，认不出流派"
+            self._abort_reason = msg
             self.log_error(msg, notify=True)
             self.alert("认不出队长", msg)
             return False
@@ -466,29 +469,33 @@ class DayCycleMixin:
         return True
 
     def captain_alert(self):
-        """识别不出队长：弹窗提醒，不许保底。"""
+        """识别不出队长：提醒用户并结束本次 run（不许保底继续用默认流派跑）。
+
+        `_abort_reason` 会让主循环下一拍退出；重新点【开始】是一次全新 run
+        （`reset_style` 清干净状态、重新识别），不会复用上次失败的 run。
+        """
+        self._abort_reason = "未能识别到队长（请回到带日历/选择队友页后重新开始）"
         self.log_error("未能识别到队长", notify=True)
         self.alert(self.CAPTAIN_ALERT_TITLE, "未能识别到队长")
         return False
 
     def _looks_like_calendar_host(self, texts):
-        """这一页能不能点左上角日历（训练日 / 校门口）？
+        """这一页能不能点左上角日历：只认页面身份（训练日主页 / 出行首页）。
 
-        要有顶栏日期（第N周 + 星期X）；地点内页/周末地图（有地点名）不算；
-        日历页本身也不算（再点就关了）。
+        不拿「顶栏有日期」当判据 —— 结算/过场/地点内页也有顶栏日期，但左上角
+        不是日历（2026-12-31 实跑：结算页被误当带日历页，点空后报未能识别到队长）。
+        页面判据在 `training/pages.py`（唯一出处）。
         """
-        state = self.top_bar(texts)
-        if not state.get("week") or not state.get("day"):
-            return False
-        if any(t.name.strip() in labels.WEEKEND_PLACES for t in texts):
-            return False
-        if self.is_training_plan(texts):
-            return False
-        return True
+        from src.tasks.training import pages
+        return (pages.is_page(self, texts, "training_hub")
+                or pages.is_page(self, texts, "go_out"))
 
     def _resolve_style_step(self, texts):
         """中途接手的一步：返回带日期的页 → 点日历 → 读名字 → 写回下拉。
 
+        也在「选择队友」页直接读指导徽章：开局停在准备页后半段（选择笔记 /
+        选择器材）点开始时，点左上角《 回到选择队友页读徽章+队伍能力，
+        不把它当一局中途去点日历。
         返 True = 这一拍处理完了（主循环别进 handler）。
         """
         # 2026-12-30 实跑（17:00 从大厅点开始）：上一局刚回大厅（或用户在大厅点
@@ -505,16 +512,35 @@ class DayCycleMixin:
         if self.is_announcement(texts):
             return self.handle_announcement(texts)
         if state == "返回":
+            if self._start_at_team_page(texts):
+                self._style_pending = False
+                self._style_probe_state = None
+                self.resolve_style_from_team_page(texts)
+                return True
             if self._looks_like_calendar_host(texts):
                 self._style_probe_state = "点日历"
                 self.log_info("已回到带日历的页面 → 点左上角日历")
                 return True
+            from src.tasks.training import pages
+            page, _ = pages.classify_page(self, texts)
+            prep = self.match_text(texts, ("选择笔记", "选择器材"))
+            if page is None and prep is None:
+                # 未登记的过渡/结算/提示页（如奖励结算带「跳过」）：不是迷路页，
+                # 交回主循环按正常 handler 推进（点跳过/关闭等），别盲点返回/日历。
+                return False
             tries = getattr(self, "_style_return_tries", 0)
             if tries >= self.CAPTAIN_RETURN_MAX:
                 self._style_pending = False
-                return self.captain_alert()
+                self.captain_alert()
+                return True
             self._style_return_tries = tries + 1
-            self.click_back(after_sleep=0.6)
+            # 准备页（选择笔记 / 选择器材）的返回在左上角《，右上角没有箭头；
+            # 先点页面上的退出控件，没有才点右上角返回箭头。
+            exit_control = self.find_exit_control(texts)
+            if exit_control is not None:
+                self.click_box(exit_control, after_sleep=0.6)
+            else:
+                self.click_back(after_sleep=0.6)
             self.log_info(f"队长识别：点返回（第 {self._style_return_tries} 次）")
             return True
         if state == "点日历":
@@ -528,12 +554,14 @@ class DayCycleMixin:
                 self._style_probe_state = None
                 if self.resolve_style_by_calendar_name(name):
                     return True
-                return self.captain_alert()
+                self.captain_alert()
+                return True
             tries = getattr(self, "_style_calendar_tries", 0) + 1
             self._style_calendar_tries = tries
             if tries >= 3:
                 self._style_pending = False
-                return self.captain_alert()
+                self.captain_alert()
+                return True
             self.click_calendar(after_sleep=0.8)
             return True
         return False

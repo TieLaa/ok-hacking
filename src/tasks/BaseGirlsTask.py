@@ -58,19 +58,15 @@ class BaseGirlsTask(AttemptSupport, BaseTask):
     # ---------- MCP / 基线 ----------
 
     def alert(self, title, text):
-        """桌面弹窗：必须人工介入时用（例如指定队长不在池子里）。
+        """桌面提示：必须人工介入时用（2026-12-31 起非阻塞）。
 
-        `MessageBoxW` 是**模态阻塞**的 —— 用户不点掉，任务线程就停在这里。
-        这正是想要的效果：这种错误不许自己往下走。带上 MB_SYSTEMMODAL
-        让它盖在游戏窗口上面，否则会被全屏游戏挡住。
+        旧版用 MessageBoxW 模态弹窗，任务线程会卡在那里直到用户点掉；
+        识别失败时点【停止】再点【开始】，旧 run 还没退出就被重新 `enable`
+        复活，跳过了新一局的初始化（`_style_pending` 残留成 False）→ 不再识别队长。
+        真正提醒用户的文案由调用方前面的 `log_error(..., notify=True)` 发通知，
+        这里只记一条日志，不阻塞任务线程。
         """
-        try:
-            import ctypes
-            ctypes.windll.user32.MessageBoxW(
-                0, str(text), str(title),
-                0x00000040 | 0x00001000 | 0x00040000)   # 图标i / 系统模态 / 置顶
-        except Exception as e:                       # noqa: BLE001
-            self.log_warning(f"弹窗失败（{type(e).__name__}: {e}），只留日志")
+        self.log_warning(f"{title}：{text}")
 
 
     def is_lobby(self, texts=None):

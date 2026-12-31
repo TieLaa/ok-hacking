@@ -13781,6 +13781,16 @@ class MonitorButtonActions(unittest.TestCase):
         self.assertEqual(app.calls, [])
         self.assertEqual(executor.calls, [])
 
+    def test_guide_start_refused_while_previous_run_stopping(self):
+        """停止后旧 run 还在收尾时点【开始】：不调 start_controller，别让旧 run 复活。"""
+        tab, task, executor, capture = self._tab(connected=False)
+        task.running = True
+        app = self._fake_app()
+        tab.toggle_auto_training()
+        tab._on_guide_start()
+        self.assertEqual(app.calls, [])
+        self.assertFalse(tab._guide_dialog.isVisible())
+
     def test_stop_closes_guide_dialog(self):
         tab, task, executor, capture = self._tab()
         tab.toggle_auto_training()
@@ -15179,7 +15189,8 @@ class NewStartTeamPage(unittest.TestCase):
 class TakeoverCalendarProbe(unittest.TestCase):
     """2026-12-30 中途接手：返回带日期页 → 点日历 → 读名字 → 写回下拉。"""
 
-    HOME = [box(30, 20, "第1周", 120, 40), box(200, 20, "星期一", 130, 40)]
+    HOME = [box(30, 20, "第1周", 120, 40), box(200, 20, "星期一", 130, 40),
+            box(1625, 885, "训练", 160, 90), box(1619, 677, "休息", 160, 80)]
     CALENDAR = [box(184, 74, "野上", 158, 91),
                 box(339, 96, "的训练计划", 294, 62)]
 
@@ -15198,6 +15209,20 @@ class TakeoverCalendarProbe(unittest.TestCase):
         task = self._task(self.HOME)
         self.assertTrue(task._looks_like_calendar_host(self.HOME))
         self.assertFalse(task._looks_like_calendar_host(self.CALENDAR))
+
+    def test_reward_overlay_with_skip_is_not_calendar_host(self):
+        """奖励结算/过场页（有顶栏日期+「跳过」）不算带日历页：交给主循环点跳过。"""
+        texts = [box(30, 20, "第3周", 120, 40),
+                 box(200, 20, "星期五", 130, 40),
+                 box(800, 40, "跳过", 100, 40),
+                 box(500, 300, "获得属性", 160, 40),
+                 box(500, 340, "恢复精力", 160, 40),
+                 box(500, 380, "获得零用钱", 180, 40)]
+        task = self._task(texts)
+        self.assertFalse(task._looks_like_calendar_host(texts))
+        self.assertFalse(task._resolve_style_step(texts))
+        self.assertTrue(task.style_pending())
+        self.assertEqual(task.actions, [])
 
     def test_state_machine_writes_back_and_style_change_applies(self):
         task = self._task(self.HOME, config={
@@ -15226,15 +15251,51 @@ class TakeoverCalendarProbe(unittest.TestCase):
         self.assertEqual(task.style, "训练流")
 
     def test_return_loop_alerts_after_max_tries(self):
-        texts = [box(500, 500, "随便一页", 200, 40)]
+        """已登记的地点内页返回不动：到上限就报错并结束本次 run，不无限点。"""
+        texts = [box(100, 300, "步行街", 120, 40),
+                 box(400, 300, "公园", 80, 40)]
         task = self._task(texts)
         alerts = []
         task.alert = lambda *a, **k: alerts.append(a)
         for _ in range(task.CAPTAIN_RETURN_MAX):
             self.assertTrue(task._resolve_style_step(texts))
-        self.assertFalse(task._resolve_style_step(texts))
+        self.assertTrue(task._resolve_style_step(texts))
         self.assertFalse(task.style_pending())
         self.assertEqual(len(alerts), 1)
+        self.assertTrue(task._abort_reason)       # 结束本次 run，不带着默认流派继续跑
+
+    def test_unregistered_overlay_hands_back_to_handlers(self):
+        """未登记页不猜返回/日历，交回主循环正常 handler 推进。"""
+        texts = [box(500, 500, "随便一页", 200, 40)]
+        task = self._task(texts)
+        alerts = []
+        task.alert = lambda *a, **k: alerts.append(a)
+        self.assertFalse(task._resolve_style_step(texts))
+        self.assertTrue(task.style_pending())
+        self.assertEqual(task.actions, [])
+        self.assertEqual(alerts, [])
+
+    def test_prep_page_returns_via_top_left_back_control(self):
+        """开局停在「选择笔记」页点开始：点左上角《 回选择队友页（右上角没箭头）。"""
+        texts = [box(50, 40, "《", 40, 40),
+                 box(260, 70, "选择笔记", 200, 50)]
+        task = self._task(texts)
+        self.assertTrue(task._resolve_style_step(texts))
+        self.assertEqual(task.actions[-1][0], "click_box")
+        self.assertEqual(task.actions[-1][1], "《")
+
+    def test_team_page_reads_badge_after_returning_from_prep(self):
+        """从选择笔记点返回落到选择队友页 → 直接读指导徽章+队伍能力写回下拉。"""
+        texts = NewStartTeamPage._team_texts()
+        task = self._task(texts)
+        task._style_return_tries = 2
+        alerts = []
+        task.alert = lambda *a, **k: alerts.append(a)
+        self.assertTrue(task._resolve_style_step(texts))
+        self.assertFalse(task.style_pending())
+        self.assertEqual(task.config["指定队长"], "野上泷")
+        self.assertEqual(task.config["指定流派"], "商店流")
+        self.assertEqual(alerts, [])
 
     def test_apply_style_choice_stops_calendar_pending(self):
         task = self._task(self.HOME, config={"指定流派": "扭蛋流"})

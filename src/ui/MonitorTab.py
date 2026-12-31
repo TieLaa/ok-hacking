@@ -1246,6 +1246,13 @@ class MonitorTab(CustomTab):
             self._notify("没找到训练任务：可能还在加载，稍后再点一次", error=True)
             self._hide_guide()
             return
+        if getattr(task, "running", False):
+            # 停止后马上点开始：旧 run 还在收尾，这时候 enable 会把旧 run 复活，
+            # 跳过新一轮的 reset_style/开局识别（2026-12-31 实跑：再开始后没重认队长）。
+            logger.warning("监控页：上一局还在停止中，暂不能开始")
+            self._notify("上一局还在停止中，等它停下来再点【开始】", error=True)
+            self._hide_guide()
+            return
         guide = getattr(self, "_guide_dialog", None)
         if guide is not None:
             guide.show_recognizing()
