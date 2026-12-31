@@ -638,6 +638,9 @@ class TrainingFlowMixin:
         self._shop_temp = None              # 最近读到的雪原温度 {value,label}
         self._winter_shop_scan_key = None   # 新版商店翻页扫描：按进店 key 只扫一次
         self._gacha_refresh_pending = False  # 扭蛋转运刷新：上一局刷过后是否还没重判
+        # 每局第一次扭蛋页存证（2026-12-31 用户口径：已收录的卡也要留原图，
+        # 免得主人说「闪一下就跳过了、没存证」时无从查证）。跨局要清。
+        self._gacha_page_dumped = False
         self._arcade_wait_since = 0.0
         self._skip_requested_at = 0.0
         # 选项页复检（2026-12-29 用户口径）：动画没出来 / 进早了 → 这一拍

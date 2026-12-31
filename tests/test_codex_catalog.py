@@ -219,15 +219,72 @@ class CodexCatalogGate(unittest.TestCase):
         # 卡名认不出六维属性名 → 不猜具体属性（留空走效果兜底）
         self.assertEqual(card.get("attr_target", ""), "")
 
-        # 普通款（推论档位）：有「本局精力上限-20」真负面
+        # 普通款（紫卡）：2026-12-31 实跑 OCR 实证「体能、意识各+60(+28)，
+        # 本局精力上限-15」—— **无增强** → 上限-15 是真负面。
         normal = codex.lookup("以寒淬骨")
         self.assertIsNotNone(normal)
         self.assertEqual(normal.get("layer"), "color")
+        self.assertEqual(normal.get("base_value"), 60)
+        self.assertEqual(normal.get("origin"), "observed")
+
+        # 极寒苦行 / 极寒苦行+：机制型增强（抵消训练精力消耗负面），两项推荐属性
+        for name, base in (("极寒苦行", 80), ("极寒苦行+", 100)):
+            c2 = codex.lookup(name)
+            self.assertIsNotNone(c2, name)
+            self.assertEqual(c2.get("layer"), "color", name)
+            self.assertEqual(c2.get("attr_target"), "PREFERRED", name)
+            self.assertEqual(c2.get("base_value"), base, name)
+
+        # 风雪强训：机制型增强（抵消训练失败率+15%），全属性
+        snow = codex.lookup("风雪强训")
+        self.assertIsNotNone(snow)
+        self.assertEqual(snow.get("layer"), "color")
+        self.assertEqual(snow.get("attr_target"), "ALL")
+        self.assertEqual(snow.get("base_value"), 100)
+
+        # 冰湖冬钓：数值型增强（抬下限），随机一个推荐属性
+        lake = codex.lookup("冰湖冬钓")
+        self.assertIsNotNone(lake)
+        self.assertEqual(lake.get("layer"), "color")
+        self.assertEqual(lake.get("attr_target"), "PREFERRED")
+        self.assertEqual(lake.get("base_value"), 60)
+        # 冰湖冬钓+：**无增强款**（「+」是卡面档位，跟增强款是两回事）
+        lake_mid = codex.lookup("冰湖冬钓+")
+        self.assertIsNotNone(lake_mid)
+        self.assertEqual(lake_mid.get("layer"), "color")
+        self.assertEqual(lake_mid.get("attr_target"), "PREFERRED")
+        self.assertEqual(lake_mid.get("base_value"), 80)
+        # 冰湖冬钓++：同族高档位（最低 82，+36~128）
+        lake2 = codex.lookup("冰湖冬钓++")
+        self.assertIsNotNone(lake2)
+        self.assertEqual(lake2.get("layer"), "color")
+        self.assertEqual(lake2.get("attr_target"), "PREFERRED")
+        self.assertEqual(lake2.get("base_value"), 100)
+
+        # 扭蛋折扣卡：2026-12-31 用户口径 → 扭蛋流专属（价格卡，不是属性卡）
+        discount = codex.lookup("扭蛋折扣卡")
+        self.assertIsNotNone(discount)
+        self.assertEqual(discount.get("source"), "gacha")
+        self.assertEqual(discount.get("layer"), "style")
+        self.assertEqual(discount.get("styles"), ["扭蛋流"])
+        self.assertTrue(discount.get("exclusive"))
+        self.assertEqual(discount.get("rank"), 1)
+        self.assertEqual(discount.get("base_value"), 120)
+        # 不是属性卡 → 不给 attr_target（主力没有直接属性收益）
+        self.assertEqual(discount.get("attr_target", ""), "")
+
+        # 高端购物：不是属性卡（好卡概率+5% / 扭蛋价格+15），attr_target 留空
+        luxury = codex.lookup("高端购物")
+        self.assertIsNotNone(luxury)
+        self.assertEqual(luxury.get("layer"), "color")
+        self.assertEqual(luxury.get("attr_target", ""), "")
+        self.assertEqual(luxury.get("base_value"), 80)
 
         # 登记后不再被「图鉴未收录」拦掉
-        self.assertTrue(codex.known("苦寒训练"))
-        self.assertTrue(codex.known("以寒淬骨+"))
-        self.assertTrue(codex.known("以寒淬骨"))
+        for name in ("苦寒训练", "以寒淬骨", "以寒淬骨+", "极寒苦行",
+                     "极寒苦行+", "风雪强训", "冰湖冬钓", "冰湖冬钓+",
+                     "冰湖冬钓++", "扭蛋折扣卡", "高端购物"):
+            self.assertTrue(codex.known(name), name)
 
     def test_shop_long_name_windows_only_for_detail_title(self):
         """2026-12-25：7/8 字窗口容错只给详情标题校验（shop_select），不再 lookup 分类。"""

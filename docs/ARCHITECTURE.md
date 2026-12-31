@@ -197,7 +197,7 @@ class StreetPlace:      # 其余四个地点同形
 每个配置项在**一处**声明：键名 / 默认值 / 类型 / GUI 控件 / 说明。
 
 ```python
-Spec("扭蛋清空精力阈值", 30, INT, "精力低于这个值才买「消耗/清空所有精力」的扭蛋…")
+Spec("扭蛋清空精力阈值", 40, INT, "精力低于这个值才买「消耗/清空所有精力」的扭蛋…")
 ```
 
 `TrainingTask.default_config` / `config_type` / `config_description`

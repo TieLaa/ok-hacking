@@ -19,6 +19,7 @@ from src.tasks.ui import zoom_reread
 from src.ocr_tuning import DET_LIMIT_SIDE_LEN
 from src.tasks.training import codex
 from src.tasks.training import roster
+from src.tasks.training.strategy import gacha_fields
 from src.tasks.training.constants import SHOP_ITEMS, STYLE_ALIASES
 
 # 科目按钮外圈「框」的判定门限（比例 = 环带上命中像素 / 环带总像素）。
@@ -1499,9 +1500,18 @@ class TrainingParsersMixin:
         效果原文是「消耗所有精力，训练主力 / 获得体能+48 / 队友属性中幅提升」，
         体力清到 0。旧版按「获得 / 增加 / 提升」这些词排除，清空卡只要顺带加属性
         就被当成恢复卡放行（clear=False）→ 满精力也买。现在只看整句方向。
+
+        2026-12-31 修：增强款把负面**抵消掉**时，卡面正文仍留着那句负面，
+        但另有一行增强说明（「增强 | 不需消耗所有精力」）—— 两句矛盾，
+        只看正文会把增强版认成清空卡（→ 被「精力 ≥ 30 不买」误拦，
+        而增强版根本不消耗精力；实跑日志 1228-115758 复现）。
+        所以**抵消说明优先**：说明里写了抵消什么，就不是那种负面。
         """
         s = (text or "").replace(" ", "").replace("　", "")
         if TrainingParsersMixin.is_stamina_recover_card(s):
+            return False
+        # 增强说明声明「抵消负面」→ 正文那句负面已经不作数了。
+        if any(p in s for p in labels.GACHA_CLEAR_CANCELLED):
             return False
         return any(p in s for p in labels.GACHA_CLEAR_PHRASES)
 
@@ -1739,27 +1749,64 @@ class TrainingParsersMixin:
             # 2026-10-26 漏读「消耗所有精力」导致 72 精力买了清空扭蛋。
             # 价格还没渲染时（price_top = 卡名底），只取**说明文字那一段**
             # （GACHA_EFFECT_ROW），否则会把「确定」「能力详情」也当效果。
-            if price is None:
-                effect = " ".join(
-                    n.name.strip() for n in texts
-                    if title.y + title.height <= n.y
-                    and self.GACHA_EFFECT_ROW[0] <= (n.y + n.height / 2) / self.height <= self.GACHA_EFFECT_ROW[1]
-                    and abs((n.x + n.width / 2) / self.width - cx) < 0.13)
-            else:
-                effect = " ".join(
-                    n.name.strip() for n in texts
-                    if title.y + title.height <= n.y < price_top
-                    and abs((n.x + n.width / 2) / self.width - cx) < 0.13)
+            #
+            # 2026-12-31 修：「增强」是**标签**（底色不同的小框），OCR 会把它
+            # 和后面的增强说明粘成一框（「增强不受负面效果影响」）。这行混进
+            # 效果文本后，增强版「弹跳专注」被 `is_stamina_clear` 认成**清空卡**
+            # （正文里还留着「消耗所有精力」那句）→ 被「精力 ≥ 30 不买」误拦，
+            # 而增强版根本不消耗精力（实跑日志 1228-115758 复现）。
+            # 修法：把以「增强」**开头**的框当标签行，单独摘出去，
+            # 效果文本只留它后面的说明（供 `gacha_cap_drop_cancelled` 认抵消）。
+            def _effect_rows():
+                if price is None:
+                    return [n for n in texts
+                            if title.y + title.height <= n.y
+                            and self.GACHA_EFFECT_ROW[0] <= (n.y + n.height / 2) / self.height <= self.GACHA_EFFECT_ROW[1]
+                            and abs((n.x + n.width / 2) / self.width - cx) < 0.13]
+                return [n for n in texts
+                        if title.y + title.height <= n.y < price_top
+                        and abs((n.x + n.width / 2) / self.width - cx) < 0.13]
+
+            rows_ = _effect_rows()
+            # 「增强」标签行：整框以「增强」开头 → 标签 + 说明粘在一起，
+            # 说明部分要留下来（那是「抵消了什么」的依据）。
+            enhance_note = ""
+            keep_rows = []
+            for n in rows_:
+                txt = n.name.strip()
+                if txt.startswith(labels.GACHA_ENHANCE_TAG) and len(txt) > len(labels.GACHA_ENHANCE_TAG):
+                    enhance_note = txt[len(labels.GACHA_ENHANCE_TAG):].strip()
+                    continue
+                keep_rows.append(n)
+            effect = " ".join(n.name.strip() for n in keep_rows)
+            if enhance_note:
+                effect = (enhance_note + " " + effect).strip()
             # 「+」不进分（用户 2026-11-02）：只代表同名卡片之间的档位差，
             # 没「+」的同名卡本身就是低一级品质。**这里不再算任何分数** ——
             # 选谁由 `places/street.gacha_candidates` 按显式档位决定
             # （品质 → 增强款 → 队友 → 恢复 → 价格），避免两套排序各说各话。
+            #
+            # 2026-12-31 字段规范（`strategy/gacha_fields.py`）：
+            # 增强分**三档**（none/normal/super，实跑有「超增强款」），
+            # 档位/温度增益也结构化出来（原来只有 enhanced 一个布尔值）。
+            enhance = gacha_fields.ENHANCE_NONE
+            for n in texts:
+                if (0.24 <= (n.y + n.height / 2) / self.height <= 0.35
+                        and abs((n.x + n.width / 2) / self.width - cx) < 0.14):
+                    lvl = gacha_fields.enhance_level(n.name)
+                    if lvl != gacha_fields.ENHANCE_NONE:
+                        enhance = lvl
+                        break
             cards.append({
                 "name": name,
                 "price": int(price) if price is not None else None,
                 "quality": quality,
                 "mate": mate,
                 "enhanced": enhanced,
+                "enhance": enhance,
+                "enhance_note": enhance_note,
+                "tier": gacha_fields.tier_of(name),
+                "temp_bonus": gacha_fields.temp_bonus_of(effect),
                 "hue": hue,
                 "sat": sat,
                 "effect": effect,

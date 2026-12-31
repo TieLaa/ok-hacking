@@ -180,15 +180,48 @@ def _write_pending(task, state):
 
 
 def notify_install_unknown(task, kind, name):
-    """安装版：只弹窗口正中常驻提示，不等待。"""
+    """安装版：**暂停 + 提示手动前进**，等适配。
+
+    2026-12-31 用户口径（纠正了「安装版只提示、跳过继续」的旧做法）：
+    安装版遇到未识别内容也要**停下来** —— 但没人能做推理，所以是
+    「暂停 + 提示用户手动往前推」，等适配更新后再继续。
+    之前这里是「只弹提示然后跳过继续」，会买错卡/丢一张卡。
+
+    暂停用 `task.pause()`：框架对一次性任务只置 `_paused=True`，
+    `TaskExecutor` 不会打断正在跑的 `run()`，所以真正「挂住」靠
+    `flow.wait_while_paused()`（挂起期间一拍都不做）。
+    """
     try:
         from src.ui.toast_center import sticky_notification
         sticky_notification(
-            f"发现未识别{KIND_LABEL.get(kind, kind)}：{name}（已跳过，等后续更新）",
+            f"发现未识别{KIND_LABEL.get(kind, kind)}：{name}\n"
+            "已暂停，请手动往前推进（等适配更新后继续）",
             title="发现未识别内容")
     except Exception:                                # noqa: BLE001
         pass
-    _log(task, "log_info", f"发现未识别{KIND_LABEL.get(kind, kind)}「{name}」→ 已跳过")
+    _log(task, "log_info",
+         f"发现未识别{KIND_LABEL.get(kind, kind)}「{name}」→ 已暂停，"
+         "请手动推进（等适配更新）")
+    _pause(task)
+
+
+def _pause(task):
+    """把任务挂起（安装版等适配用）。没这个能力就只记日志。"""
+    for name in ("pause", "set_paused"):
+        fn = getattr(task, name, None)
+        if callable(fn):
+            try:
+                fn(True)
+                return True
+            except Exception as e:                   # noqa: BLE001
+                _log(task, "log_debug", f"暂停失败：{type(e).__name__}: {e}")
+                return False
+    # 没有 pause 能力 → 退化成「停手等一拍拍」
+    try:
+        task.paused = True
+        return True
+    except Exception:                                # noqa: BLE001
+        return False
 
 
 def resume_signal():
@@ -217,7 +250,10 @@ def guard_active(task):
 def guard_unknown(task, kind, name, texts=None, detail="", extra=None):
     """记下未知对象并按开发版/安装版分别处理。
 
-    开发版（非 MCP）：挂起等待推理；安装版/MCP：只提示（MCP 只写日志）并跳过。
+    2026-12-31 用户口径（两版都**停**，只是提示不同）：
+    - **开发版**：挂起**等待推理** —— 清单补上后自动继续；
+    - **安装版**：**暂停 + 提示手动前进**，等适配更新（没人能做推理）。
+
     返回是否进入等待。
     """
     if not guard_active(task):
@@ -232,9 +268,12 @@ def guard_unknown(task, kind, name, texts=None, detail="", extra=None):
     if dev and not getattr(task, "mcp_driven", False):
         request_wait(task, kind, name)
         return True
-    _log(task, "log_info", f"发现未识别{KIND_LABEL.get(kind, kind)}「{name}」→ 只提示，不等待")
+    # 安装版 / MCP：提示 + 暂停（MCP 不弹窗，只记日志）
     if not getattr(task, "mcp_driven", False):
         notify_install_unknown(task, kind, name)
+    else:
+        _log(task, "log_info",
+             f"发现未识别{KIND_LABEL.get(kind, kind)}「{name}」→ 只提示，不等待")
     return False
 
 

@@ -1367,7 +1367,65 @@ class GachaRules(unittest.TestCase):
         ], stamina="130/130", money="300"), qualities=["紫", "蓝", "蓝"])
         self.assertTrue(task.handle_street(task._texts))
         self.assertEqual(task.actions, [("click", 1837, 50)])   # 清空卡不买，退出
-        self.assertIn("清空卡（精力 130 ≥ 30）", "".join(task.logs))
+        self.assertIn("清空卡（精力 130 ≥ 40）", "".join(task.logs))
+
+    def test_enhanced_clear_card_is_not_treated_as_clear(self):
+        """2026-12-31：增强版「弹跳专注」不是清空卡（增强抵消了消耗）。
+
+        卡面正文仍留着「消耗所有精力」，但另有一行增强说明
+        「增强 | 不需消耗所有精力」—— 两句矛盾，以增强说明为准。
+        旧判据只看正文 → clear=True → 被「精力 ≥ 阈值 不买」误拦，
+        而增强版根本不消耗精力（实跑日志 1228-115758 复现）。
+        """
+        enhanced = ("不需消耗所有精力 消耗所有精力，训练主力 "
+                    "获得弹跳+48+26 队友属性巨幅提升")
+        self.assertFalse(FakeTask.is_stamina_clear(enhanced))
+        # 非增强版仍然是清空卡
+        self.assertTrue(FakeTask.is_stamina_clear(
+            "消耗所有精力，训练主力 获得弹跳+48 队友属性中幅提升"))
+
+        # 满精力也照买（增强版不吃消耗，不受清空阈值限制）
+        task = FakeTask(gacha_texts([
+            ("弹跳专注", enhanced),
+            ("防守增加", "主力防守+30"),
+            ("投射增加", "主力投射+30"),
+        ], stamina="130/130", money="300"), qualities=["蓝", "蓝", "蓝"])
+        self.assertTrue(task.handle_street(task._texts))
+        log = "".join(task.logs)
+        self.assertNotIn("清空卡（精力 130 ≥ 40）", log)
+
+    def test_enhance_two_kinds_numeric_vs_mechanism(self):
+        """2026-12-31 用户口径：增强分**两类**，只有机制型抵消负面。
+
+        - 数值型（额外获得+6 / 立刻额外恢复20 / 最低获得35）→ 不抵消任何负面；
+        - 机制型（不受负面效果影响 / 精力上限不降低 / 不需消耗所有精力）→ 抵消。
+
+        样本全部用**实跑 OCR 原文**（含标签和说明粘成一框的读法）。
+        """
+        from src.tasks.training.places.street import StreetPlace
+        place = StreetPlace()
+        numeric = (
+            "额外获得弹跳+6 弹跳属性+20+9，弹跳训练的训练等级+1 队友属性小幅提升",
+            "立刻额外恢复20精力 立刻恢复40精力，之后每天恢复10点，持续4天 队友属性小幅提升",
+            "最低获得35属性 随机获得1项推荐属性+15~55+12，队友属性小幅提升",
+            "最低获得82属性 随机获得1项推荐属性+36~128+59，队友属性大幅提升",
+            # 「冰湖冬钓+」是**无增强款**的中档（「+」是卡面档位，不是增强）
+            "随机获得1项推荐属性+24~88+17，队友属性中幅提升",
+            "额外获得全属性+3 主力全属性+10+1，队友属性大幅提升",
+            "额外获得10精力上限 提高精力上限10点，并恢复所有精力，队友属性大幅提升",
+            "主力体能+30+14，队友属性小幅提升",
+        )
+        mechanism = (
+            "不受负面效果影响 主力两项推荐属性各+52 +19，本局训练精力消耗+10%。队友属性大幅提升",
+            "不受负面效果影响 主力两项推荐属性各+36 +9，接下来5回合训练精力消耗+15%。队友属性中幅提升",
+            "不受负面效果影响 主力全属性+28+4，接下来6回合训练失败率+15%。队友属性大幅提升",
+            "精力上限不降低 主力体能、意识各+105，本局精力上限-20。队友属性大幅提升",
+            "不需消耗所有精力 消耗所有精力，训练主力 获得弹跳+48+26 队友属性巨幅提升",
+        )
+        for text in numeric:
+            self.assertFalse(place.gacha_cap_drop_cancelled(text), text)
+        for text in mechanism:
+            self.assertTrue(place.gacha_cap_drop_cancelled(text), text)
 
     def test_shop_price_with_circled_digit_does_not_crash(self):
         """2026-11-05 实跑（用户：「怎么停住了」）：商店第二行价格「10」被 OCR
@@ -1415,7 +1473,7 @@ class GachaRules(unittest.TestCase):
         self.assertEqual(task.actions, [("click", 1837, 50)])
 
     def test_clear_card_allowed_when_stamina_low(self):
-        """精力 10 < 阈值 30：允许买清空卡（拿精力换属性）。
+        """精力 10 < 阈值 40：允许买清空卡（拿精力换属性）。
 
         2026-11-04 补：清空卡**也要过品质白名单**（当天买了蓝卡清空精力，
         用户：「怎么买了一个蓝色的，不是不买吗」），所以这里用紫卡当夹具，
@@ -5058,7 +5116,7 @@ class ConfigSpecRules(unittest.TestCase):
         from src.tasks.training import config_spec
         spec = {s.key: s for s in config_spec.ALL}
         self.assertIn("扭蛋清空精力阈值", spec)
-        self.assertEqual(spec["扭蛋清空精力阈值"].default, 30)
+        self.assertEqual(spec["扭蛋清空精力阈值"].default, 40)
 
     def test_fixture_uses_real_defaults(self):
         """测试夹具必须用**真实的 default_config**（和生产一样）。
@@ -5069,7 +5127,7 @@ class ConfigSpecRules(unittest.TestCase):
         task = FakeTask([])
         self.assertEqual(task.config["允许进步行街"], True)   # 内部键：GUI 隐藏，代码照读
         self.assertNotIn("休息精力阈值", task.config)   # 已升为策略参数（params.json）
-        self.assertEqual(task.config["扭蛋清空精力阈值"], 30)
+        self.assertEqual(task.config["扭蛋清空精力阈值"], 40)
         self.assertEqual(task.config["训练流-周末野餐缺口"], 70)
         self.assertEqual(task.config["训练流-周末划船缺口"], 30)
         self.assertEqual(task.config["最大局数"], 10)
@@ -7657,53 +7715,52 @@ class CodexCatalogRules(unittest.TestCase):
                 self.assertIsNone(best, (name, style))
                 self.assertIn("不买", detail)
 
-    def test_cap_drop_card_needs_week6_friday(self):
-        """2026-12-29 用户口径：「以寒淬骨」普通款掉精力上限 → 第6周周五起才买。
+    def test_cap_drop_card_needs_week7(self):
+        """2026-12-31 用户口径：「以寒淬骨」普通款掉精力上限 → **第 7 周起才买**。
 
-        起点为什么是第6周周五：扭蛋只有周末能买；第7周没有任何训练日
-        （日志实测），上限掉了也没训练可浪费；野上泷周五能出行，第6周周五
-        买完正好赶上第7周没训练。
+        第 7 周没有任何训练日（日志实测：wk7 只剩商店/事件/度假），上限掉了也
+        没有训练可以浪费 → 第 7 周起买是零成本。只认周数，不认星期（不绑死某个
+        角色天赋；中途试过「第 6 周起」，2026-12-31 定稿为第 7 周起）。
+
+        效果文本用 **2026-12-31 实跑 OCR 原文**（紫卡）：
+        「主力体能、意识各+60(+28)，本局精力上限-15」—— 没有增强 → 真负面。
         """
-        # 第6周周五 → 买
-        task = FakeTask([])
-        best, _detail, _ = task.gacha_candidates(
-            [self._card("以寒淬骨", "金", 100,
-                        effect="主力体能、意识各+105，本局精力上限-20")],
-            stamina=100, stamina_max=130, money=500, week=6, day="五")
-        self.assertEqual(best["name"], "以寒淬骨")
-
-        # 第6周周六/日、第5周及更早 → 不买
-        for week, day in ((6, "六"), (6, "日"), (5, "六"), (5, "五")):
+        # 实跑原文（logs/1231-103232/events/1231-105606_handle_street.json）
+        plain = "主力体能、意识各+60 +22 +28，本局精力上限-15。队友属性中幅提升"
+        # 第 5/6 周 → 不买（第 6 周任意一天也不买）
+        for week, day in ((5, "六"), (5, "五"), (6, "一"), (6, "五"), (6, "日")):
             task = FakeTask([])
             best, detail, _ = task.gacha_candidates(
-                [self._card("以寒淬骨", "金", 100,
-                            effect="主力体能、意识各+105，本局精力上限-20")],
+                [self._card("以寒淬骨", "紫", 80, effect=plain)],
                 stamina=100, stamina_max=130, money=500, week=week, day=day)
             self.assertIsNone(best, (week, day))
             self.assertIn("降精力上限", detail)
 
-        # 第 7 周整周都在门槛之后 → 买（第7周没有训练日，掉了也不亏）
-        task = FakeTask([])
-        best, _detail, _ = task.gacha_candidates(
-            [self._card("以寒淬骨", "金", 100,
-                        effect="主力体能、意识各+105，本局精力上限-20")],
-            stamina=100, stamina_max=130, money=500, week=7, day="一")
-        self.assertEqual(best["name"], "以寒淬骨")
+        # 第 7 周任意一天 → 买（第7周没有训练日，掉了也不亏）
+        for day in ("一", "五", "日"):
+            task = FakeTask([])
+            best, _detail, _ = task.gacha_candidates(
+                [self._card("以寒淬骨", "紫", 80, effect=plain)],
+                stamina=100, stamina_max=130, money=500, week=7, day=day)
+            self.assertEqual(best["name"], "以寒淬骨", day)
 
-        # 周数/星期读不到 → 保守不买（跟「XX暴涨」同一口径）
+        # 周数读不到 → 保守不买（跟「XX暴涨」同一口径）
         task = FakeTask([])
         best, detail, _ = task.gacha_candidates(
-            [self._card("以寒淬骨", "金", 100,
-                        effect="主力体能、意识各+105，本局精力上限-20")],
+            [self._card("以寒淬骨", "紫", 80, effect=plain)],
             stamina=100, stamina_max=130, money=500, week=None, day=None)
         self.assertIsNone(best)
         self.assertIn("读不到", detail)
 
     def test_enhanced_cap_drop_card_bypasses_week_gate(self):
-        """增强款抵消负面：卡面写「增强 | 精力上限不降低」→ 不受第6周周五的闸。
+        """增强款抵消负面：卡面写「增强 | 精力上限不降低」→ 不受第7周周数的闸。
 
         判据是**卡面那行抵消说明**（实跑 OCR 读到的是一整框
         「增强精力上限不降低」），不是卡名带不带 +。
+
+        2026-12-31 用户口径补：增强分两类，**数值型增强不抵消任何负面** ——
+        所以**不能**拿「卡头有增强款斜标」当抵消依据（数值型也有那个斜标）。
+        下面这条断言就是这条口径的护栏。
         """
         task = FakeTask([])
         best, _detail, _ = task.gacha_candidates(
@@ -7713,15 +7770,90 @@ class CodexCatalogRules(unittest.TestCase):
             stamina=100, stamina_max=130, money=500, week=2, day="六")
         self.assertEqual(best["name"], "以寒淬骨+")
 
-        # 只有卡头「增强款」斜标（正文那行没渲染出来）也算抵消
+        # 只有卡头「增强款」斜标、说明没渲染出来 → **不**当成抵消
+        # （数值型增强也有斜标，不能凭斜标放行）→ 走第7周周数的闸，不买
         card = self._card("以寒淬骨+", "金", 100,
                           effect="主力体能、意识各+105，本局精力上限-20")
         card["enhanced"] = True
         task = FakeTask([])
-        best, _detail, _ = task.gacha_candidates(
+        best, detail, _ = task.gacha_candidates(
             [card], stamina=100, stamina_max=130, money=500,
             week=2, day="六")
-        self.assertEqual(best["name"], "以寒淬骨+")
+        self.assertIsNone(best)
+        self.assertIn("降精力上限", detail)
+
+    def test_snow_training_needs_enhance_or_week7_friday(self):
+        """2026-12-31 用户口径：「风雪强训」接受条件 = **增强 或 第 7 周周五起**。
+
+        卡面「接下来6回合训练失败率+15%」是真负面，而失败率上限默认 1%
+        → +15% 会顶穿，训练频繁判「超限」而休息。
+        增强款（「不受负面效果影响」）→ 照买；
+        非增强款 → 第 7 周周五起也能买（第 7 周只剩商店/事件/度假，没训练可练）；
+        第 7 周周一到周四、第 6 周及更早 → 不买。
+        """
+        enhanced = ("不受负面效果影响 主力全属性+28+4，接下来6回合训练失败率+15%。"
+                    "队友属性大幅提升")
+        plain = ("主力全属性+28+4，接下来6回合训练失败率+15%。队友属性大幅提升")
+        # 增强版（抵消了）→ 照买（任意周）
+        task = FakeTask([])
+        task._style = "训练流"
+        best, _detail, _ = task.gacha_candidates(
+            [self._card("风雪强训", "金", 100, effect=enhanced)],
+            stamina=100, stamina_max=130, money=500, week=1, day="六")
+        self.assertEqual(best["name"], "风雪强训")
+
+        # 非增强版 → 第 7 周周五、六、日 → 买
+        for day in ("五", "六", "日"):
+            task = FakeTask([])
+            task._style = "训练流"
+            best, _detail, _ = task.gacha_candidates(
+                [self._card("风雪强训", "金", 100, effect=plain)],
+                stamina=100, stamina_max=130, money=500, week=7, day=day)
+            self.assertEqual(best["name"], "风雪强训", day)
+
+        # 非增强版 → 第 7 周周一到周四、第 6 周及更早 → 不买
+        for week, day in ((7, "一"), (7, "四"), (6, "五"), (6, "六"), (1, "六")):
+            task = FakeTask([])
+            task._style = "训练流"
+            best, detail, _ = task.gacha_candidates(
+                [self._card("风雪强训", "金", 100, effect=plain)],
+                stamina=100, stamina_max=130, money=500, week=week, day=day)
+            self.assertIsNone(best, (week, day))
+            self.assertIn("负面没被增强抵消", detail)
+
+        # 周数/星期读不到 → 保守不买
+        task = FakeTask([])
+        task._style = "训练流"
+        best, detail, _ = task.gacha_candidates(
+            [self._card("风雪强训", "金", 100, effect=plain)],
+            stamina=100, stamina_max=130, money=500, week=None, day=None)
+        self.assertIsNone(best)
+        self.assertIn("负面没被增强抵消", detail)
+
+    def test_gacha_discount_card_is_gacha_style_exclusive(self):
+        """2026-12-31 实拍「扭蛋折扣卡」→ 扭蛋流专属（用户口径）。
+
+        卡面「明天开始，步行街扭蛋价格-10。队友属性巨幅提升」—— 是**价格卡**
+        不是属性卡，只有抽卡的流派用得上。
+        """
+        eff = "明天开始，步行街扭蛋价格-10。队友属性巨幅提升"
+        task = FakeTask([])
+        task._style = "扭蛋流"
+        best, _detail, _ = task.gacha_candidates(
+            [self._card("扭蛋折扣卡", "彩", 120, effect=eff),
+             self._card("意识增加+", "紫", 70)],
+            stamina=100, stamina_max=130, money=500, week=6, day="五")
+        self.assertEqual(best["name"], "扭蛋折扣卡")
+
+        for style in ("训练流", "商店流", "小游戏流"):
+            task = FakeTask([])
+            task._style = style
+            best, detail, _ = task.gacha_candidates(
+                [self._card("扭蛋折扣卡", "彩", 120, effect=eff),
+                 self._card("意识增加+", "紫", 70)],
+                stamina=100, stamina_max=130, money=500, week=6, day="五")
+            self.assertEqual(best["name"], "意识增加+", style)
+            self.assertIn("扭蛋流专属", detail)
 
     def test_high_value_card_beats_same_quality_normal_card(self):
         """2026-12-29 用户口径：「以寒淬骨」属性/元价值远超其他扭蛋 → 优先买。

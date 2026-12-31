@@ -18,6 +18,7 @@ from src.tasks.training.places import activities
 from src.tasks.training.places import shop
 from src.tasks.training.places import street
 from src.tasks.training.strategy import styles
+from src.tasks.training.strategy import gacha_fields
 
 
 def gacha_reason_text(cards, best):
@@ -489,6 +490,11 @@ class WeekendHandlers:
                     self, "shop", i["name"], texts,
                     detail=i.get("detail") or "", extra=extra)
             if getattr(self, "_winter_wait", None):
+                return True
+            if getattr(self, "paused", False):
+                # 安装版：已暂停（提示手动前进，等适配）→ 本拍**不买卖**，
+                # 免得在没认清的一架货上乱花。2026-12-31 用户口径。
+                self.log_info("商店：已暂停（未识别商品）→ 本拍不买卖，等手动推进")
                 return True
             names = {i["name"] for i in unknown}
             items = [i for i in items if i["name"] not in names]
@@ -992,20 +998,91 @@ class WeekendHandlers:
         return cards
 
     def note_unknown_gacha_cards(self, cards, texts):
-        """稳定识别结果里仍未收录的扭蛋 → 监控「图鉴」事件 + 存证。
+        """扭蛋卡的**字段体检**（2026-12-31 用户口径）+ 未收录卡的存证。
+
+        主人的规矩：**必须有字段和可选字段**——
+        - 缺**必须字段**（name/price/quality/effect）→ 影响买哪张卡
+          → **停下来等识别**（`guard_unknown` 在开发版会挂起等待）；
+        - 缺**可选字段**（enhance/enhance_note/temp_bonus/tier/mate/hue/sat）
+          → 不影响决策，**不停**，但**存证**下来等补。
+
+        另：catalog 里**没有**的卡也算「缺必须字段」（name 有但查不到分类）
+        → 同样停下来等补录。
 
         只在这里（settle_gacha_cards 确认稳定之后）检查；`read_gacha_cards`
         的动画中间帧不触发，避免半透明/翻牌中的 OCR 误读被当成新卡。
         """
         for c in cards:
-            if not codex.known(c.get("name")):
-                if winter_review.guard_active(self):
-                    extra = {k: c.get(k) for k in ("quality", "price", "effect")
-                             if c.get(k) is not None}
-                    winter_review.guard_unknown(
-                        self, "gacha", c.get("name"), texts, extra=extra)
-                else:
-                    self.note_unknown_codex(texts, "扭蛋", c.get("name"))
+            miss_req, miss_opt = gacha_fields.check_card(c)
+            unknown = not codex.known(c.get("name"))
+            if not miss_req and not unknown:
+                # 字段齐全且已收录：可选字段缺失只存证，不打断。
+                if miss_opt:
+                    self.note_gacha_fields_gap(c, texts, miss_opt)
+                continue
+            extra = {k: c.get(k) for k in ("quality", "price", "effect",
+                                           "enhance", "enhance_note",
+                                           "tier", "temp_bonus")
+                     if c.get(k) is not None}
+            if miss_req:
+                extra["missing_required"] = miss_req
+            if miss_opt:
+                extra["missing_optional"] = miss_opt
+            detail = ("图鉴未收录" if unknown
+                      else "缺必须字段：" + "、".join(miss_req))
+            if winter_review.guard_active(self):
+                winter_review.guard_unknown(
+                    self, "gacha", c.get("name") or "(无名)", texts,
+                    detail=detail, extra=extra)
+            else:
+                self.note_unknown_codex(texts, "扭蛋", c.get("name"))
+
+    def dump_gacha_page_once(self, texts, cards):
+        """每局**第一次**读到扭蛋三张卡 → 无条件存一张图（带坐标的 OCR 文本）。
+
+        2026-12-31 用户口径（起因：主人说「闪一下就跳过了，你没存证」）：
+        以前只有「未收录的卡」才存证 —— 已收录的卡**不留任何痕迹**，出问题时
+        只能靠 events 里的 OCR 文本反推列归属（紫卡「以寒淬骨」那次就这样）。
+        这里补一道底：**每局第一次**进扭蛋页就存一张，之后不再存（免得刷屏）。
+
+        存到 `logs/<局ID>/unmark/`（跟「按品质猜着选的页面」同一目录）。
+        """
+        if getattr(self, "_gacha_page_dumped", False):
+            return
+        self._gacha_page_dumped = True
+        try:
+            rows = []
+            for c in (cards or []):
+                rows.append(f"{c.get('name')}（{c.get('quality')}，"
+                            f"{c.get('price')}币）")
+            self.dump_unmark(texts, "gacha_page", cards=None,
+                            picked=None,
+                            note="每局第一次扭蛋页存证：" + "、".join(rows))
+        except Exception as e:                       # noqa: BLE001
+            self.log_debug(f"扭蛋页存证失败：{type(e).__name__}: {e}")
+
+    def note_gacha_fields_gap(self, card, texts, missing):
+        """卡已收录、但**可选字段**缺失 → 只存证等补（不停）。
+
+        2026-12-31 用户口径：可选字段缺了不影响买哪张卡，所以不打断训练；
+        但要留证据（整帧 + OCR）以便事后补识别规则。
+        """
+        seen = getattr(self, "_gacha_field_gap_seen", None)
+        if seen is None:
+            seen = self._gacha_field_gap_seen = set()
+        key = (card.get("name"), tuple(missing))
+        if key in seen:
+            return
+        seen.add(key)
+        self.log_info(f"扭蛋「{card.get('name')}」缺可选字段 {'、'.join(missing)}"
+                      f"（不影响购买，存证待补）")
+        self.ui_note("扭蛋", f"「{card.get('name')}」缺 {'、'.join(missing)}"
+                                "（存证待补）", "待补")
+        safe = re.sub(r'[\\/:*?"<>|\s]+', "_", str(card.get("name") or "card"))[:24]
+        try:
+            self.dump_unknown(texts, f"gacha_fields_{safe}")
+        except Exception as e:                       # noqa: BLE001
+            self.log_debug(f"扭蛋字段存证失败：{type(e).__name__}: {e}")
 
     def settle_gacha_cards(self, texts):
         """读扭蛋三张卡，**等开场动画稳定**后再返回。
@@ -1174,6 +1251,11 @@ class WeekendHandlers:
         cards = self.settle_gacha_cards(texts)
         if getattr(self, "_winter_wait", None):
             return True                         # 开发版未知扭蛋：原地等推理，不点击
+        if getattr(self, "paused", False):
+            # 安装版未知扭蛋：已暂停（提示手动前进，等适配）—— 本拍**不点击**，
+            # 免得在没认清的卡上乱买。2026-12-31 用户口径。
+            self.log_info("扭蛋：已暂停（未识别内容）→ 本拍不点击，等手动推进")
+            return True
 
         # 2026-11-01 15:09 事故：`mark_visited("步行街")` 原来写在**读卡之前**，
         # 于是「进步行街 → 没读到卡 → 退出」也算「今天来过步行街」，
@@ -1205,6 +1287,8 @@ class WeekendHandlers:
                          + "三张卡都没认出来，退出不买", "不买")
             self.leave_street()
             return True
+
+        self.dump_gacha_page_once(texts, cards)
 
         bar = self.top_bar(texts)
         stamina = bar.get("stamina")
