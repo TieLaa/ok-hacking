@@ -13745,7 +13745,8 @@ class MonitorButtonActions(unittest.TestCase):
         """点【开始】先弹引导弹窗；点弹窗【开始】才 `start_controller.start(task)`。
 
         2026-12-30 新开局流程：用户先在游戏里走到「选择队友」页配好队伍，
-        再切回来点弹窗【开始】；弹窗保持打开切到「选择笔记」引导。
+        再切回来点弹窗【开始】；弹窗先停在「正在识别队长和流派…」，
+        写回下拉/进入流程后自动关闭（不再有笔记/器材引导页）。
         """
         tab, task, executor, capture = self._tab(connected=False)
         capture.close()          # 模拟已断开
@@ -13757,7 +13758,6 @@ class MonitorButtonActions(unittest.TestCase):
         self.assertEqual(tab._guide_dialog.stage, "team")
         self.assertEqual(tab._guide_stage, "team")
         # 点弹窗【开始】→ 真正启动任务，弹窗不关，先停在「正在识别队长和流派…」
-        # 2026-12-30：识别完成（任务走到「选择队友/笔记」流程页并写回下拉）后才切到「选择笔记」
         tab._on_guide_start()
         self.assertEqual(len(app.calls), 1)
         self.assertIs(app.calls[0][1], task)
@@ -13767,10 +13767,10 @@ class MonitorButtonActions(unittest.TestCase):
         self.assertEqual(tab._guide_dialog.stage, "recognizing")
         self.assertEqual(tab._guide_stage, "recognizing")
 
-        # 任务推进到笔记/器材流程页 → 引导切到「选择笔记」
+        # 任务推进到笔记/器材流程页 → 不再切引导页，直接关闭弹窗
         tab._sync_guide({"action": "准备页 · note_select", "prep_wait": "选择笔记"})
-        self.assertEqual(tab._guide_dialog.stage, "note")
-        self.assertEqual(tab._guide_stage, "note")
+        self.assertFalse(tab._guide_dialog.isVisible())
+        self.assertIsNone(tab._guide_stage)
 
     def test_guide_cancel_does_not_start(self):
         tab, task, executor, capture = self._tab(connected=False)

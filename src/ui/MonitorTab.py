@@ -1278,12 +1278,12 @@ class MonitorTab(CustomTab):
         return (action or "").rsplit(" · ", 1)[-1].strip()
 
     def _sync_guide(self, data: dict):
-        """随任务进度切换引导弹窗：识别中 → 选择笔记/器材 → 确认编队时关闭。"""
+        """随任务进度关闭引导弹窗：识别中 → 写回下拉/进入流程后关闭。"""
         guide = getattr(self, "_guide_dialog", None)
         if guide is None or not guide.isVisible():
             return
         stage = getattr(self, "_guide_stage", None)
-        if stage not in ("recognizing", "note", "equip"):
+        if stage != "recognizing":
             return
         action = data.get("action") or ""
         name = self._action_name(action)
@@ -1292,7 +1292,7 @@ class MonitorTab(CustomTab):
         active = bool(data.get("training_enabled") or data.get("training_active")
                       or data.get("state") in ("running", "queued", "paused"))
         # 刚点弹窗【开始】时 info["action"] 可能还是上一局的（比如 confirm_team）：
-        # 先看到本局流程页（选择队友/队长/笔记/器材）才算「进流程了」，再认确认编队。
+        # 先看到本局流程页（选择队友/队长/笔记/器材）才算「进流程了」。
         if not getattr(self, "_guide_seen_progress", False):
             if prep_wait or name in ("team", "captain", "note_select"):
                 self._guide_seen_progress = True
@@ -1300,29 +1300,16 @@ class MonitorTab(CustomTab):
                 # 懒鬼模式开/快速跳过笔记页时，监控 0.5 秒轮询可能直接看到器材页
                 self._guide_seen_progress = True
         # 中途接手（开局不在「选择队友」页）走日历识别：识别期间保持「正在识别…」，
-        # 识别结束（style_pending 由真变假）且没进准备页流程 → 关闭弹窗；
-        # 当前局已经在训练页，后面不会经过选择笔记/器材引导。
+        # 识别结束（style_pending 由真变假）且没进准备页流程 → 关闭弹窗。
         if style_pending:
             self._guide_handover = True
-        if (getattr(self, "_guide_handover", False) and not style_pending
-                and not getattr(self, "_guide_seen_progress", False)):
-            self._hide_guide()
-            return
-        if name == "confirm_team" and getattr(self, "_guide_seen_progress", False):
-            self._hide_guide()
-            return
         if self._guide_seen_progress:
-            # 看到流程页 = 任务已从「选择队友」页写回队长/流派并前进；
-            # 这时才切到笔记/器材引导（识别中保持「正在识别队长和流派…」）。
-            # 懒鬼开时笔记/器材直接自动选择，不会写 prep_wait —— 同时认 handler 动作切图
-            if prep_wait == "选择器材" or name == "equipment":
-                if stage != "equip":
-                    guide.set_stage("equip")
-                    self._guide_stage = "equip"
-            elif prep_wait == "选择笔记" or name in ("team", "captain", "note_select"):
-                if stage != "note":
-                    guide.set_stage("note")
-                    self._guide_stage = "note"
+            # 已从「选择队友」页写回下拉/进入流程 → 引导结束（不再有笔记/器材引导页）
+            self._hide_guide()
+            return
+        if (getattr(self, "_guide_handover", False) and not style_pending):
+            self._hide_guide()
+            return
         if data.get("training_enabled") or data.get("training_active"):
             self._guide_seen_active = True
         elif getattr(self, "_guide_seen_active", False):
