@@ -2,7 +2,7 @@
 name = "ok-hacking"
 # 发布版本号以 git tag 为准：CI 会把 tag 写进 src/config.py 的 version，
 # 这里的值只用于 pip 元数据，两边保持一致即可。
-version = "0.4.2"
+version = "0.4.3"
 requires-python = ">=3.12,<3.13"
 dependencies = []
 
@@ -11,7 +11,7 @@ dependencies = []
 # 并删除了 QtXml 等模块；本项目不用它，直接声明官方 Essentials。
 # 界面已全部用 ok.ui.qt.kit 控件（2026-12-08 删掉旧监控页后不再依赖 qfluentwidgets）。
 qt = [
-    "ok-script[adb,default,ocr]==3.0.35",
+    "ok-script[adb,default,ocr]==3.0.37",
     "pyside6-essentials==6.11.1",
     "openvino",
     "opencv-python",

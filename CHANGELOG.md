@@ -7,6 +7,16 @@ here, it falls back to that version's commit messages.
 Format: `## <version>` starts a version, `- ` starts one change. The About page
 lists the entries of **every** version between the installed one and the target.
 
+## v0.4.3
+
+- Simplified the start guide: the initial image is now the rest-room + teammate-select split screen; after tapping Start it recognizes captain and style and closes once done, without the note/equipment guide pages.
+- Fixed the calendar page not closing: taps now hit the top-right X center using measured coordinates.
+- Fixed captain-recognition failure not being re-tried after stop and start.
+- Winter gacha adds newly registered cards, separates number-type and mechanic-type enhancements, and decides by negative type; unknown content now pauses with a notice.
+- Fixed the 40 stamina-clear threshold not migrating for old saves (30 upgrades to 40 automatically); fixed the installed build's unknown-content pause not actually pausing.
+- Winter lantern event (3 choices): picks stamina when the stamina gap is ≥60, otherwise allowance.
+- Fixed "IPC" capitalization on the welcome page; upgraded ok-script to 3.0.37.
+
 ## v0.4.2
 
 - Fixed captains 稻叶杏里, 林原树里 and 日向巡 not being recognized on a new run: the roster now includes these three characters.
