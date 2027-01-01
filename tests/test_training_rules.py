@@ -5979,7 +5979,7 @@ class PlaceModulesRules(unittest.TestCase):
 
         实跑事故：130/130 买了酸奶+（+100）和精力饮料（未知量），一直溢出。
         根因是登记表把这两样写成 `("immediate", None)`，而旧 gate 对 None
-        直接放行。现在酸奶系补实了恢复量，未知量按 45 保守估算。
+        直接放行。现在酸奶系补实了恢复量；未知量只走缺口 >60 门槛（2027-01-01）。
         """
         task = FakeTask([])
         yogurt_plus = {"name": "酸奶+", "price": 130, "quality": "金"}
@@ -11685,17 +11685,20 @@ class PurchaseRules(unittest.TestCase):
         self.assertNotIn("买「白神的馈赠」", "".join(task.logs))
 
     def test_shop_skips_title_mismatch_and_buys_other(self):
-        """2026-12-25：连续两次标题对不上才跳过该件，同屏其它可买的继续买。"""
+        """2026-12-25：连续两次标题对不上才跳过该件，同屏其它可买的继续买。
+
+        2027-01-01 精力商品改成低级先买后，先被选中的是 精力饮料（基础款）。
+        """
         task, texts = self._shop([("精力饮料", 30), ("精力饮料+", 50)],
                                  money=500)
-        task.shop_select = lambda item: (None, []) if item["name"] == "精力饮料+" \
+        task.shop_select = lambda item: (None, []) if item["name"] == "精力饮料" \
             else (item["name"], [])
         self.assertTrue(task.handle_shop(texts))     # 第 1 次：先重试下一拍
         self.assertIn("右侧详情对不上", "".join(task.logs))
-        self.assertNotIn("买「精力饮料+」", "".join(task.logs))
+        self.assertNotIn("买「精力饮料」", "".join(task.logs))
         self.assertTrue(task.handle_shop(texts))     # 第 2 次：仍对不上 → 跳过
         self.assertTrue(task.handle_shop(texts))     # 第 3 次：挑下一个买
-        self.assertIn("买「精力饮料」", "".join(task.logs))
+        self.assertIn("买「精力饮料+」", "".join(task.logs))
 
     def test_shop_title_mismatch_retries_then_buys_gift(self):
         """2026-12-25 实拍 21:57：补货/转场帧点神秘补给箱详情还是上一件 → 下一拍重试成功。"""
@@ -12199,20 +12202,18 @@ class PurchaseRules(unittest.TestCase):
             del SHOP_STAMINA_ITEMS["测试持续"]
             del SHOP_ITEMS["测试持续"]
 
-    def test_shop_stamina_unregistered_amount_is_estimated(self):
-        """2026-11-12 用户口径：恢复量未登记的精力商品**不再直接放行**。
+    def test_shop_stamina_unregistered_amount_uses_gap_margin(self):
+        """2027-01-01 用户口径：恢复量未登记不按估值拦溢出，60 缺口就是余量。
 
-        旧版「数值未知就不瞎拦」实跑代价太大：130/130 连买酸奶+ 和精力饮料，
-        白白溢出。现在按 `SHOP_STAMINA_UNKNOWN_ASSUME`(45) 保守估算 ——
-        满精力拒买，缺口 ≥ 45 才买。
+        满精力（缺口 0）仍被缺口门槛拒；缺口 >60（59/130 → 缺口 71）照常买。
         """
         from src.tasks.training.constants import SHOP_STAMINA_ITEMS
         SHOP_STAMINA_ITEMS["测试精力饮料"] = ("immediate", None)
         try:
             task, texts = self._shop([("测试精力饮料", 50)], money=200, stamina="130/130")
             self.assertTrue(task.handle_shop(texts))
-            self.assertIn("恢复量未登记按 45 估", "".join(task.logs))
-            # 2026-12-24：缺口>60 且绝对值<60 才买（59/130 满足）
+            self.assertNotIn("买「测试精力饮料」", "".join(task.logs))
+            # 2026-12-24：缺口>60 才买（59/130 满足）
             task, texts = self._shop([("测试精力饮料", 50)], money=200, stamina="59/130")
             self.assertTrue(task.handle_shop(texts))
             self.assertIn("买「测试精力饮料」", "".join(task.logs))

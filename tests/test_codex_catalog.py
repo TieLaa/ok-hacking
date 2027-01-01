@@ -183,6 +183,43 @@ class CodexCatalogGate(unittest.TestCase):
             [c["name"] for c in codex.shop_candidates("巧克力夹心薄")],
             ["巧克力夹心薄饼"])
 
+    def test_shop_stamina_items_all_have_recovery_amount(self):
+        """门禁：catalog 的 stamina 商品都要在 SHOP_STAMINA_ITEMS 能查到恢复量。
+
+        「精力料」曾把误读名登记成 stamina 新商品，表里查不到恢复量 →
+        门槛和排序落到未知路径；漏登记（怪味/巧克力）也是同类事故。
+        """
+        from src.tasks.training import codex
+        from src.tasks.training.constants import SHOP_STAMINA_ITEMS
+        paths = (CATALOG,
+                 os.path.join(ROOT, "src", "tasks", "training", "strategy",
+                              "winter_shop_catalog.json"))
+        checked = 0
+        for path in paths:
+            for item in codex.load_file(path):
+                if (item.get("source") != "shop"
+                        or item.get("category") != "stamina"):
+                    continue
+                checked += 1
+                name = item.get("name") or ""
+                self.assertTrue(
+                    any(w in name for w in SHOP_STAMINA_ITEMS), name)
+        self.assertGreater(checked, 0)
+
+    def test_jingli_liao_is_jingli_drink_misread(self):
+        """2027-01-01 存证（1224-122856）：卡名被常客气泡遮住读成「精力料」，
+        右侧详情标题「精力饮料」（精力+20）；按误读纠正，不当新商品登记。"""
+        from src.tasks.training import codex
+        from src.tasks.training.places.shop import ShopPlace
+        item = codex.lookup("精力料")
+        self.assertIsNotNone(item)
+        self.assertEqual(item.get("name"), "精力饮料")
+        self.assertEqual(item.get("category"), "stamina")
+        place = ShopPlace()
+        self.assertEqual(place.shop_category("精力料"), "stamina")
+        self.assertEqual(place.stamina_effect({"name": "精力料"}),
+                         ("immediate", 20))
+
     def test_winter_gacha_new_cards_registered(self):
         """2026-12-29 实拍扭蛋三选一：苦寒训练 / 以寒淬骨+ 登记进 winter 扭蛋清单。
 

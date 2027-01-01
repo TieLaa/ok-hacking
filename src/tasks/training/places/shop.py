@@ -48,7 +48,6 @@ from src.tasks.training.constants import (LATE_SHOP_FROM_WEEK,
                                           SHOP_NEVER_BUY,
                                           SHOP_SEASON_WEEKS,
                                           SHOP_STAMINA_ITEMS,
-                                          SHOP_STAMINA_UNKNOWN_ASSUME,
                                           SHOP_TRADE_ATTRIBUTE,
                                           SHOP_TRADE_STAMINA_MAX_FLOOR,
                                           STAMINA_RECOVER_GAP_MIN)
@@ -274,6 +273,30 @@ class ShopPlace:
     # 精力缺口必须 >60 才买；没有「当前精力 <60」这条绝对值条件。
     SHOP_STAMINA_GAP_MIN = STAMINA_RECOVER_GAP_MIN
 
+    def stamina_effect(self, item):
+        """恢复精力商品的 `(类型, 恢复量)`；不是恢复精力商品返回 None。
+
+        详情面板读到的恢复量优先（2026-11-12）：它是游戏当前版本的真值，
+        不受「图鉴没点亮 / 名字是 OCR 错字」影响；读不到才查登记表。
+        """
+        name = item.get("name") or ""
+        # 先按图鉴 OCR 纠错取规范名（2027-01-01：精力料 → 精力饮料），再查恢复量表。
+        name = (codex.lookup(name) or {}).get("name") or name
+        if item.get("detail_category") == "stamina" and item.get("stamina_amount"):
+            return "immediate", item["stamina_amount"]
+        hit = None
+        for word, effect in SHOP_STAMINA_ITEMS.items():
+            if word in name and (hit is None or len(word) > len(hit[0])):
+                hit = (word, effect)
+        if hit is not None:
+            return hit[1]
+        # 表外非精力商品不拦；已确认 stamina 类却没登记恢复量 → 返回未知量
+        # （2026-12-20 怪味饮料基础款漏登就导致 120/130 又买一瓶），门槛只走缺口。
+        if (item.get("detail_category") == "stamina"
+                or self.shop_category(name) == "stamina"):
+            return "immediate", None
+        return None
+
     def shop_stamina_gate(self, item, stamina, stamina_max):
         """这件恢复精力商品过不过三类门槛？返回拒因字符串，None = 能买。
 
@@ -284,31 +307,14 @@ class ShopPlace:
           ③ 接下来几日恢复：当前 / 上限 ≥ 1/2 → 精力还够，拒买
         2026-12-24 用户口径（2026-12-25 澄清）：以上恢复精力商品还要过缺口
         门槛——精力缺口 ≤60 一律拒买（缺口 >60 才买）；不设当前精力绝对值门槛。
-        登记表里恢复量是 None（还没采集到）→ 按 `SHOP_STAMINA_UNKNOWN_ASSUME`
-        保守估算（2026-11-12：满精力照买过一瓶酸奶+，溢出 100 点）；
+        登记表里恢复量是 None（还没采集到）→ 不按估值拦溢出，只走缺口门槛
+        （2027-01-01 用户口径：缺口 >60 本身就是余量）；
         读不到精力/上限 → 不拦（同「周数读不到不过滤」口径，OCR 抖一帧不罢工）。
         """
-        name = item.get("name") or ""
-        # 详情面板读到的恢复量优先（2026-11-12）：它是游戏当前版本的真值，
-        # 不受「图鉴没点亮 / 名字是 OCR 错字」影响；读不到才查登记表。
-        if item.get("detail_category") == "stamina" and item.get("stamina_amount"):
-            kind, amount = "immediate", item["stamina_amount"]
-        else:
-            hit = None
-            for word, effect in SHOP_STAMINA_ITEMS.items():
-                if word in name and (hit is None or len(word) > len(hit[0])):
-                    hit = (word, effect)
-            if hit is None:
-                # 表外非精力商品不拦；但已确认 stamina 类却没登记恢复量
-                # （2026-12-20 怪味饮料基础款漏登就导致 120/130 又买一瓶），
-                # 按保守估值走溢出/门槛。
-                if (item.get("detail_category") == "stamina"
-                        or self.shop_category(name) == "stamina"):
-                    kind, amount = "immediate", None
-                else:
-                    return None
-            else:
-                kind, amount = hit[1]
+        effect = self.stamina_effect(item)
+        if effect is None:
+            return None
+        kind, amount = effect
         if stamina is None or stamina_max is None or stamina_max <= 0:
             return None
         room = max(stamina_max - stamina, 0)
@@ -317,13 +323,8 @@ class ShopPlace:
                 return f"缺口 {room} ≤ 100"
             return None
         if kind == "immediate":
-            assumed = amount is None
-            if assumed:
-                amount = SHOP_STAMINA_UNKNOWN_ASSUME
-            if stamina + amount > stamina_max:
-                note = "，恢复量未登记按 %d 估" % amount if assumed else ""
-                return (f"立刻 {amount} 会溢出"
-                        f"（{stamina}+{amount}>{stamina_max}{note}）")
+            if amount is not None and stamina + amount > stamina_max:
+                return f"立刻 {amount} 会溢出（{stamina}+{amount}>{stamina_max}）"
             if room <= self.SHOP_STAMINA_GAP_MIN:
                 return (f"精力缺口 {room} ≤ {self.SHOP_STAMINA_GAP_MIN}"
                         f"（{stamina}/{stamina_max}）")
@@ -471,8 +472,6 @@ class ShopPlace:
             if isinstance(val, tuple):
                 return val[1]
             return val if isinstance(val, (int, float)) else 0
-        if cat == "stamina" and isinstance(val, tuple):
-            return val[0]
         return val if isinstance(val, (int, float)) else 0
 
     def shop_targets(self):
@@ -909,7 +908,15 @@ class ShopPlace:
             # 期望值只有 N/6，还可能加到不需要的属性上）。
             # 「专属饮料」（两个推荐属性+N）是**确定的**，保持原档。
             attr_sub = 0
-            value = self.shop_value(i)
+            if cat == "stamina":
+                # 2027-01-01 用户口径：恢复精力商品从低级的开始买，高级的最后买。
+                # 主判据是恢复量升序（排序键用 -value）；恢复量读不到时用售价兜底
+                # （便宜的先买、贵的最后；门槛由 60 缺口余量兜住）。
+                effect = self.stamina_effect(i)
+                amount = effect[1] if effect and effect[0] == "immediate" else None
+                value = -(amount if amount is not None else i["price"])
+            else:
+                value = self.shop_value(i)
             if cat == "attribute":
                 target = self.shop_attr_target(i["name"])
                 if attributes.is_random_effect(i["name"]):
@@ -939,7 +946,9 @@ class ShopPlace:
             ranked.append(ShopRank(
                 tier, quality, 0 if i["price"] == 0 else 1, slot,
                 attr_sub,
-                0 if self.shop_known(i["name"]) else 1,
+                # 2027-01-01：恢复精力商品一律按恢复量/售价排序，
+                # 「名字未登记」不把它整体压到已登记商品后面。
+                0 if cat == "stamina" or self.shop_known(i["name"]) else 1,
                 self._target_penalty(i),
                 -value, i["price"], i["y"], i))
         if not ranked:

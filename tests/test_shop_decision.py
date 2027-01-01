@@ -487,6 +487,42 @@ class ShopDecisionBaseline(unittest.TestCase):
             [item("精力饮料++", 50), item("投射教科书+", 150)],
             stamina=50, stamina_max=130), "精力饮料++")
 
+    def test_shop_stamina_low_level_bought_before_high_level(self):
+        """2027-01-01 用户口径：商店恢复精力商品从低级的开始买，高级的最后买。"""
+        # 同系列：基础（+20）→ +（+45）→ ++（+70）按恢复量升序。
+        drinks = [item("精力饮料++", 70), item("精力饮料+", 50),
+                  item("精力饮料", 30)]
+        self.assertEqual(self.pick(drinks, stamina=50, stamina_max=130),
+                         "精力饮料")
+        self.assertEqual(self.pick(drinks[:2], stamina=50, stamina_max=130),
+                         "精力饮料+")
+        # 跨系列同样按恢复量：酸奶(+60) 先于 精力饮料++(+70)，
+        # 怪味饮料(+30) 先于 酸奶(+60)。
+        self.assertEqual(self.pick(
+            [item("精力饮料++", 70), item("酸奶", 100)],
+            stamina=50, stamina_max=130), "酸奶")
+        self.assertEqual(self.pick(
+            [item("酸奶", 100), item("怪味饮料", 25)],
+            stamina=50, stamina_max=130), "怪味饮料")
+
+    def test_shop_stamina_unknown_amount_falls_back_to_price(self):
+        """恢复量读不到时按售价兜底：便宜的先买，贵的最后。"""
+        def unknown(name, price):
+            it = item(name, price)
+            it["detail_category"] = "stamina"
+            return it
+
+        cheap = unknown("神秘补给剂甲", 30)
+        pricey = unknown("神秘补给剂乙", 100)
+        self.assertEqual(self.pick(
+            [pricey, cheap], stamina=50, stamina_max=130), cheap["name"])
+        self.assertEqual(self.pick(
+            [item("精力饮料++", 70), unknown("神秘补给剂甲", 30)],
+            stamina=50, stamina_max=130), "神秘补给剂甲")
+        self.assertEqual(self.pick(
+            [item("精力饮料", 30), unknown("神秘补给剂乙", 120)],
+            stamina=50, stamina_max=130), "精力饮料")
+
     # ---------- 2026-12-17 新购买口径：白名单 / 专属档 / 属性禁令 ----------
     def test_training_exclusive_tier_order(self):
         # 精力 → 牛奶 → 同心护符 → 教程/指导书（同级）→ 教科书。
@@ -615,11 +651,16 @@ class ShopDecisionBaseline(unittest.TestCase):
         # 基础款 30：120/130 再喝会溢出，必须拦
         self.assertIn("溢出", task.shop_stamina_gate(
             {"name": "怪味饮料"}, 120, 130) or "")
-        # 已归 stamina 但表里漏登恢复量的：按保守估值 45 拦，不再放行
+        # 已归 stamina 但表里漏登恢复量的：不按估值拦溢出，只走缺口门槛；
+        # 缺口 30 ≤ 60 拒买（2027-01-01 用户口径：60 缺口就是余量）。
         why = task.shop_stamina_gate(
             {"name": "神秘补给剂", "price": 50, "detail_category": "stamina"},
             100, 130)
-        self.assertIn("溢出", why or "")
+        self.assertIn("精力缺口 30", why or "")
+        # 缺口 >60 时未登记恢复量照常买（不被溢出估值误拦）
+        self.assertIsNone(task.shop_stamina_gate(
+            {"name": "神秘补给剂", "price": 50, "detail_category": "stamina"},
+            60, 130))
         # 非精力商品不在恢复表里，照常不拦
         self.assertIsNone(task.shop_stamina_gate(
             {"name": "投射教科书", "price": 100}, 100, 130))
