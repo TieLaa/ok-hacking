@@ -619,15 +619,50 @@ class WinterSubjectParserTest(unittest.TestCase):
 
         return Parser()
 
-    def test_yellow_mate_icon_on_gold_pill(self):
-        """金色 MAX 科目按钮上黄色小人（餐车）与底色同色，靠模板匹配补回。"""
+    @staticmethod
+    def _mate_color(hue):
+        import cv2
+        import numpy as np
+        hsv = np.uint8([[[hue, 200, 200]]])
+        return cv2.cvtColor(hsv, cv2.COLOR_HSV2BGR)[0, 0].tolist()
+
+    def _paint_mate(self, task, color, cx, cy):
+        mask = task._winter_mate_templates(900)[color] > 0.5
+        hh, ww = mask.shape
+        x1, y1 = int(cx - ww / 2), int(cy - hh / 2)
+        patch = task.frame[y1:y1 + hh, x1:x1 + ww]
+        patch[mask] = self._mate_color(task._mate_hue[color])
+
+    def test_winter_mate_icons_match_all_three_colors(self):
+        """三色小人统一色块模板：按行归属正确、颜色不串。"""
         from ok import Box
         task = self._task()
-        tpl = task._winter_mate_template(40)
-        self.assertIsNotNone(tpl)
-        task.frame[:] = (80, 170, 250)          # BGR 橙黄按钮底色
+        task._mate_hue = {"green": 60, "yellow": 22, "purple": 140}
+        task.frame[:] = (60, 60, 60)
+        specs = [("投射", 1288, 173, "green", "球场"),
+                 ("防守", 1386, 393, "yellow", "餐车"),
+                 ("体能", 1374, 502, "purple", "营舍")]
+        boxes = []
+        for name, x, y, color, _b in specs:
+            box = Box(x, y, 89, 50, name=name)
+            boxes.append(box)
+            self._paint_mate(task, color,
+                             box.x + box.width / 2 + 80,
+                             box.y + box.height / 2 - 40)
+        task.subjects_from_texts = lambda ts: {b.name: b for b in ts}
+        icons = task.read_winter_icons(boxes)
+        self.assertEqual({k: (v["color"], v["building"]) for k, v in icons.items()},
+                         {name: (color, building)
+                          for name, _x, _y, color, building in specs})
+
+    def test_yellow_mate_icon_on_gold_pill(self):
+        """金色按钮底色（与小人邻近）上仍能识别黄色餐车小人。"""
+        from ok import Box
+        task = self._task()
+        task._mate_hue = {"green": 60, "yellow": 22, "purple": 140}
+        task.frame[:] = self._mate_color(8)      # 金橙色按钮底色
         cx, cy = 1498, 488
-        task.frame[cy - 20:cy + 20, cx - 20:cx + 20] = tpl
+        self._paint_mate(task, "yellow", cx, cy)
         texts = [Box(1374, 502, 90, 51, name="体能"),
                  Box(1386, 393, 88, 51, name="防守")]
         task.subjects_from_texts = lambda ts: {b.name: b for b in ts}
@@ -635,6 +670,22 @@ class WinterSubjectParserTest(unittest.TestCase):
         self.assertEqual(icons.get("体能", {}).get("building"), "餐车")
         self.assertEqual(icons["体能"]["color"], "yellow")
         self.assertNotIn("防守", icons)
+
+    def test_green_mate_icon_touching_rainbow_border(self):
+        """体能绿色小人与上方彩虹框绿边连成一片时仍按模板识别。"""
+        from ok import Box
+        task = self._task()
+        task._mate_hue = {"green": 60, "yellow": 22, "purple": 140}
+        task.frame[:] = (60, 60, 60)
+        cx, cy = 1498, 488
+        task.frame[445:465, 1320:1540] = self._mate_color(60)  # 彩虹框绿边
+        self._paint_mate(task, "green", cx, cy)
+        texts = [Box(1374, 502, 90, 51, name="体能"),
+                 Box(1386, 393, 88, 51, name="防守")]
+        task.subjects_from_texts = lambda ts: {b.name: b for b in ts}
+        icons = task.read_winter_icons(texts)
+        self.assertEqual(icons.get("体能", {}).get("building"), "球场")
+        self.assertEqual(icons["体能"]["color"], "green")
 
     def test_buildings_sum_all_plus_including_lamp(self):
         task = self._task()

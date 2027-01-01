@@ -57,10 +57,10 @@ GOLD_FRAME_W = (0.15, 0.26)     # 两条框边的跨度：真框 0.20~0.22，阳
 # 金框行的小人模板匹配下限（2026-12-02，48 张人工标注）：
 # 真小人 0.76~0.88，纯金框右端 0.13~0.26，0.5 是两者中线。
 MATE_ICON_MATCH_MIN = 0.5
-# 雪原科目页黄色小人（餐车）模板匹配下限（2026-12-25 实拍 108 帧）：
-# 第 4 周起科目按钮会变成金/橙色（MAX 页），黄色小人和按钮底色连成一片，
-# 颜色连通域会并进整块按钮而丢失；模板匹配真小人 0.67~1.0，其余 <0.6。
-WINTER_MATE_MATCH_MIN = 0.65
+# 雪原科目页三色小人（球场/餐车/营舍）统一色块模板匹配下限：
+# 2027-01-01 实拍 2741 帧复核，颜色连通域会被金按钮/彩虹框/星光并块漏检；
+# 背景峰值最高 0.422，真小人最低 ~0.53，0.5 落在空档内。
+WINTER_MATE_MATCH_MIN = 0.5
 # 金框像素的**颜色**判据（2026-11-02，用户报「最后一个意识有金框没识别到」）。
 #
 # 事故复盘（最后一局 23:59:57，日志原文）：
@@ -3714,7 +3714,12 @@ class TrainingParsersMixin:
         return out
 
     def read_winter_icons(self, texts):
-        """科目卡右上角彩色小人：返回 `{科目: {color, building, x, y}}`。"""
+        """科目卡右上角彩色小人：返回 `{科目: {color, building, x, y}}`。
+
+        三色统一用色块模板匹配：颜色连通域会被同色的金按钮、彩虹框或星光
+        并成一大块/变形而漏检（2027-01-01 实拍复核）。模板只看科目区掩码
+        与模板掩码的相关性，邻接同色像素不会破坏小人的形状。
+        """
         frame = getattr(self, "frame", None)
         if frame is None or not getattr(frame, "any", lambda: True)():
             return {}
@@ -3727,49 +3732,40 @@ class TrainingParsersMixin:
         hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
         H, S, V = hsv[:, :, 0], hsv[:, :, 1], hsv[:, :, 2]
         masks = {
-            "green": (H >= 35) & (H <= 90) & (S > 70) & (V > 80),
-            "yellow": (H >= 10) & (H < 35) & (S > 70) & (V > 80),
-            "purple": (H >= 122) & (H <= 170) & (S > 70) & (V > 80),
+            "green": ((H >= 35) & (H <= 90) & (S > 70) & (V > 80)).astype(np.float32),
+            "yellow": ((H >= 10) & (H < 35) & (S > 70) & (V > 80)).astype(np.float32),
+            "purple": ((H >= 122) & (H <= 170) & (S > 70) & (V > 80)).astype(np.float32),
         }
         icons = []
-        lo, hi = int(30 * h / 900), int(50 * h / 900)
-        for color, mask in masks.items():
-            n, _lab, st, ce = cv2.connectedComponentsWithStats(
-                mask.astype(np.uint8), 8)
-            for i in range(1, n):
-                x, y, ww, hh, area = st[i]
-                if not (lo <= ww <= hi and lo <= hh <= hi and area >= 300):
-                    continue
-                icons.append((float(ce[i][0]) + x0, float(ce[i][1]) + y0, color))
-        # 2026-12-25：金/橙色 MAX 科目按钮上，黄色小人（餐车）和按钮底色同色，
-        # 颜色连通域会并成整块按钮被尺寸过滤掉；模板匹配补回黄色小人。
-        size = max(1, int(round(40 * h / 900.0)))
-        tpl = self._winter_mate_template(size)
-        if (tpl is not None and roi.shape[0] >= size
-                and roi.shape[1] >= size):
-            res = cv2.matchTemplate(roi, tpl, cv2.TM_CCOEFF_NORMED)
+        for color, tpl in self._winter_mate_templates(h).items():
+            th, tw = tpl.shape[:2]
+            if roi.shape[0] < th or roi.shape[1] < tw:
+                continue
+            res = cv2.matchTemplate(masks[color], tpl, cv2.TM_CCOEFF_NORMED)
             while res.size:
                 _mn, mx, _ml, loc = cv2.minMaxLoc(res)
                 if mx < WINTER_MATE_MATCH_MIN:
                     break
-                cx = loc[0] + size / 2 + x0
-                cy = loc[1] + size / 2 + y0
-                if not any(abs(cx - ix) <= 10 and abs(cy - iy) <= 10
-                           for ix, iy, _c in icons):
-                    icons.append((cx, cy, "yellow"))
-                res[max(0, loc[1] - 8):loc[1] + 9,
-                    max(0, loc[0] - 8):loc[0] + 9] = -1
+                icons.append((float(loc[0]) + tw / 2.0 + x0,
+                              float(loc[1]) + th / 2.0 + y0,
+                              color, float(mx)))
+                res[max(0, loc[1] - 15):loc[1] + 16,
+                    max(0, loc[0] - 15):loc[0] + 16] = -1
         if not icons:
             return {}
+        scale = h / 900.0
         out = {}
         for name, box in self.subjects_from_texts(texts).items():
-            cy = box.y + box.height / 2
+            cy = box.y + box.height / 2.0
+            bx = box.x + box.width / 2.0
             best = None
-            for ix, iy, color in icons:
-                dy = abs((cy - iy) - 40 * h / 900.0)
-                if dy > 26 * h / 900.0:
+            for ix, iy, color, score in icons:
+                dy = abs((cy - iy) - 40 * scale)
+                if dy > 26 * scale:
                     continue
-                dx = abs(ix - (box.x + box.width / 2))
+                dx = ix - bx
+                if not (0 <= dx <= 150 * scale):
+                    continue
                 if best is None or (dx, dy) < best[0]:
                     best = ((dx, dy), color, ix, iy)
             if best is not None:
@@ -3782,20 +3778,32 @@ class TrainingParsersMixin:
     _WINTER_MATE_TPL = None
 
     @classmethod
-    def _winter_mate_template(cls, size):
-        """雪原黄色小人模板（`assets/winter_mate_icon.png`，40x40）按分辨率缩放。"""
+    def _winter_mate_templates(cls, h):
+        """雪原三色小人色块模板（灰度 mask PNG）按画面高度缩放。"""
         if cls._WINTER_MATE_TPL is None:
-            path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                                "assets", "winter_mate_icon.png")
-            try:
-                buf = np.fromfile(path, dtype=np.uint8)
-                cls._WINTER_MATE_TPL = cv2.imdecode(buf, cv2.IMREAD_COLOR)
-            except OSError:
-                cls._WINTER_MATE_TPL = None
-        if cls._WINTER_MATE_TPL is None:
-            return None
-        return cv2.resize(cls._WINTER_MATE_TPL, (int(size), int(size)),
-                          interpolation=cv2.INTER_AREA)
+            base = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                "assets")
+            loaded = {}
+            for color in cls.WINTER_ICON_BUILDING:
+                path = os.path.join(base, f"winter_mate_{color}.png")
+                try:
+                    buf = np.fromfile(path, dtype=np.uint8)
+                    loaded[color] = cv2.imdecode(buf, cv2.IMREAD_GRAYSCALE)
+                except OSError:
+                    loaded[color] = None
+            cls._WINTER_MATE_TPL = loaded
+        scale = h / 900.0
+        out = {}
+        for color, mask in cls._WINTER_MATE_TPL.items():
+            if mask is None:
+                continue
+            tw = max(1, int(round(mask.shape[1] * scale)))
+            th = max(1, int(round(mask.shape[0] * scale)))
+            if (tw, th) != (mask.shape[1], mask.shape[0]):
+                mask = cv2.resize(mask, (tw, th),
+                                  interpolation=cv2.INTER_AREA)
+            out[color] = mask.astype(np.float32) / 255.0
+        return out
 
     def _fold_winter_plus(self, value):
         """整帧 OCR 把上限残字粘在 +N 末尾（`+91`/`+81`/`+181`）时折回真值。"""
