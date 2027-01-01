@@ -9,11 +9,12 @@ lists the entries of **every** version between the installed one and the target.
 
 ## v0.4.4
 
-- 这个版本大幅改动了商店的识别逻辑，大大提升了识别质量
+- 这个版本大幅改动了商店的识别逻辑，大大提升了识别质量，同时根据群友意见大量修改了逻辑，感谢各位群友的帮助，祝大家新年快乐！
 - Winter shop now reads both pages before choosing what to buy: it checks page 1 again before leaving, remembers remaining items for next visit, and no longer stalls buying blue cards after free items.
 - Shop details: leaves immediately when sold out; confirms via item details when cards are covered by bubbles; buys stamina recovery from low to high; buys only stamina items in week 1; fixed the 白神 shop chooser being treated as gacha.
 - Subject selection: candidates require teammate icons again (consistent between old and winter pages; frame-only subjects are excluded), fixed winter icon detection, and waits a bit longer after selecting a subject before reading the failure rate.
 - Fixed yellow event cards misreading "获得<skill>" as a generic effect and choosing stamina over a skill: skills now win over stamina again.
+- Winter building-material weights adjusted: non-style buildings and extreme/severe-cold reduction go from 50% to 80% so they are not over-penalized.
 - Clicking anywhere on toast labels now dismisses them; no need to find the small X.
 
 ## v0.4.3
