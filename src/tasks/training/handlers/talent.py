@@ -542,12 +542,50 @@ class TalentHandlers:
     # ==================== 最爱抽奖（天赋【最爱抽奖】：白神时久） ====================
 
     FAVORITE_DRAW_TITLE = labels.FAVORITE_DRAW_TITLE
+    FAVORITE_DRAW_SHOP_MARKS = labels.FAVORITE_DRAW_SHOP_MARKS
     # 点过「确定」但页面还没切走：补点窗口（和其它三选一页一致）。
     DRAW_CONFIRM_LOCK = 2.5
     # 同一张卡连续两拍还在这一页 = 点不动（多半是抽奖券/钢材不够）→ 降一档。
     DRAW_STALL_SECONDS = 10.0
     # 超过这么久没见这页（换页 / 换局）→ 跳过集作废，免得明天还跳过金卡。
     DRAW_RESET_SECONDS = 15.0
+
+    def favorite_draw_page(self, texts):
+        """是不是白神/最爱抽奖的店铺三选一页？
+
+        2027-01-01 冬季实拍：页头变成和扭蛋购买页共用的「带来额外的扭蛋收益！」，
+        此时必须同时命中 ≥2 个商家卡名词根才算（真扭蛋页卡名是属性效果，不命中）。
+        """
+        if self.match_text(texts, self.FAVORITE_DRAW_TITLE) is not None:
+            return True
+        if self.match_text(texts, labels.STREET_TITLE) is None:
+            return False
+        hits = sum(1 for mark in self.FAVORITE_DRAW_SHOP_MARKS
+                   if self.match_text(texts, mark) is not None)
+        return hits >= 2
+
+    def favorite_draw_cards(self, texts):
+        """三张商家卡的标题框（按商家卡名词根取，不靠 quality_cards 的行聚类）。
+
+        2027-01-01 实拍：三张商家卡标题中心 y=350/351 正好压在 QUALITY_ROW_TOL 的
+        分桶边界，`quality_cards` 把标题行拆成 1+2 后改选卡正文那行，名字变成
+        「保钱包饱满。」；直接按专属词根取标题框，品质仍按标题条底色判。
+        """
+        cards = []
+        for mark in self.FAVORITE_DRAW_SHOP_MARKS:
+            hits = [t for t in texts
+                    if mark in t.name.strip()
+                    and 2 <= len(t.name.strip()) <= 12
+                    and self.QUALITY_CARD_ROWS[0] <= (t.y + t.height / 2) / self.height
+                    <= self.QUALITY_CARD_ROWS[1]]
+            if not hits:
+                continue
+            t = min(hits, key=lambda b: abs(
+                (b.y + b.height / 2) / self.height - 0.39))
+            cards.append({"box": t, "name": t.name.strip(),
+                          "quality": self.card_quality_color(t), "mates": 0})
+        cards.sort(key=lambda c: c["box"].x)
+        return cards
 
     def handle_favorite_draw(self, texts):
         """天赋【最爱抽奖】（白神时久）的店铺三选一：买得起的最贵，再点「确定」。
@@ -564,12 +602,23 @@ class TalentHandlers:
         每换一个角色就失效。
 
         金卡身上的黄色角标是游戏默认光标，不是推荐（同炒股页黄角标的教训）。
+
+        2027-01-01 冬季实拍：页头会变成和扭蛋购买页共用的「带来额外的扭蛋收益！」，
+        由 `favorite_draw_page` 结合商家卡名词根认领（排在 handle_street 之前）；
+        页面提示「请选择一个选项」= 上一拍点卡没选中，清掉降档标记重选，别误判买不起。
         """
-        if self.match_text(texts, self.FAVORITE_DRAW_TITLE) is None:
+        if not self.favorite_draw_page(texts):
             return False
-        cards = self.quality_cards(texts)
+        cards = self.favorite_draw_cards(texts)
+        if len(cards) < 2:
+            cards = self.quality_cards(texts)
         if len(cards) < 2:
             return False                     # 标题认出来了但卡片还没淡入
+
+        if self.match_text(texts, "请选择一个选项") is not None:
+            self._draw_confirmed_at = 0.0
+            self._draw_last = None
+            self.log_warning("最爱抽奖：页面提示「请选择一个选项」→ 重选当前卡，不降档")
 
         # 已经点过「确定」但页面还没切走（切页有淡出动画）：补点，别重新选
         if (time.monotonic() - getattr(self, "_draw_confirmed_at", 0.0)

@@ -15205,6 +15205,73 @@ class FavoriteDraw(unittest.TestCase):
         self.assertGreater(task.actions[0][1], int(self.W * 0.70))   # 最右的金卡
         self.assertEqual(task.actions[1][1], "确定")
 
+    def test_shared_gacha_banner_recalled_from_shop_cards(self):
+        """2027-01-01 冬季实拍：页头变成和扭蛋页共用的「带来额外的扭蛋收益！」，
+        靠三张商家卡名词根仍要认领这页并选金卡。"""
+        texts = self._texts(title=False)
+        texts.append(box(700, 130, "带来额外的扭蛋收益！", 360, 50))
+        task = DryRunTask(self._frame(("蓝", "紫", "金")), texts)
+        self.assertTrue(task.favorite_draw_page(texts))
+        self.assertTrue(task.handle_favorite_draw(texts))
+        kinds = [a[0] for a in task.actions]
+        self.assertEqual(kinds, ["click", "click_box"])
+        self.assertGreater(task.actions[0][1], int(self.W * 0.70))
+        self.assertEqual(task.actions[1][1], "确定")
+
+    def test_real_gacha_page_with_same_banner_not_claimed(self):
+        """同一句页头的真扭蛋页（卡名是属性效果）不能被最爱抽奖抢走。"""
+        texts = [box(760, 130, "带来额外的扭蛋收益！", 400, 70),
+                 box(480, 540, "意识增加+", 280, 60),
+                 box(960, 540, "防守增加+", 280, 60),
+                 box(1440, 540, "弹跳专注", 280, 60),
+                 box(760, 950, "确定", 200, 60)]
+        task = DryRunTask(self._frame(("紫", "紫", "紫")), texts)
+        self.assertFalse(task.favorite_draw_page(texts))
+        self.assertFalse(task.handle_favorite_draw(texts))
+        self.assertEqual(task.actions, [])
+
+    def test_split_title_row_uses_shop_titles_not_body_text(self):
+        """2027-01-01 实拍坐标：中间商家卡标题 y=335 和另外两张 y=333 被
+        QUALITY_ROW_TOL 分桶拆成 1+2，旧 quality_cards 会改选卡正文那行
+        （名字变「保钱包饱满。」）；按商家卡名词根取应仍是三张店名。"""
+        H, W = 900, 1600
+        frame = np.zeros((H, W, 3), dtype=np.uint8)
+        for cx, quality in zip((409, 800, 1191), ("蓝", "紫", "金")):
+            bgr = cv2.cvtColor(
+                np.array(self.COLORS[quality], np.uint8).reshape(1, 1, 3),
+                cv2.COLOR_HSV2BGR)[0, 0].tolist()
+            frame[330:370, cx - 96:cx + 96] = bgr
+        texts = [
+            box(649, 129, "请选择要前往的店铺", 300, 38),
+            box(277, 333, "风格过时的杂货铺", 264, 35),
+            box(652, 335, "设计时尚的百货商场", 295, 32),
+            box(1060, 335, "装修奢华的玩偶店", 263, 32),
+            box(270, 450, "么好东西。", 124, 32),
+            box(660, 450, "有趣的商品？", 156, 32),
+            box(1052, 450, "保钱包饱满。", 151, 31),
+            box(414, 582, "0", 26, 33),
+            box(804, 580, "5", 29, 37),
+            box(1188, 579, "10", 46, 39),
+            box(757, 799, "确定", 83, 46),
+        ]
+        task = DryRunTask(frame, texts)
+        cards = task.favorite_draw_cards(texts)
+        self.assertEqual([c["name"] for c in cards],
+                         ["风格过时的杂货铺", "设计时尚的百货商场", "装修奢华的玩偶店"])
+        self.assertEqual([c["quality"] for c in cards], ["蓝", "紫", "金"])
+
+    def test_please_select_prompt_reclicks_same_card(self):
+        """页面提示「请选择一个选项」= 上拍点卡没选中 → 重选金卡，不许降档到紫卡。"""
+        texts = self._texts()
+        task = DryRunTask(self._frame(("蓝", "紫", "金")), texts)
+        self.assertTrue(task.handle_favorite_draw(texts))
+        task.actions.clear()
+        texts2 = texts + [box(650, 430, "请选择一个选项", 300, 50)]
+        self.assertTrue(task.handle_favorite_draw(texts2))
+        self.assertEqual([a[0] for a in task.actions], ["click", "click_box"])
+        self.assertGreater(task.actions[0][1], int(self.W * 0.70))
+        self.assertEqual(task.actions[1][1], "确定")
+
     def test_downgrades_when_confirm_does_nothing(self):
         """金卡买不起（点确定还停在这页）→ 下一拍改点紫卡（5 券）。"""
         texts = self._texts()
