@@ -269,6 +269,23 @@ class ShopPlace:
             return None, "商店按钮上方没有「新品上市」提示"
         return best, "「%s」在商店按钮上方" % best.name.strip()
 
+    # 全店售罄提示（2027-01-01 用户截图）：画面中间固定区域的蓝底白字「商品已售罄」。
+    # 卡片自带的「已售罄」小标签中心分别落在区域外（x≈0.22/0.49 或 y≈0.50/0.78），不误命中。
+    SHOP_SOLD_OUT_REGION = (0.25, 0.52, 0.47, 0.68)
+
+    def shop_sold_out(self, texts):
+        """中间固定区域出现「已售罄」大字 → 全部商品售罄（直接关店）。"""
+        x1, y1, x2, y2 = self.SHOP_SOLD_OUT_REGION
+        for t in texts or []:
+            s = (t.name or "").strip()
+            if "售罄" not in s and "售磬" not in s:
+                continue
+            cx = (t.x + t.width / 2) / self.width
+            cy = (t.y + t.height / 2) / self.height
+            if x1 <= cx <= x2 and y1 <= cy <= y2:
+                return True
+        return False
+
     # ---------- 买哪件（纯判断） ----------
 
     def shop_items(self, texts):

@@ -381,7 +381,8 @@ class DayCycleMixin:
                      if key == getattr(self, "_shop_try_key", None) else 1)
         self._shop_try_key, self._shop_try_count = key, tries
         self._shop_at = time.monotonic()
-        self.click_box(box, after_sleep=0.9)
+        # 2027-01-01 用户口径：进店后的横幅/特效动画与购买后同性质 → 同样等 1 秒再识别。
+        self.click_box(box, after_sleep=1.0)
         if badge is not None:
             self.log_info(f"{week_tag}：看到「{badge.name.strip()}」→ 进店"
                           f"（按「{policy}」买｜星期{day or '?'}"

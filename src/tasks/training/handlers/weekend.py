@@ -282,6 +282,12 @@ class WeekendHandlers:
             self._shop_aligned = False
         self._shop_day = entry_key
 
+        # 2027-01-01 用户口径：中间固定区域蓝底白字「商品已售罄」= 全部售罄 → 直接关店。
+        if self.shop_sold_out(texts):
+            self.log_info("商店：全部商品已售罄 → 关店")
+            self.finish_shop(texts)
+            return True
+
         # 2026-12-25 用户口径：有时打开商店首屏不在第一位商品上（沿用上次滚动位置）。
         # 新版货架进店先下滑一次对齐到第一个商品（只允许一次，不循环），再 OCR 识别。
         if (not getattr(self, "_shop_aligned", False)
@@ -509,6 +515,15 @@ class WeekendHandlers:
         # 售罄/不完整卡本来就不在 items 里，也不会被拦。
         unknown = [i for i in items if not codex.known(i["name"])]
         if unknown and winter_review.guard_active(self):
+            # 2027-01-01 用户口径：未识别商品先走详情面板二次确认；详情读不到
+            # （标题对不上，多是画面还在动画/特效遮住卡名）不算真未知——下一拍
+            # 重读详情确认；详情确认后仍是未知（真未知商品）才停下等推理。
+            unseen = [i for i in unknown if not i.get("detail")]
+            if unseen:
+                self.log_info(
+                    "商店：未识别商品「" + "、".join(i["name"] for i in unseen)
+                    + "」详情未确认（标题对不上）→ 下一拍重读详情")
+                return True
             for i in unknown:
                 extra = {k: i.get(k) for k in
                          ("price", "quality", "stock", "detail_category") if i.get(k) is not None}

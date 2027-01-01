@@ -11100,6 +11100,82 @@ class PurchaseRules(unittest.TestCase):
         self.assertTrue(task.handle_shop(texts))
         self.assertIn("买「精力饮料」", "".join(task.logs))
 
+    def test_shop_unknown_detail_miss_retries_without_skipping(self):
+        """2027-01-01 用户口径：未识别商品先走详情二次确认；详情读不到（标题对不上）
+        不算真未知 → 下一拍重读详情，不跳过该卡、不挂等待；详情确认后才定夺。"""
+        from unittest import mock
+        from src.tasks.training import winter_review
+        task, texts = self._shop([("投射秘籍", 60)], money=500, style="商店流")
+        texts.append(box(497, 121, "本期商店已补给：0/6次", 280, 30))
+        task._winter_guard = True
+        task._shop_aligned = True
+        task._shop_try_key = (2, "一")
+        task._shop_day = (2, "一")
+        ghost = {"name": "新芽", "price": 30, "quality": "金",
+                 "sold_out": False, "complete": True, "x": 240, "y": 250}
+        live = {"name": "投射秘籍", "price": 60, "quality": "紫",
+                "sold_out": False, "complete": True, "x": 500, "y": 300}
+        task._shop_parse = {
+            "complete": True, "legacy": False, "cards": [ghost, live],
+            "items": [ghost, live], "banners": [], "unassigned": [], "suspicious": []}
+        task.shop_items = lambda texts=None: task._shop_parse["items"]
+
+        def select(item):
+            if item["name"] == "投射秘籍":
+                return "投射秘籍", [box(950, 280, "投射秘籍", 200, 50)]
+            return None, []
+
+        task.shop_select = select
+        with mock.patch.object(winter_review, "guard_unknown") as guarded:
+            for _ in range(5):
+                self.assertTrue(task.handle_shop(texts))
+        guarded.assert_not_called()
+        self.assertIsNone(getattr(task, "_winter_wait", None))
+        self.assertIn("下一拍重读详情", "".join(task.logs))
+        self.assertNotIn("跳过该卡", "".join(task.logs))
+        self.assertNotIn("买「投射秘籍」", "".join(task.logs))
+
+    def test_shop_unknown_with_detail_read_still_waits(self):
+        """详情确认读到了（真未知商品）→ 仍走冬季等待推理。"""
+        from unittest import mock
+        from src.tasks.training import winter_review
+        task, texts = self._shop([("投射秘籍", 60)], money=500, style="商店流")
+        texts.append(box(497, 121, "本期商店已补给：0/6次", 280, 30))
+        task._winter_guard = True
+        task._shop_aligned = True
+        task._shop_try_key = (2, "一")
+        task._shop_day = (2, "一")
+        ghost = {"name": "未知新商品", "price": 30, "quality": "金",
+                 "sold_out": False, "complete": True, "x": 240, "y": 250}
+        task._shop_parse = {
+            "complete": True, "legacy": False, "cards": [ghost],
+            "items": [ghost], "banners": [], "unassigned": [], "suspicious": []}
+        task.shop_items = lambda texts=None: task._shop_parse["items"]
+        task.shop_select = lambda item: ("未知新商品", [
+            box(950, 280, "未知新商品", 200, 50),
+            box(950, 500, "随机属性+30", 200, 40)])
+        with mock.patch.object(winter_review, "guard_unknown") as guarded:
+            task.handle_shop(texts)
+        guarded.assert_called_once()
+
+    def test_shop_sold_out_overlay_closes(self):
+        """2027-01-01 用户截图：中间固定区域蓝底白字「商品已售罄」→ 全店售罄直接关店。"""
+        task, texts = self._shop([("投射秘籍+", "已售罄")], money=500)
+        # 1920x1080 下中心 (0.358, 0.611) → (687, 660)，落在固定区域里
+        texts.append(box(574, 630, "商品已售罄", 227, 49))
+        closed = []
+        task.finish_shop = lambda texts=None: closed.append(True)
+        self.assertTrue(task.handle_shop(texts))
+        self.assertTrue(closed)
+        self.assertIn("全部商品已售罄", "".join(task.logs))
+
+    def test_shop_sold_out_ignores_card_labels(self):
+        """卡片上的「已售罄」小标签不在中间固定区域 → 不触发全店售罄。"""
+        task, texts = self._shop([("投射秘籍+", "已售罄")], money=500)
+        # 卡面标签位置 (0.225, 0.501) → (432, 541)，在区域外
+        texts.append(box(390, 520, "已售罄", 88, 38))
+        self.assertFalse(task.shop_sold_out(texts))
+
     def test_shop_empty_incomplete_frame_waits_instead_of_closing(self):
         """2026-12-25 实拍：买完回店空帧不能当「本页没有可买的」去上滑/关店。"""
         task, texts = self._shop([("精力饮料", 30)], money=500)
