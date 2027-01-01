@@ -2,7 +2,7 @@
 
 2026-12-24 用户口径：ok-hacking 的提示一律显示在**窗口正中**，不再从标题栏
 下方往下排 —— 那里正压着监控页第一行的「流派 / 队长」。
-需要人确认的提示（训练结果、未识别对象）**不自动关闭**，只能点 X 关掉。
+需要人确认的提示（训练结果、未识别对象）**不自动关闭**，点 X 或点标签内容任意处关掉。
 
 为什么打补丁而不是逐个调用点改坐标：提示都走 ok-script 的
 `kit.feedback._ToastHost.layout`，在那里改一次，`notify=True`、监控页
@@ -42,6 +42,22 @@ def install():
         return
     _center_layout._okh_centered = True
     feedback._ToastHost.layout = _center_layout
+
+    # 2027-01-01 用户口径：点标签内容任意处即可关闭（常驻提示堆很多时不必逐个点小 X）。
+    # 事件会从 Label/空白处冒泡到 Toast；Toast 里的按钮自己接收事件，不受影响。
+    if not getattr(feedback.Toast.mousePressEvent, "_okh_click_close", False):
+        from PySide6.QtCore import Qt
+
+        original_press = feedback.Toast.mousePressEvent
+
+        def _close_on_click(self, event):
+            if event.button() == Qt.MouseButton.LeftButton:
+                self.close()
+                return
+            original_press(self, event)
+
+        _close_on_click._okh_click_close = True
+        feedback.Toast.mousePressEvent = _close_on_click
 
     from ok.ui.qt import MainWindow as mw
 

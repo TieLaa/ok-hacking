@@ -161,6 +161,25 @@ class ResultsTest(unittest.TestCase):
         toast_center._center_layout(host)
         self.assertEqual(host.toasts[0].pos[1], 16)
 
+    def test_toast_click_anywhere_closes(self):
+        """2027-01-01：点提示标签内容任意处即可关闭，不必去点小 X。"""
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QApplication, QWidget
+        from ok.ui.qt.kit import feedback
+        from src.ui import toast_center
+
+        app = QApplication.instance() or QApplication([])
+        toast_center.install()
+        parent = QWidget()
+        self.addCleanup(parent.deleteLater)
+        toast = feedback.show_toast(parent, "消息内容", "标题", duration=0)
+        app.processEvents()
+        QTest.mouseClick(toast.message_label, Qt.MouseButton.LeftButton)
+        app.processEvents()
+        self.assertTrue(toast.isHidden(), "点标签文字区域应关闭提示")
+
     def test_recent_returns_newest_first_across_runs(self):
         """「最近训练」卡的数据：跨 run 读文件，最新的局排最前。"""
         with tempfile.TemporaryDirectory() as folder:

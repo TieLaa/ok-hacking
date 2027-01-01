@@ -158,7 +158,7 @@ def request_wait(task, kind, name):
         from src.ui.toast_center import sticky_notification
         sticky_notification(
             f"等待推理：{KIND_LABEL.get(kind, kind)}「{name}」\n"
-            "补进 winter 清单后自动继续（或点 X 关闭）",
+            "补进 winter 清单后自动继续（或点标签关闭）",
             title="发现未识别内容")
     except Exception:                                # noqa: BLE001
         pass
