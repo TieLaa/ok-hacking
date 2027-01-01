@@ -2957,10 +2957,12 @@ class TrainingParsersMixin:
             box = self.subjects_from_texts(self._ocr_region()).get(name)
             if box is None:
                 return None
-        self.click_box(box, after_sleep=0.15)
-        # 点完取一帧（F2，t≈0.15）：**面板增量、失败率都读这一帧**。
-        # 2026-11-17 用户口径：0.1 秒时横幅偶尔还没画出来（实测差 0.05 秒），
-        # 0.15 刚好；不再等 0.4 秒、也不再连读两拍确认（F3 取消）。
+        self.click_box(box, after_sleep=0.2)
+        # 点完取一帧（F2，t≈0.2）：**面板增量、失败率都读这一帧**。
+        # 2026-11-17 用户口径：0.1 秒时横幅偶尔还没画出来（实测差 0.05 秒）。
+        # 2027-01-01 用户口径：0.15 会拍到失败率药丸淡入的半透明帧（第3周周五
+        # 弹跳只剩「失败率」+「%」、数字没渲染出来 → 按 ?% 兜底选错科目），改 0.2。
+        # 不再等 0.4 秒、也不再连读两拍确认（F3 取消）。
         # 2026-12-10：徽章比横幅更慢，主 0 时由 `read_panel_gains_settled` 换帧重读。
         self.next_frame()
         texts = self._ocr_region()
