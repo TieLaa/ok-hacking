@@ -58,7 +58,7 @@
 #   事项          训练流        商店流        扭蛋流            小游戏流
 #   练 / 休        先进科目页     先进科目页     先进科目页         先进科目页
 #   周四低精力     ——            ——            精力 < 50 直接休   精力 < 50 直接休
-#   周五训练后精力 ——            科目页 <25 就休  ——                ——
+#   周五训练后精力 ——            科目页 <50 就休 科目页 <25 就休 ——                ——
 #   进店           有标签就进     有标签就进     有标签就进         有标签就进
 #   店内买什么     现金/精力/专属档  现金/精力/属性  现金/精力       现金/精力
 #   有出行按钮     见第四节       见第四节       见第四节           见第四节
@@ -143,6 +143,7 @@ class Style:
     discount_bonus = False        # 主地点贴「打折！」且钱差一点时，先绕过去？
     thursday_rest = False         # 周四精力低要不要直接休息？（阈值在 params）
     friday_after_gate = False     # 周五科目页「训练后精力 < 阈值」要不要退出休息？
+    friday_training_gate = False  # 训练流周五同款门槛（阈值 50，与商店流 25 分开）
     early_attribute = False       # 最后一天前能不能买属性商品？（只认已确认属性）
 
     # 划船队友比野餐多几个才改判（与 `RestaurantPlace.MATE_MARGIN` 同一口径，
@@ -280,6 +281,7 @@ class TrainingStyle(Style):
     """
 
     name = "训练流"
+    friday_training_gate = True
 
     def weekend_places(self, ctx):
         """训练流周末：按精力缺口选今天做什么。

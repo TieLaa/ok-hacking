@@ -2888,12 +2888,10 @@
     {
       "source": "shop",
       "name": "特训牛奶",
-      "category": "milk",
+      "category": "stamina_enhance",
       "layer": "conditional",
-      "styles": [
-        "训练流"
-      ],
-      "exclusive": true,
+      "styles": [],
+      "exclusive": false,
       "rank": 0,
       "attr_kind": "",
       "attr_target": "",
@@ -2907,12 +2905,10 @@
     {
       "source": "shop",
       "name": "特训牛奶+",
-      "category": "milk",
+      "category": "stamina_enhance",
       "layer": "conditional",
-      "styles": [
-        "训练流"
-      ],
-      "exclusive": true,
+      "styles": [],
+      "exclusive": false,
       "rank": 0,
       "attr_kind": "",
       "attr_target": "",

@@ -78,6 +78,8 @@ class TrainingTask(TrainingFlowMixin, TrainingParsersMixin, TrainingScoringMixin
         # 当天行程实例（DayState）：按「第N周+星期X」重建，跨天自动重置。
         # 只放一天最多变一次的值；钱/精力不进来（见 daycycle.DayState）。
         self._day = None
+        # 最近一次完整读到的顶栏日期（周, 星期），仅用于日期 OCR 失败兜底
+        self._last_known_day = None
         # 进店只在「比赛日、进比赛之前」（训练流/商店流各一次）+ 第 7 周以后的
         # 「商店上新」；_shop_day 记当天已经逛过的日期键。
         self._shop_day = None

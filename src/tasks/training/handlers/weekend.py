@@ -42,6 +42,11 @@ def gacha_reason_text(cards, best):
 
 class WeekendHandlers:
 
+    # 训练流周末首页「出行」头几拍先等：加训页的横幅/上一格「训练」按钮
+    # 可能比主按钮「出行」晚画出来；这一拍只有「出行」会被 `_is_go_out`
+    # 误认成周末首页，直接点就错过当天加训（2027-01-01 用户口径）。
+    GO_OUT_SETTLE_TICKS = 2
+
     # 扭蛋页「连续几拍读不到卡就放弃」的阈值。
     # 2026-11-01 15:09 实跑：卡面文字先画出来、价格药丸后画出来，中间那一拍
     # 旧判据（2 拍）正好卡在「卡面在、价格没有」这个中间态上 → 退出，白丢一次扭蛋。
@@ -632,7 +637,7 @@ class WeekendHandlers:
         # 回店重新给满等待额度（否则旧的连续空帧计数会立刻超限）。
         self._shop_empty_ticks = 0
         self._shop_reconfirm_miss = {}   # 买完进入新动画阶段，动画容忍重新计
-        self.click(int(self.width * 0.79), int(self.height * 0.84), after_sleep=0.8)
+        self.click(int(self.width * 0.79), int(self.height * 0.84), after_sleep=1.0)
         self.log_info(f"商店：买「{pick['name']}」{pick['price']}（{pick['quality']}｜零用钱 {money}）")
 
         confirm = self.find_text(labels.BUTTONS["confirm"], region_name="confirm_bar")
@@ -1342,6 +1347,7 @@ class WeekendHandlers:
                 st.current_step = st.current_step._replace(probe=False)
             self.log_info(f"扭蛋：零用钱 {money} ≥ {gate} → 探卡池转正常购买")
 
+        week_now, day_now = self.current_day(texts)
         info = roster.lookup(self.effective_captain())
         best, detail, all_cards = self.gacha_candidates(
             cards, stamina, stamina_max, money,
@@ -1349,8 +1355,8 @@ class WeekendHandlers:
             attrs=dict(self.info.get("attrs") or {}),
             caps=getattr(self, "_attr_caps", None) or {},
             gap_limit=int(params.attributes.gap_limit),
-            week=bar.get("week"),
-            day=bar.get("day"),
+            week=week_now,
+            day=day_now,
             allow_others=not probe,
             gacha_spent=self._ensure_day().gacha_spent,
             discounted=self.match_text(texts, "打折") is not None)
@@ -1562,11 +1568,23 @@ class WeekendHandlers:
         # （2026-11-03），所以「点了出行但没进地图」时这里还会再点一次，
         # 不会出现「周五点空一次就整天进不去」。
         st = self.day_state()
-        day = st.date[1] if st.date else None
+        day = st.date[1] if st.date else day
         if st.outing_done and day not in ("六", "日"):
             self.exit_page()
             self.log_info("训练日的额外出行已经用过 → 返回主界面")
             return True
+        # 训练流周末（周六/周日）先等两拍：加训页可能还没画出横幅/上一格「训练」，
+        # 只有主按钮「出行」时会被判成周末首页；等两拍让它长出来，再决定点不点。
+        # 已经进过地图（outing_done）的周末首页不必再等。
+        if (self.style == "训练流" and day in ("六", "日")
+                and not st.outing_done):
+            ticks = getattr(self, "_go_out_ticks", 0) + 1
+            self._go_out_ticks = ticks
+            if ticks <= self.GO_OUT_SETTLE_TICKS:
+                self.log_info(
+                    f"周末首页：训练流先等 {ticks}/{self.GO_OUT_SETTLE_TICKS} 拍"
+                    "（防加训页按钮/横幅未画出时误点出行）")
+                return True
 
         # 2026-10-30 用户截图（野上泷周五额外周末）：对话框里有一句
         # 「今天可以出行哦！要不…」，click_text("出行") 会命中这句**台词**

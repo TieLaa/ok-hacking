@@ -56,6 +56,34 @@ class UnknownHandlingByBuild(unittest.TestCase):
         with mock.patch.object(winter_review, "guard_active", return_value=True):
             return winter_review.guard_unknown(task, kind, name, [])
 
+    def test_shop_wait_resolves_via_fragment_candidates(self):
+        """残名挂起「超·白神特制饮」→ 详情标题全名「超·白神特制饮料」已登记 → 自动解除。"""
+        from src.tasks.training.flow import TrainingFlowMixin
+
+        class Task(FakeTask):
+            def sleep(self, t):
+                pass
+
+        task = Task()
+        task._winter_wait = {"kind": "shop", "name": "超·白神特制饮",
+                             "since": 0, "last_log": 0}
+        self.assertFalse(TrainingFlowMixin._winter_waiting(task, 0.5))
+        self.assertIsNone(task._winter_wait)
+        self.assertIn("冬季推理已补齐", "".join(task.logs))
+
+    def test_shop_wait_keeps_waiting_for_unregistered_fragment(self):
+        from src.tasks.training.flow import TrainingFlowMixin
+
+        class Task(FakeTask):
+            def sleep(self, t):
+                pass
+
+        task = Task()
+        task._winter_wait = {"kind": "shop", "name": "完全不存在的残名",
+                             "since": 0, "last_log": 0}
+        self.assertTrue(TrainingFlowMixin._winter_waiting(task, 0.5))
+        self.assertIsNotNone(task._winter_wait)
+
     def test_install_pauses_and_prompts_manual(self):
         """安装版：暂停 + 提示手动前进（等适配），不再「跳过继续」。"""
         from src.tasks.training import winter_review

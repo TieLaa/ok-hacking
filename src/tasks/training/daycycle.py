@@ -48,7 +48,7 @@ class DayState:
 
     __slots__ = ("date", "style", "visited", "gacha_tried", "gacha_spent",
                  "outing_done", "current_step", "blocked", "shop_checked",
-                 "bought", "park_choice", "gacha_mate")
+                 "bought", "park_choice", "gacha_mate", "rest_outing")
 
     def __init__(self, date, style):
         self.date = date
@@ -61,6 +61,10 @@ class DayState:
         self.gacha_spent = False
         # 训练日里出现「出行」时先外出（野上泷周五也能出行），一天只做一次
         self.outing_done = False
+        # 这次出行是为了休息（加训页低精力/强制休息 → 点出行替代休息）：
+        # 进地图后不探卡池，直接去公园/餐厅（用户 2027-01-01 口径：
+        # 不点开步行街不影响笔记继承刷新，休息日不必绕去探卡池）
+        self.rest_outing = False
         # 地图上刚点的这一步（WeekendStep）：place + urgent + probe（探卡池）。
         # 餐厅 handler 靠 urgent 区分「主计划」和「急招临时插队」。
         self.current_step = None
@@ -88,6 +92,52 @@ class DayCycleMixin:
 
     # ---------- 全局日期（每帧只读一次） ----------
 
+    DAY_ORDER = ("一", "二", "三", "四", "五", "六", "日")
+
+    def _date_bar_present(self, texts=None):
+        """这一帧的顶栏里有没有「日期栏」文字（周/星期，允许丢字只剩周/期）。"""
+        pool = texts if texts is not None else getattr(self, "_tick_texts", None)
+        if not pool:
+            pool = getattr(self, "_texts", None)
+        if not pool:
+            return False
+        for t in self.texts_in_region(pool, "top_bar") or []:
+            name = (getattr(t, "name", "") or "").strip()
+            if "周" in name or "期" in name:
+                return True
+        return False
+
+    def _infer_day(self, texts, week, day):
+        """顶栏日期栏在、但周/星期没解析出来时，按上次成功读到的日期兜底。
+
+        2027-01-01 用户口径（只对「读到了日期却读取错误」生效）：
+          - 周读不到 → 取上次读到的周；
+          - 星期读不到 → 上次星期 +1，超过星期日则周 +1、回星期一；
+          - 周日跨周 / 周缺失且星期倒退时推进一周，避免日期倒流；
+          - 日期栏根本不在（内页/无日期页）→ 不推日期（保持原样）。
+        """
+        if week is not None and day is not None:
+            self._last_known_day = (week, day)
+            return week, day
+        if not self._date_bar_present(texts):
+            return week, day
+        prev = getattr(self, "_last_known_day", None)
+        if not prev or prev[0] is None or prev[1] not in self.DAY_ORDER:
+            return week, day
+        pw, pd = prev
+        pi = self.DAY_ORDER.index(pd)
+        if week is None:
+            week = pw
+            if day in self.DAY_ORDER and self.DAY_ORDER.index(day) < pi:
+                week += 1
+        if day is None:
+            if pi + 1 >= len(self.DAY_ORDER):
+                day = self.DAY_ORDER[0]
+                week = (week if week is not None else pw) + 1
+            else:
+                day = self.DAY_ORDER[pi + 1]
+        return week, day
+
     def current_day(self, texts=None):
         """当前是「第N周 星期X」，返回 (week, day)；读不到返回 (None, None)。
 
@@ -95,15 +145,16 @@ class DayCycleMixin:
         各自触发一次 OCR，可能读到不同的值（斜杠被吃、图标被读成假汉字…）。
         缓存键是**帧对象**，所以下一帧自动重读。
 
-        读不到完整日期键（周或星期缺一）时返回 (None, None) ——
-        调用方要当「顶栏 OCR 抖动」处理，**不能**当成「换了一天」。
+        日期栏在但字段没解析出来时走 `_infer_day` 兜底；顶栏没有日期栏
+        （内页/无日期页）仍返回 (None, None) —— 调用方要当「顶栏 OCR 抖动」处理，
+        **不能**当成「换了一天」。
         """
         frame = getattr(self, "_tick_frame", None)
         cache = getattr(self, "_day_cache", None)
         if isinstance(cache, dict) and cache.get("frame") is frame:
             return cache["value"]
         state = self.top_bar(texts)
-        value = (state.get("week"), state.get("day"))
+        value = self._infer_day(texts, state.get("week"), state.get("day"))
         self._day_cache = {"frame": frame, "value": value}
         return value
 
@@ -182,7 +233,7 @@ class DayCycleMixin:
         """
         state = self.top_bar(texts)
         cur = state.get("stamina")
-        day = state.get("day")
+        day = self.current_day(texts)[1]
         if self._force_rest:
             self._force_rest = False
             return "休息", f"强制休息（{getattr(self, '_force_reason', '') or '见上一条日志'}）"

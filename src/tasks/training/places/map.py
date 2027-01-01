@@ -302,6 +302,9 @@ class MapPlace:
             return steps
         if any(s.place == "步行街" for s in steps):
             return steps
+        if getattr(st, "rest_outing", False):
+            # 训练日加训页因休息点的出行：直接去休息地点，不绕步行街
+            return steps
         if set(self.gacha_targets()) <= self.top_gacha_got():
             return steps
         self.log_info("周末：先去步行街找「%s」" % "/".join(self.gacha_targets()))

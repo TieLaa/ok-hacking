@@ -1095,6 +1095,14 @@ class TrainingParsersMixin:
             return False
         return base > 0 and ref > base
 
+    def _shop_free_price_mismatch(self, card):
+        """图鉴登记的 0 元免费品，卡面却读到非 0 价格 → 同名升级款被截断
+        （超·白神特制饮料卡面显示「白神特制饮料」30 元）或 OCR 误读；
+        标 needs_detail 点详情二次确认标题/价格。"""
+        name = (card.get("name") or "").strip()
+        price = card.get("price")
+        return bool(name and price not in (None, 0) and codex.is_free(name))
+
     def shop_cards_parse(self, texts):
         """整帧 OCR → 卡片归属结果（items 给购买，complete 给完整性门禁）。"""
         frame = getattr(self, "frame", None)
@@ -1186,7 +1194,8 @@ class TrainingParsersMixin:
                     c["collision"] = True
                     c["needs_detail"] = True
         for c in unique_cards:
-            if self._shop_price_above_tier(c):
+            if (self._shop_price_above_tier(c)
+                    or self._shop_free_price_mismatch(c)):
                 c["needs_detail"] = True
         complete = (len(unique_cards) >= self.SHOP_CARD_MIN_COUNT
                     and all(c["complete"] for c in unique_cards)

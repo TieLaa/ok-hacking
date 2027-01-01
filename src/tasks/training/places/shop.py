@@ -33,7 +33,9 @@
   非商店流周一到周六属性仍禁 → 实际只剩现金；商店流可买属性（周一到周五留 120，
   周六起不留）；周日 `final_match` 所有流派只买 0 元 + 属性（蓝也买、白不买）清余额；
 - 牛奶/精力不按颜色筛；其余（含属性）蓝/白不买，最后一天蓝买白不买；
-- 精力过三类门槛（`shop_stamina_gate`）；买完仍须遵守 120 预留（目标卡未齐时）。
+- 精力恢复类（`stamina`）过缺口门槛（`shop_stamina_gate`）；精力增益类
+  （`stamina_enhance`：特训牛奶 / 烤甘薯）流派通用、不判缺口、优先级仅次于恢复类；
+  买完仍须遵守 120 预留（目标卡未齐时）；雪原第一周只买这两类精力商品。
 """
 
 from src.tasks.ui import labels
@@ -78,10 +80,13 @@ WEEKDAY_INDEX = {"一": 1, "二": 2, "三": 3, "四": 4, "五": 5,
                  "六": 6, "日": 7, "天": 7}
 
 # 时限商品至少还要有这么多训练日才值得买（兑现不了就不买）
-SHOP_MIN_DAYS_LEFT = {"milk": 3, "textbook": 2, "equipment_boost": 2}
+SHOP_MIN_DAYS_LEFT = {"stamina_enhance": 3, "textbook": 2,
+                      "equipment_boost": 2}
 
 # 2026-12-20 用户口径：比赛日/周末不买「当天训练才能兑现」的限时增益
-SHOP_TRAINING_TIMED_CATS = ("milk", "equipment_boost", "textbook", "training")
+# （特训牛奶归 stamina_enhance，但它是限时训练增益，按名字单独列）
+SHOP_TRAINING_TIMED_CATS = ("equipment_boost", "textbook", "training")
+SHOP_TIMED_ENHANCE = ("特训牛奶",)
 
 # 地点名（地图上的按钮文字 / 状态里的键）
 PLACE = "商店"
@@ -115,7 +120,7 @@ class ShopPlace:
     )
     SHOP_SLOT_BY_CATEGORY = {"training": 0, "textbook": 2,
                              "equipment_boost": 1, "attribute": 3,
-                             "stamina_max": 0}
+                             "stamina_enhance": 0}
 
     # ---------- 详情面板效果文本（2026-11-12） ----------
     # 商品卡只显示「名字 + 价格 + 品质底色」，**效果要选中卡片后看右侧详情**。
@@ -128,12 +133,13 @@ class ShopPlace:
     #   - 「训练等级」（教科书）必须排在「投射」之前；
     #   - 「训练消耗精力-40%」（牛奶）不能命中「训练精力消耗+10%」（器材教程）。
     SHOP_EFFECT_RULES = (
+        ("商店道具效果", "shop_effect"),   # 鹿神护符：商店流专属，道具效果+10%
         ("零用钱", "cash"),
         ("必定成功", "training"),          # 神之庇佑：训练流专属
         ("队友训练", "training"),          # 同心护符：训练流专属
         ("随机属性-", "stamina"),          # 苦味饮料：回精力，随机属性-10
         ("什么都没发生", "stamina"),       # 怪味饮料：回精力，可能白花钱
-        ("训练消耗精力-", "milk"),        # 特训牛奶：训练消耗精力-40%
+        ("训练消耗精力-", "stamina_enhance"),  # 特训牛奶：精力增益类
         ("训练等级", "textbook"),         # 投射训练等级+1
         ("器材熟练度", "equipment_boost"),  # 全部器材熟练度+10
         ("器材暴击训练收益", "equipment_boost"),
@@ -141,7 +147,7 @@ class ShopPlace:
         # 负收益商品，必须排在「精力上限」之前归属性，不能当 stamina_max。
         ("精力上限-", "attribute"),
         ("精力上限－", "attribute"),
-        ("精力上限", "stamina_max"),
+        ("精力上限", "stamina_enhance"),
         ("精力+", "stamina"),
         ("全属性", "attribute"),
         ("推荐属性", "attribute"),
@@ -464,7 +470,7 @@ class ShopPlace:
         cat, _price, val = hit
         if val is None:
             return 0
-        if cat == "milk":
+        if cat == "stamina_enhance" and isinstance(val, tuple):
             return val[0] * 10 + val[1]
         if cat == "textbook":
             return val[1]
@@ -638,22 +644,28 @@ class ShopPlace:
 
         2026-11-11 重构（用户口径）：**一条管道** admit → tier → rank，
         2026-12-17 起按流派/日期口径重排，2026-12-19 商店流开放属性：
-          1. `SHOP_NEVER_BUY`（神之庇佑）永不买；策略「不买」总否决；
-          2. 现金类（老板的馈赠 / 乐透）最先返回；
-          3. 最后一天前非商店流全局禁 attribute（日期读不到同样禁）；商店流
+        2027-01-01 用户口径（精力拆分 + 雪原第一周）：
+          0. 雪原第一周（week == 1）：只留精力恢复（stamina）+ 精力增益
+             （stamina_enhance：特训牛奶 / 烤甘薯），现金 / 0 元 / 护符都等第二周；
+        1. `SHOP_NEVER_BUY`（神之庇佑）永不买；策略「不买」总否决；
+        2. 商店流专属效果（鹿神护符：1周内商店道具效果+X%，提升后续
+           任意商品收益）：买得起且不破 120 预留时最先返回；
+          3. 现金类（老板的馈赠 / 乐透）其次返回；
+          4. 最后一天前非商店流全局禁 attribute（日期读不到同样禁）；商店流
              （`Style.early_attribute`）只认已确认属性（详情读出 attribute 或
              图鉴已登记），未登记的兜底属性继续禁；
-          4. 第 7 周整周过滤（牛奶/精力/训练/器材/教科书已无价值）；
-          5. 第 7 周周日只买 0 元 + 属性（蓝也买、白不买）；
-          6. 最后一天前白名单（非商店流且非最后一天）：
+          5. 第 7 周整周过滤（牛奶/精力/训练/器材/教科书已无价值）；
+          6. 第 7 周周日只买 0 元 + 属性（蓝也买、白不买）；
+          7. 最后一天前白名单（非商店流且非最后一天）：
              训练流 = 精力 + 器材增益 + 训练专属（catalog exclusive 命中）；
              扭蛋 / 小游戏 / 未知 = 只精力；商店流不套白名单（现金→精力→属性）；
-          7. 精力门槛；120 预留（目标卡未齐）；时限商品训练日要求；
-          8. 颜色：牛奶/精力不筛；其余蓝/白不买（final_match 蓝买、白不买）；
-          9. 排序档位：精力 0 → 牛奶 1 → 同心护符 2 → 教程/指导书 3 →
-             教科书 4（同品质：优先属性科目 > 其他，再等级/数值）→
-             器材手册 5（训练流专属档最后）→ 其他 6
-             （彩→金→紫 → slot → 数值/价格）。档位 0~3 不看品质。
+          8. 精力门槛；120 预留（目标卡未齐）；时限商品训练日要求；
+          9. 颜色：精力恢复/增益不筛；其余蓝/白不买（final_match 蓝买、白不买）；
+          10. 排序档位：精力恢复 0 → 精力增益 1（流派通用、不判缺口）→
+              同心护符 2 → 教程/指导书 3 →
+              教科书 4（同品质：优先属性科目 > 其他，再等级/数值）→
+              器材手册 5（训练流专属档最后）→ 其他 6
+              （彩→金→紫 → slot → 数值/价格）。档位 0~3 不看品质。
         """
         week, day = self.shop_date()
         items = [i for i in items
@@ -661,6 +673,35 @@ class ShopPlace:
                  and not any(w in i["name"] for w in SHOP_NEVER_BUY)]
         if policy == "不买":
             return None, "策略是只逛不买"
+
+        # 2027-01-01 用户口径：雪原第一周（周一~周日）只买精力恢复（stamina）+
+        # 精力增益（stamina_enhance），现金/0 元/护符等一律等到第二周。
+        if season.is_winter(self) and week == 1:
+            items = [i for i in items
+                     if self.item_category(i) in ("stamina", "stamina_enhance")]
+            if not items:
+                return None, "雪原第一周只买精力恢复/精力增益，关店"
+
+        final_week = week is not None and week >= LATE_SHOP_FROM_WEEK
+        final_match = week == SHOP_SEASON_WEEKS and day == "日"
+        late_no_reserve = week == SHOP_SEASON_WEEKS and day in ("六", "日")
+        floor = 0 if (final_match or late_no_reserve
+                      or set(self.gacha_targets()) <= self.top_gacha_got()) else int(
+            params.shop.keep_money_before_last_day)
+
+        # 2027-01-01 用户口径：商店流专属的鹿神护符（1周内商店道具效果+X%）
+        # 会提升后续任意商品（含金额类）的收益 → 买得起且不破 120 预留时
+        # 排在所有商品之前。
+        boost_budget = None if money is None else money - floor
+        if boost_budget is not None:
+            boost = [i for i in items
+                     if self.item_category(i) == "shop_effect"
+                     and self._is_style_exclusive(i["name"])
+                     and i.get("price") is not None
+                     and i["price"] <= boost_budget]
+            if boost:
+                pick = max(boost, key=lambda i: -i["y"])
+                return pick, "商店流专属效果优先（%s）" % pick["name"]
 
         # 2026-12-28 用户口径：换精力上限的商品（苦荞茶）负收益明显，
         # 只有精力上限 >130（有余量）或第 7 周起才买；读不到按保守拒。
@@ -698,8 +739,7 @@ class ShopPlace:
         #   - **第 7 周周日**（最后一场比赛）：同上，且属性商品**蓝色也买**。
         # 所以周日 = 第 7 周规则 + 放开蓝色；不用去算「训练一天比赛一天」。
         # 属性缺口、soft_cap 减半、余额、0 元商品规则照旧。
-        final_week = week is not None and week >= LATE_SHOP_FROM_WEEK
-        final_match = week == SHOP_SEASON_WEEKS and day == "日"
+        # （final_week / final_match 已在函数开头算好）
 
         # 通用（2026-12-19 用户口径）：秘籍/属性饮料（attribute 类）最后一天
         # （第 7 周周日）之前只有商店流能买（`Style.early_attribute`），且只认
@@ -724,13 +764,13 @@ class ShopPlace:
                          or self.is_trade_item(i["name"])]
         # 2026-11-17 用户口径：第 7 周**周六起**不再留 120 —— 最后一次出行就在周六，
         # 留着也买不到下一张「笔记继承/球员位置」，反而挡住当天的金/彩卡。
-        late_no_reserve = week == SHOP_SEASON_WEEKS and day in ("六", "日")
+        # （late_no_reserve 已在函数开头算好）
         if final_week:
             items = [i for i in items
                      if i["price"] == 0
                      or self.item_category(i) not in ("equipment_boost",
-                                                      "textbook", "milk",
-                                                      "stamina", "stamina_max",
+                                                      "textbook",
+                                                      "stamina", "stamina_enhance",
                                                       "training")]
             if not items:
                 return None, "最后一周：店里只剩器材/教科书/牛奶/精力，关店"
@@ -749,7 +789,8 @@ class ShopPlace:
                 self.SHOP_DAY_MATCH, self.SHOP_DAY_WEEKEND):
             items = [i for i in items
                      if i["price"] == 0
-                     or self.item_category(i) not in SHOP_TRAINING_TIMED_CATS]
+                     or (self.item_category(i) not in SHOP_TRAINING_TIMED_CATS
+                         and not any(w in i["name"] for w in SHOP_TIMED_ENHANCE))]
             if not items:
                 return None, "今天不是训练日：不买训练限时增益，关店"
 
@@ -764,7 +805,7 @@ class ShopPlace:
                 items = [i for i in items
                          if i["price"] == 0
                          or self.item_category(i) in ("stamina",
-                                                      "stamina_max",
+                                                      "stamina_enhance",
                                                       "equipment_boost")
                          or self._is_style_exclusive(i["name"])
                          or self.is_trade_item(i["name"])]
@@ -772,7 +813,7 @@ class ShopPlace:
                 items = [i for i in items
                          if i["price"] == 0
                          or self.item_category(i) in ("stamina",
-                                                      "stamina_max")
+                                                      "stamina_enhance")
                          or self.is_trade_item(i["name"])]
             if not items:
                 return None, "最后一天前只买现金/精力/训练专属，关店"
@@ -795,9 +836,7 @@ class ShopPlace:
         # 保证出行日还买得起步行街的目标卡（笔记继承 / 球员位置）。
         # 2026-12-14：只看**启用中**的目标卡是否都到手 —— 关掉球员位置后，
         # 笔记继承到手就不再挡商店消费；两张都开时仍要两张齐。
-        floor = 0 if (final_match or late_no_reserve
-                      or set(self.gacha_targets()) <= self.top_gacha_got()) else int(
-            params.shop.keep_money_before_last_day)
+        # （floor 已在函数开头算好）
         budget = None if money is None else money - floor
         affordable = [i for i in kept
                       if i["price"] == 0
@@ -836,7 +875,7 @@ class ShopPlace:
         for i in affordable:
             cat = self.item_category(i)
             quality = i.get("quality")
-            if (i["price"] == 0 or cat in ("milk", "stamina", "stamina_max")
+            if (i["price"] == 0 or cat in ("stamina", "stamina_enhance")
                     or self._is_style_exclusive(i["name"])):
                 premium.append(i)
             elif blue_ok and quality != "白":
@@ -883,9 +922,9 @@ class ShopPlace:
             cat = self.item_category(i)
             slot = self.shop_slot(i["name"], cat)
             exclusive = self._is_style_exclusive(i["name"])
-            if cat in ("stamina", "stamina_max"):
+            if cat == "stamina":
                 tier = 0
-            elif exclusive and cat == "milk":
+            elif cat == "stamina_enhance":
                 tier = 1
             elif exclusive and "同心护符" in i["name"]:
                 tier = 2

@@ -4970,6 +4970,42 @@ class DayCycleRules(unittest.TestCase):
         task._tick_frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
         self.assertEqual(task.current_day(), (9, "日"))
 
+    def test_current_day_fallback_when_week_missing(self):
+        """2027-01-01：日期栏在、周读不到 → 取上次读到的周。"""
+        task = FakeTask(list(self.TOPBAR))
+        self.assertEqual(task.current_day(), (1, "五"))
+        task._texts = [box(200, 20, "星期六", 130, 40),
+                       box(380, 16, "120/130", 210, 53)]
+        task._tick_frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+        self.assertEqual(task.current_day(), (1, "六"))
+
+    def test_current_day_fallback_when_weekday_missing(self):
+        """2027-01-01：日期栏在、星期读不到 → 上次星期 +1；周日跨周回周一。"""
+        task = FakeTask(list(self.TOPBAR))
+        self.assertEqual(task.current_day(), (1, "五"))
+        task._texts = [box(30, 20, "第1周", 120, 40),
+                       box(380, 16, "120/130", 210, 53)]
+        task._tick_frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+        self.assertEqual(task.current_day(), (1, "六"))
+        # 连续丢字不重复推进（锚点只记成功读到的日期）
+        task._tick_frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+        self.assertEqual(task.current_day(), (1, "六"))
+        # 上次是周日 → 周 +1、星期一
+        task2 = FakeTask(list(self.TOPBAR))
+        task2._last_known_day = (1, "日")
+        task2._texts = [box(30, 20, "第1周", 120, 40),
+                        box(380, 16, "120/130", 210, 53)]
+        task2._tick_frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+        self.assertEqual(task2.current_day(), (2, "一"))
+
+    def test_current_day_no_date_bar_still_unknown(self):
+        """2027-01-01：整块日期栏不在（内页/无日期页）→ 不推断，仍返回未知。"""
+        task = FakeTask(list(self.TOPBAR))
+        self.assertEqual(task.current_day(), (1, "五"))
+        task._texts = [box(380, 16, "120/130", 210, 53)]
+        task._tick_frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+        self.assertEqual(task.current_day(), (None, None))
+
     def test_day_state_survives_topbar_dropout(self):
         """顶栏读不到周/星期 → 沿用旧状态，**不清空**当天行程。
 
@@ -5915,7 +5951,7 @@ class PlaceModulesRules(unittest.TestCase):
         cases = {
             "老板的馈赠": "cash", "老板的馈赠+": "cash", "老板的馈赠++": "cash",
             "大乐透": "cash", "大乐透++": "cash",
-            "特训牛奶++": "milk",
+            "特训牛奶++": "stamina_enhance",
             "精力饮料++": "stamina", "酸奶++": "stamina",
             "投射教科书++": "textbook", "意识教科书": "textbook",
             "器材指导书++": "equipment_boost",
@@ -5944,7 +5980,7 @@ class PlaceModulesRules(unittest.TestCase):
             "精力+100，随机属性+20": "stamina",      # 酸奶+
             "全部器材熟练度+10": "equipment_boost",  # 器材手册+
             "投射训练等级+1": "textbook",
-            "训练消耗精力-40%": "milk",              # 特训牛奶
+            "训练消耗精力-40%": "stamina_enhance",  # 特训牛奶（精力增益）
             "随机获得20~200零用钱": "cash",
             "全属性+6": "attribute",
             "两个推荐属性+10": "attribute",
@@ -6177,15 +6213,30 @@ class WeekendMapRules(unittest.TestCase):
         """2026-10-29：周末首页不再进店，训练流/商店流也只点「出行」。"""
         for style in ("商店流", "训练流"):
             task = self.styled(style, self._home_texts("星期日"))
-            self.assertTrue(task.handle_go_out(task._texts))
+            for _ in range(task.GO_OUT_SETTLE_TICKS + 1):
+                self.assertTrue(task.handle_go_out(task._texts))
+                if task.actions:
+                    break
             self.assertEqual(task.actions[-1][1], "出行", style)
 
     def test_saturday_does_not_enter_shop(self):
         """2026-10-29：周六所有人都不进商店 —— 其他流派去餐厅打工。"""
         for style in ("商店流", "训练流", "扭蛋流", "小游戏流"):
             task = self.styled(style, self._home_texts("星期六"))
-            self.assertTrue(task.handle_go_out(task._texts))
+            for _ in range(task.GO_OUT_SETTLE_TICKS + 1):
+                self.assertTrue(task.handle_go_out(task._texts))
+                if task.actions:
+                    break
             self.assertEqual(task.actions[-1][1], "出行", style)
+
+    def test_training_style_weekend_go_out_waits_before_click(self):
+        """训练流周末首页先等两拍：防加训页按钮/横幅没画出来时误判 go_out。"""
+        task = self.styled("训练流", self._home_texts("星期六"))
+        for i in range(task.GO_OUT_SETTLE_TICKS):
+            self.assertTrue(task.handle_go_out(task._texts))
+            self.assertEqual(task.actions, [], f"第{i + 1}拍不该点")
+        self.assertTrue(task.handle_go_out(task._texts))
+        self.assertEqual(task.actions[-1][1], "出行")
 
     def test_sunday_non_shop_styles_go_out_directly(self):
         """周日只有训练流/商店流先逛店；扭蛋流、小游戏流直接出行。"""
@@ -7169,7 +7220,10 @@ class WeekendMapRules(unittest.TestCase):
     def test_training_style_never_enters_shop_on_saturday(self):
         """训练流周六不逛商店（钱优先换步行街/游戏厅的黄道具）。"""
         task = self.styled("训练流", self._home_texts("星期六"))
-        task.handle_go_out(task._texts)
+        for _ in range(task.GO_OUT_SETTLE_TICKS + 1):
+            task.handle_go_out(task._texts)
+            if task.actions:
+                break
         self.assertEqual(task.actions[-1][1], "出行")
 
     def test_all_places_visited_exits_map(self):
@@ -7337,6 +7391,16 @@ class GachaProbeRules(unittest.TestCase):
         st.gacha_tried.add("步行街")
         plan = task.weekend_plan("星期六", st, texts)
         self.assertNotIn("步行街", [s.place for s in plan])
+
+    def test_rest_outing_skips_gacha_probe(self):
+        """加训页低精力/休息改点出行：本次出行不探卡池，直接走休息计划。"""
+        texts = self._map("星期六", stamina=110)
+        task = self._task("训练流", texts)
+        st = task.weekend_state()
+        st.rest_outing = True
+        plan = task.weekend_plan("星期六", st, texts)
+        self.assertNotIn("步行街", [s.place for s in plan])
+        self.assertEqual(plan[0], WeekendStep("餐厅", False))
 
     def test_final_week_sunday_never_probes(self):
         """第7周周日不能出行：计划为空，不插探卡池。"""
@@ -8527,6 +8591,7 @@ class StylePlanRules(unittest.TestCase):
         from src.tasks.training import params
         self.assertEqual(int(params.get("rest.stamina_threshold")), 50)
         self.assertEqual(int(params.get("rest.friday_after_threshold")), 25)
+        self.assertEqual(int(params.get("rest.friday_training_after_threshold")), 50)
         # 旧配置里还留着 40：不能影响运行
         task = FakeTask([], config={"休息精力阈值": 40})
         self.assertEqual(task.rest_threshold("一"), 50)
@@ -8544,7 +8609,8 @@ class StylePlanRules(unittest.TestCase):
         for style, day, want in (("商店流", "五", True),
                                  ("商店流", "四", False),
                                  ("商店流", "六", False),
-                                 ("训练流", "五", False),
+                                 ("训练流", "五", True),
+                                 ("训练流", "四", False),
                                  ("扭蛋流", "五", False),
                                  ("小游戏流", "五", False)):
             task = FakeTask([box(30, 20, "第3周", 120, 40),
@@ -8914,6 +8980,25 @@ class StylePlanRules(unittest.TestCase):
             task = self._subject_page_task({"投射": 0, "意识": 0})
             del task.stamina_gate_day          # 用真实门槛（夹具默认钉成 False）
             task._style = "商店流"
+            task._texts.extend([box(30, 20, "第3周", 120, 40),
+                                box(200, 20, "星期五", 130, 40)])
+            task.probe_subject = lambda name, _a=after: dict(
+                base, mates=1, after=_a, fail=0)
+            self.assertTrue(task.handle_subject_select(task._texts))
+            self.assertEqual(getattr(task, "_force_rest", False), want_rest,
+                             after)
+            if want_rest:
+                self.assertIn("周五", task._force_reason)
+                self.assertIn("训练后精力", task._force_reason)
+
+    def test_training_style_friday_rests_when_after_training_below_50(self):
+        """训练流周五（2027-01-01 口径）：训练后精力 < 50（或读不到）→ 休息；≥ 50 照练。"""
+        base = {"names": [], "mates": 1, "manager": 0, "equip": 0, "full": 0,
+                "gold": 0, "crit": False, "color": 0, "manager_crit": 0}
+        for after, want_rest in ((49, True), (None, True), (50, False), (51, False)):
+            task = self._subject_page_task({"投射": 0, "意识": 0})
+            del task.stamina_gate_day
+            task._style = "训练流"
             task._texts.extend([box(30, 20, "第3周", 120, 40),
                                 box(200, 20, "星期五", 130, 40)])
             task.probe_subject = lambda name, _a=after: dict(
@@ -11731,11 +11816,15 @@ class PurchaseRules(unittest.TestCase):
                                      style=style)
             self.assertTrue(task.handle_shop(texts))
             self.assertIn("买「老板的馈赠」", "".join(task.logs))
-            # 教科书/牛奶不买（训练流专属）
-            task, texts = self._shop([("投射教科书", 100), ("特训牛奶", 50)],
+            # 教科书不买；特训牛奶改精力增益类、流派通用，照买
+            task, texts = self._shop([("投射教科书", 100)],
                                      money=300, week=6, style=style)
             self.assertTrue(task.handle_shop(texts))
             self.assertNotIn("买「", "".join(task.logs))
+            task, texts = self._shop([("特训牛奶", 50)],
+                                     money=300, week=6, style=style)
+            self.assertTrue(task.handle_shop(texts))
+            self.assertIn("买「特训牛奶」", "".join(task.logs))
 
     def test_shop_week7_saturday_nugget_style_only_cash(self):
         """2026-12-17：最后一天前属性不买；第 7 周周六扭蛋/小游戏只剩现金。"""
@@ -12143,7 +12232,7 @@ class PurchaseRules(unittest.TestCase):
                                  money=500, style="训练流")
         self.assertTrue(task.handle_shop(texts))
         self.assertIn("买「投射教科书」", "".join(task.logs))
-        # 非训练流：牛奶/教科书不买，精力照买
+        # 非训练流：精力恢复 > 精力增益；特训牛奶流派通用，单独出现也买
         for style in ("商店流", "扭蛋流", "小游戏流"):
             task, texts = self._shop([("特训牛奶+", 60), ("精力饮料++", 70)],
                                      money=500, style=style, stamina="40/130")
@@ -12153,7 +12242,7 @@ class PurchaseRules(unittest.TestCase):
             self.assertNotIn("买「特训牛奶+」", log)
             task, texts = self._shop([("特训牛奶+", 60)], money=500, style=style)
             self.assertTrue(task.handle_shop(texts))
-            self.assertNotIn("买「特训牛奶+」", "".join(task.logs))
+            self.assertIn("买「特训牛奶+」", "".join(task.logs))
 
     def test_shop_yogurt_beats_attribute(self):
         """2026-11-11 用户口径：酸奶（精力 T2）排在属性商品（T5）前面。"""
@@ -12388,10 +12477,22 @@ class OutingOnTrainingDay(unittest.TestCase):
     def _saturday_task(self, stamina):
         texts = self._saturday_texts(stamina)
         task = FakeTask(texts)
+        task._style = "训练流"
         task.ensure_speed = lambda t: False
         task._hub_ticks = task.HUB_SETTLE_TICKS
         task._lounge_snapshot_done = True     # 跳过休息室快照（这里不需要）
         return task, texts
+
+    def _sunday_texts(self, stamina):
+        return [
+            box(37, 18, "第1周", 120, 33),
+            box(163, 18, "星期日", 130, 35),
+            box(310, 16, stamina, 185, 38),
+            box(850, 21, "80", 55, 30),
+            box(980, 300, "周日加训！", 200, 44),
+            box(1660, 700, "训练", 200, 80),
+            box(1605, 900, "出行", 200, 90),
+        ]
 
     def test_saturday_extra_training_always_trains(self):
         """精力够不够都先训练（用户 2026-11-15 口径：「有就进」）。
@@ -12428,6 +12529,35 @@ class OutingOnTrainingDay(unittest.TestCase):
         self.assertEqual(action[1], "出行")
         self.assertGreater(action[3], task.height * 0.78)   # 下一格那个「出行」
         self.assertTrue(any("都没进科目页" in m for m in task.logs), task.logs)
+        self.assertTrue(task.day_state().rest_outing)
+
+    def test_sunday_extra_training_trains_for_training_style(self):
+        """二星灵活加训：周日出现「周日加训」加训页，训练流照样进训练。"""
+        texts = self._sunday_texts("80/130")
+        task = FakeTask(texts)
+        task._style = "训练流"
+        task.ensure_speed = lambda t: False
+        task._hub_ticks = task.HUB_SETTLE_TICKS
+        task._lounge_snapshot_done = True
+        for _ in range(task.EVENT_ACTION_WAIT_TICKS + 2):
+            self.assertTrue(task.handle_training_day(texts))
+            if task.actions:
+                break
+        self.assertEqual(task.actions[-1][1], "训练")
+        self.assertLess(task.actions[-1][3], task.height * 0.78)
+
+    def test_non_training_style_add_training_page_goes_out(self):
+        """非训练流遇到加训页：不训练，按流派策略点出行（且不算休息型出行）。"""
+        for style in ("扭蛋流", "小游戏流", "商店流"):
+            task, texts = self._saturday_task("80/130")
+            task._style = style
+            for _ in range(task.EVENT_ACTION_WAIT_TICKS + 2):
+                self.assertTrue(task.handle_training_day(texts))
+                if task.actions:
+                    break
+            self.assertEqual(task.actions[-1][1], "出行", style)
+            self.assertFalse(task.day_state().rest_outing, style)
+            self.assertTrue(any("非训练流" in m for m in task.logs), task.logs)
 
     def test_saturday_banner_up_waits_for_button(self):
         """加训横幅已出、按钮还没画出来的那几拍：**不点**，等按钮画出来。
@@ -12481,6 +12611,7 @@ class OutingOnTrainingDay(unittest.TestCase):
             if task.actions:
                 break
         self.assertEqual(task.actions[-1][1], "出行")
+        self.assertTrue(task.day_state().rest_outing)
 
     def test_saturday_extra_training_page_is_not_go_out(self):
         """分类器：上一格有「训练」时这是训练日，不是周末首页。

@@ -269,6 +269,41 @@ class ShopCardsTest(unittest.TestCase):
         self.assertNotIn("特调专属饮料", [i["name"] for i in info["items"]])
         self.assertIn("特调专属饮料+", [i["name"] for i in info["items"]])
 
+    def test_free_item_with_nonzero_price_needs_detail(self):
+        """图鉴 0 元免费品卡面读到非 0 价格 → 同名升级款被截断
+        （超·白神特制饮料显示成「白神特制饮料」30 元）→ 点详情确认。"""
+        import numpy as np
+
+        class Task(ShopCardTask):
+            def shop_card_rects(self):
+                return [(256, 256, 202, 243), (470, 256, 202, 243),
+                        (684, 256, 202, 243), (256, 501, 202, 243)]
+
+            def _shop_fill_grid_rects(self, rects, texts):
+                return rects
+
+            def card_quality(self, name_box, price_box):
+                return "金", 30, 150
+
+        task = Task(np.full((900, 1600, 3), 40, dtype=np.uint8))
+        texts = []
+        pairs = (("白神特制饮料", "30"), ("白神的训练手册", "0"),
+                 ("豪华补给箱", "0"), ("鹿神护符", "120"))
+        for i, (name, price) in enumerate(pairs):
+            x = 276 + (i % 3) * 212
+            y = 264 + (i // 3) * 245
+            texts.append(Box(x=x, y=y, width=160, height=32, name=name))
+            texts.append(Box(x=x + 34, y=y + 150, width=80, height=32,
+                             name=price))
+        info = task.shop_cards_parse(texts)
+        self.assertTrue(info["complete"])
+        by_name = {c["name"]: c for c in info["cards"]}
+        self.assertTrue(by_name["白神特制饮料"]["needs_detail"])
+        self.assertFalse(by_name["白神的训练手册"]["needs_detail"])
+        self.assertFalse(by_name["豪华补给箱"]["needs_detail"])
+        self.assertFalse(by_name["鹿神护符"]["needs_detail"])
+        self.assertNotIn("白神特制饮料", [i["name"] for i in info["items"]])
+
     def test_card_quality_frozen_thresholds(self):
         """2026-12-25 雪原冰冻：H≈110/V≈230 是冰冻紫、H≈89/V≈202 是冻金。"""
         import cv2

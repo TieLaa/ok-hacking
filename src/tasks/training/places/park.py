@@ -132,7 +132,7 @@ class ParkPlace:
             style=style,
             week=week,
             day=day_key,
-            top_week=bar.get("week"),
+            top_week=week,
             stamina=bar.get("stamina"),
             stamina_max=bar.get("stamina_max"),
             mate_boats=mate_boats,

@@ -357,8 +357,13 @@ class TrainingHandlers:
         都归那个模块；这里只负责「照它说的做」。
 
         2026-11-15 用户口径：训练日**一律先进科目页**（不看精力数字），
-        科目页判「失败率超限 / 没有合适的科目」才退出来休息；周六加训页
+        科目页判「失败率超限 / 没有合适的科目」才退出来休息；加训页
         没有「休息」按钮，那里改点「出行」。
+
+        2027-01-01 用户口径（百目鬼周六/周日加训，二星灵活加训）：
+        - 只有**队伍流派是训练流**才在加训页进训练；其它流派按流派策略点「出行」；
+        - 不看队长/队员（页面出现加训页就说明事件已触发，按界面事实判断）；
+        - 因休息/进不去训练改点出行的，记 `rest_outing`：进地图后不探卡池。
         """
         if self.match_text(texts, "星期") is None:
             return False
@@ -487,30 +492,50 @@ class TrainingHandlers:
         # 放在「决策拍」之后：躲开整页淡入时读到的半截数字。
         # 一次性由 `_lounge_snapshot_done` 保证，离开页面时由 LEAVE_RESETS 清掉。
         self.snapshot_lounge_once(texts, "_lounge_snapshot_done")
-        # 周六加训：连点几次「训练」页面都没翻（精力真的不够时游戏不认）→
+        # 加训页（没有「休息」）：只有训练流才进训练；其它流派按流派策略出行。
+        # 横幅/按钮淡入的等待已在上面做完；这里不判断队长/队员。
+        if not has_rest and self.style != "训练流":
+            forced = bool(getattr(self, "_force_rest", False))
+            if forced:
+                self._force_rest = False
+                self.day_state().rest_outing = True
+                self.log_info("加训页：非训练流 + 强制休息 → 出行休息")
+            else:
+                self.log_info("加训页：非训练流 → 不训练，按流派策略出行")
+            out = self.find_go_out_button(texts)
+            if out is None:
+                out = self.match_text(area, "出行")
+            if out is None:
+                self.log_info("加训页：还没读到「出行」按钮 → 等下一拍")
+                return True
+            self.click_box(out, after_sleep=0.6)
+            return True
+        # 加训：连点几次「训练」页面都没翻（精力真的不够时游戏不认）→
         # 退出来按「出行」处理（用户 2026-11-15 口径：有就进，不行就继续出行）。
         if extra_train and getattr(self, "_extra_train_tries", 0) >= self.EXTRA_TRAIN_TRIES:
             out = self.match_text(area, "出行")
             if out is not None:
+                self.day_state().rest_outing = True
                 self.click_box(out, after_sleep=0.6)
                 self.log_warning(
-                    f"周六加训：连点 {self.EXTRA_TRAIN_TRIES} 次「训练」都没进科目页"
+                    f"加训页：连点 {self.EXTRA_TRAIN_TRIES} 次「训练」都没进科目页"
                     " → 退出来改「出行」")
                 return True
         action, reason = self.training_day_action(texts)
         if action == "休息":
             target = self.match_text(area, "休息")
             if target is None:
-                # 周六加训：没有「休息」，下一格是「出行」（强制休息 / 进不去训练时走这里）
+                # 加训页没有「休息」，下一格是「出行」（强制休息 / 进不去训练时走这里）
                 target = self.match_text(area, "出行")
                 if target is not None:
-                    self.log_info("周六加训：没有「休息」按钮 → 出行")
+                    self.day_state().rest_outing = True
+                    self.log_info("加训页：没有「休息」按钮 → 出行（本次不探卡池）")
             if target is not None:
                 self.click_box(target, after_sleep=0.15)
             else:
                 self.flow_click("day_rest", after_sleep=0.15)
         else:
-            # 周六加训：「训练」在上一格（平时「休息」的位置，可能带彩框），
+            # 加训：「训练」在上一格（平时「休息」的位置，可能带彩框），
             # 按文字点它自己那个框；`day_train` 固定坐标是**下一格**，那天会点成「出行」。
             target = None if has_rest else top_train
             if target is None:

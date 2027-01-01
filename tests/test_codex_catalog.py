@@ -86,7 +86,9 @@ class CodexCatalogGate(unittest.TestCase):
         self.assertTrue(self.by_name["神之庇佑"]["exclusive"])
         self.assertTrue(self.by_name["器材手册"]["exclusive"])
         self.assertEqual(self.by_name["器材手册"]["styles"], ["训练流"])
-        self.assertEqual(self.by_name["特训牛奶"]["styles"], ["训练流"])
+        self.assertEqual(self.by_name["特训牛奶"]["styles"], [])
+        self.assertFalse(self.by_name["特训牛奶"]["exclusive"])
+        self.assertEqual(self.by_name["特训牛奶"]["category"], "stamina_enhance")
         self.assertEqual(self.by_name["投射教科书"]["styles"], ["训练流"])
         self.assertEqual(self.by_name["神之庇佑"]["category"], "training")
         self.assertEqual(self.by_name["怪味饮料+"]["layer"], "conditional")
@@ -141,6 +143,96 @@ class CodexCatalogGate(unittest.TestCase):
         self.assertTrue(codex.known("寺调专属饮料+"))
         self.assertEqual(codex.lookup("寺调专属饮料+")["name"], "特调专属饮料+")
         self.assertIsNone(codex.lookup("寺调不存在"))
+
+    def test_luxury_supply_box_registered_free(self):
+        """2027-01-01 用户反馈 PDF：商店流 4 件未识别均为「豪华补给箱」。
+
+        来源为「本期商店已补给」购买次数达标赠送，0 元免费、必须拿；
+        同名不同品质（蓝+30 / 紫+45 / 金+60），图鉴只登记一条，取最低档 30。
+        """
+        from src.tasks.training import attributes, codex
+        from src.tasks.training.places.shop import ShopPlace
+        item = codex.lookup("豪华补给箱")
+        self.assertIsNotNone(item)
+        self.assertEqual(item.get("category"), "attribute")
+        self.assertEqual(item.get("attr_kind"), "random")
+        self.assertEqual(item.get("base_value"), 30)
+        self.assertTrue(codex.is_free("豪华补给箱"))
+        self.assertTrue(attributes.is_random_effect("豪华补给箱"))
+        self.assertEqual(
+            ShopPlace().item_category({"name": "豪华补给箱"}), "attribute")
+
+    def test_lushen_hufu_registered_shop_style(self):
+        """2027-01-01 用户截图+口径：鹿神护符 = 商店流专属，商店道具效果+10%。
+
+        金卡 120；category=shop_effect（不是 training，避免被训练限时/第7周过滤）。
+        """
+        from src.tasks.training import codex
+        from src.tasks.training.places.shop import ShopPlace
+        item = codex.lookup("鹿神护符")
+        self.assertIsNotNone(item)
+        self.assertEqual(item.get("category"), "shop_effect")
+        self.assertEqual(item.get("layer"), "style")
+        self.assertEqual(item.get("styles"), ["商店流"])
+        self.assertTrue(item.get("exclusive"))
+        self.assertEqual(item.get("base_value"), 120)
+        self.assertFalse(codex.is_free("鹿神护符"))
+        place = ShopPlace()
+        self.assertEqual(place.shop_category("鹿神护符"), "shop_effect")
+        self.assertEqual(
+            place.parse_shop_detail("1周内，商店道具效果+10%"), "shop_effect")
+
+    def test_chao_baishi_note_registered(self):
+        """2027-01-01 用户截图：超·白神的笔记（金 30，随机属性+55（+18））=
+        白神天赋升级款。"""
+        from src.tasks.training import codex
+        item = codex.lookup("超·白神的笔记")
+        self.assertIsNotNone(item)
+        self.assertEqual(item.get("category"), "attribute")
+        self.assertEqual(item.get("attr_kind"), "random")
+        self.assertFalse(item.get("free"))
+        self.assertEqual(item.get("base_value"), 55)
+        # 原 0 元白神的笔记不受影响
+        self.assertTrue(codex.is_free("白神的笔记"))
+
+    def test_chao_baishi_training_manual_registered(self):
+        """2027-01-01 用户截图：超·白神的训练手册（金 30，两个推荐属性+28（+7））=
+        白神天赋升级款；卡面截断成「神的训练手册」。"""
+        from src.tasks.training import codex
+        item = codex.lookup("超·白神的训练手册")
+        self.assertIsNotNone(item)
+        self.assertEqual(item.get("category"), "attribute")
+        self.assertEqual(item.get("attr_kind"), "preferred")
+        self.assertEqual(item.get("attr_target"), "PREFERRED")
+        self.assertFalse(item.get("free"))
+        self.assertEqual(item.get("base_value"), 28)
+        # 原 0 元白神的训练手册不受影响
+        self.assertTrue(codex.is_free("白神的训练手册"))
+
+    def test_chao_baishi_special_drink_registered(self):
+        """2027-01-01 用户截图：超·白神特制饮料（金 30，精力+70）= 白神天赋升级款。
+
+        卡面名字被截成「白神特制饮料」30 元（原 0 元白神特制饮料是 free）；
+        详情标题才是全名。
+        """
+        from src.tasks.training import codex
+        from src.tasks.training.constants import SHOP_STAMINA_ITEMS
+        from src.tasks.training.places.shop import ShopPlace
+        item = codex.lookup("超·白神特制饮料")
+        self.assertIsNotNone(item)
+        self.assertEqual(item.get("category"), "stamina")
+        self.assertFalse(item.get("free"))
+        self.assertEqual(item.get("base_value"), 70)
+        self.assertEqual(SHOP_STAMINA_ITEMS["超·白神特制饮料"], ("immediate", 70))
+        # 原 0 元白神特制饮料不受影响
+        self.assertTrue(codex.is_free("白神特制饮料"))
+        self.assertEqual(SHOP_STAMINA_ITEMS["白神特制饮料"], ("immediate", 65))
+        place = ShopPlace()
+        self.assertEqual(place.parse_shop_detail("精力+70"), "stamina")
+        item_chao = {"name": "超·白神特制饮料"}
+        # 60/130 缺口 70 > 60 且 60+70=130 ≤ 130 → 可买；61/130 → 溢出拒
+        self.assertIsNone(place.shop_stamina_gate(item_chao, 60, 130))
+        self.assertIn("溢出", place.shop_stamina_gate(item_chao, 61, 130))
 
     def test_winter_free_gift_catalog_flag(self):
         from src.tasks.training import codex

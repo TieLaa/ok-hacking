@@ -596,6 +596,11 @@ class TrainingFlowMixin:
         if kind in ("shop", "gacha"):
             codex.reload()
             resolved = codex.known(name)
+            if not resolved and kind == "shop":
+                # 挂起名常是卡面截断残名（超·白神特制饮）：详情标题能归一到
+                # 已登记全名（超·白神特制饮料）时，同样算补齐。
+                resolved = any(codex.known(c.get("name"))
+                               for c in codex.shop_candidates(name))
         else:
             sig = winter_review.resume_signal()
             resolved = (sig.get("kind") == kind and sig.get("name") == name)
@@ -658,6 +663,7 @@ class TrainingFlowMixin:
         # 卡住判据的计数器（同一天在休息室/校门口点了几下）：换局必须清，
         # 否则上一局攒到 90 多次的计数会带进新的一局，开局就误判「卡住」
         self.reset_day_home()
+        self._last_known_day = None
         # 本局收账标记（「训练评分」弹层读到分 → `_round_done`）必须每局清干净，
         # 否则第二局开局就自己判「本局结束」（2026-11-04 加）
         self._round_done = False
@@ -1464,7 +1470,9 @@ class TrainingFlowMixin:
              周五能进出行地图（`training_day_action` 的例外分支）；
           2. **第4周周三挑科目**：要求「训练后精力 ≥ 这个值」（`stamina_gate_day`）；
           3. **商店流周五**：要求训练后精力 ≥ `rest.friday_after_threshold`
-             （2026-12-26 用户口径：≥25 就练，<25 休息）。
+             （2026-12-26 用户口径：≥25 就练，<25 休息）；
+          4. **训练流周五**：要求训练后精力 ≥ `rest.friday_training_after_threshold`
+             （2027-01-01 用户口径：≥50 就练，<50 或读不到休息，保周六/周日加训）。
         2026-11-17 用户口径：周四硬阈值 60 → 50（与基础阈值相同，等于周四
         不再比平时早休息 10 点）。
         用户 2026-11-04：**扭蛋流 / 小游戏流**在周四有硬阈值 **50**
@@ -1480,6 +1488,8 @@ class TrainingFlowMixin:
             return max(base, int(params.rest.thursday_threshold))
         if day == "五" and style.friday_after_gate:
             return int(params.rest.friday_after_threshold)
+        if day == "五" and style.friday_training_gate:
+            return int(params.rest.friday_training_after_threshold)
         return base
 
     def stamina_gate_day(self, texts=None):
@@ -1491,7 +1501,9 @@ class TrainingFlowMixin:
             （1115 实跑：周三 73 → 练完 33 → 周四休息）；
           - **商店流每周五**（`Style.friday_after_gate`，2026-12-19）：保住周末
             探卡池 + 餐厅打工的精力；门槛 2026-12-26 起单列为 `rest.friday_after_threshold` = 25
-            （≥ 25 即可，和打工只需 25 精力对齐）。
+            （≥ 25 即可，和打工只需 25 精力对齐）；
+          - **训练流每周五**（`Style.friday_training_gate`，2027-01-01）：保周六/周日
+            的加训精力，门槛 `rest.friday_training_after_threshold` = 50（≥ 50 才练）。
 
         只看排第一的科目（2026-11-17 用户口径：不换第二名凑数，也不为这一天
         额外全探六个科目）；调用方判「训练后精力不达标或读不到 → 休息」。
@@ -1499,5 +1511,7 @@ class TrainingFlowMixin:
         week, day = self.current_day(texts)
         if week == 4 and day == "三":
             return True
-        return bool(day == "五"
-                    and styles.style_spec(self.style).friday_after_gate)
+        if day != "五":
+            return False
+        style = styles.style_spec(self.style)
+        return bool(style.friday_after_gate or style.friday_training_gate)
