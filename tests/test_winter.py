@@ -434,64 +434,65 @@ class WinterSubjectScoringTest(unittest.TestCase):
 
     def test_weighted_material_and_net_attribute_formula(self):
         from src.tasks.training.scoring import TrainingScoringMixin as S
-        # #21：非商店流球场 +19 → 9.5；属性净 (42-2)+(20-1)=59
+        # #21：非商店流球场 +19 → 19×0.8=15.2；属性净 (42-2)+(20-1)=59
         r21 = {"winter": True, "winter_materials": {"球场": 19},
                "winter_attr_net": 59, "mates": 3, "manager": 0}
         # #22：商店流餐车 +26 → 26；属性净 (20-1)+(11-1)=29
         r22 = {"winter": True, "winter_materials": {"餐车": 26},
                "winter_attr_net": 29, "mates": 2, "manager": 0}
-        expected21 = 9.5 * 59 * S.people_mult(3, "商店流")
+        expected21 = 19 * 0.8 * 59 * S.people_mult(3, "商店流")
         expected22 = 26 * 29 * S.people_mult(2, "商店流")
         self.assertAlmostEqual(S.subject_value(r21, 0, "商店流"), expected21)
         self.assertAlmostEqual(S.subject_value(r22, 0, "商店流"), expected22)
-        self.assertGreater(expected22, expected21)
+        # 非本流派权重 0.5→0.8 后，#21 属性净 59 + 3 人不再输给 #22 的 29 + 2 人
+        self.assertGreater(expected21, expected22)
         self.assertNotIn("经理", S.subject_value_text(r22, 0, "商店流"))
 
     def test_winter_temperature_building_weights(self):
-        """2026-12-25：第1~5周极寒/严寒（<-20℃）最高等级建筑建材×0.5、其余×1.0；
-        寒冷（≥-20℃）恢复本流派建筑×1.0、其它×0.5；第6周起雪灯祭一律本流派优先。"""
+        """第1~5周极寒/严寒（<-20℃）最高等级建筑建材×0.8、其余×1.0；
+        寒冷（≥-20℃）及第6周起雪灯祭本流派建筑×1.0、其它×0.8。"""
         from src.tasks.training.scoring import TrainingScoringMixin as S
         for style, building in (("训练流", "球场"), ("商店流", "餐车"),
                                 ("扭蛋流", "营舍"), ("小游戏流", "营舍")):
             self.assertEqual(S.winter_style_building(style), building)
         blds = {"球场": {"lv": 5}, "餐车": {"lv": 3}, "营舍": {"lv": 2}}
         mats = {"球场": 10, "餐车": 4, "营舍": 10}
-        # 严寒：最高等级球场降权 50%，其余 100% → 5+4+10=19
+        # 严寒：最高等级球场降权到 80%，其余 100% → 8+4+10=22
         self.assertEqual(S.winter_material_score(
             mats, "商店流", temp={"label": "严寒", "value": -25},
-            buildings=blds, week=4), 19)
-        # 寒冷：按文字判（-20℃以上），本流派餐车 100%、其余 50% → 4+5+5=14
+            buildings=blds, week=4), 22)
+        # 寒冷：按文字判（-20℃以上），本流派餐车 100%、其余 80% → 8+4+8=20
         self.assertEqual(S.winter_material_score(
             mats, "商店流", temp={"label": "寒冷", "value": -25},
-            buildings=blds, week=4), 14)
+            buildings=blds, week=4), 20)
         # 无文字时用数值兜底；都读不到按本流派
         self.assertEqual(S.winter_material_score(
             mats, "商店流", temp={"label": None, "value": -25},
-            buildings=blds, week=4), 19)
+            buildings=blds, week=4), 22)
         self.assertEqual(S.winter_material_score(
             mats, "商店流", temp={"label": None, "value": None},
-            buildings=blds, week=4), 14)
-        # 等级并列最高时并列都降权：球场5/餐车5 → 5+2+10=17
+            buildings=blds, week=4), 20)
+        # 等级并列最高时并列都降权：球场5/餐车5 → 8+3.2+10=21.2
         tied = {"球场": {"lv": 5}, "餐车": {"lv": 5}, "营舍": {"lv": 2}}
-        self.assertEqual(S.winter_material_score(
+        self.assertAlmostEqual(S.winter_material_score(
             mats, "商店流", temp={"label": "极寒", "value": -30},
-            buildings=tied, week=4), 17)
-        # 第5周仍按低温均衡（最高等级球场降权）→ 19
+            buildings=tied, week=4), 21.2)
+        # 第5周仍按低温均衡（最高等级球场降权）→ 22
         self.assertEqual(S.winter_material_score(
             mats, "商店流", temp={"label": "严寒", "value": -25},
-            buildings=blds, week=5), 19)
-        # 第6周起进入雪灯祭：即使严寒也恢复本流派优先 → 14
+            buildings=blds, week=5), 22)
+        # 第6周起进入雪灯祭：即使严寒也恢复本流派优先 → 20
         self.assertEqual(S.winter_material_score(
             mats, "商店流", temp={"label": "严寒", "value": -25},
-            buildings=blds, week=6), 14)
+            buildings=blds, week=6), 20)
         self.assertEqual(S.winter_material_score(
             mats, "商店流", temp={"label": "严寒", "value": -25},
-            buildings=blds, week=7), 14)
+            buildings=blds, week=7), 20)
         # 建筑等级读不全时回退本流派规则
         partial = {"球场": {"lv": 5}, "餐车": {"lv": None}, "营舍": {"lv": 2}}
         self.assertEqual(S.winter_material_score(
             mats, "商店流", temp={"label": "严寒", "value": -25},
-            buildings=partial, week=4), 14)
+            buildings=partial, week=4), 20)
 
     def test_winter_last_warm_day_and_upgrade_buildings(self):
         """第1/3/5周周五：优先能升级建筑的项目（当前经验+获得经验>=需要经验）。"""

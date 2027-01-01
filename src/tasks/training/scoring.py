@@ -164,11 +164,11 @@ class TrainingScoringMixin:
     def winter_material_mode(cls, temp=None, buildings=None, week=None):
         """雪原建材权重模式 → `(低温均衡, 最高等级建筑元组)`。
 
-        2026-12-25 用户口径（直接看温度计下方文字）：
+        2026-12-25 用户口径（直接看温度计下方文字；2027-01-01 降权 50%→80%）：
         - 第 1~5 周（week<=5，读不到周数按前 5 周）极寒/严寒（低于 -20℃）：
-          等级最高的建筑 `+N` 建材权重 50%，其余建筑 100%，优先把温度抬回 -20℃；
-        - 寒冷（-20℃以上）：本流派建筑 100%，其它建筑 50%；
-        - 第 6 周起（雪灯祭）：不再看温度，一律本流派建筑 100%、其它 50%。
+          等级最高的建筑 `+N` 建材权重 80%，其余建筑 100%，优先把温度抬回 -20℃；
+        - 寒冷（-20℃以上）：本流派建筑 100%，其它建筑 80%；
+        - 第 6 周起（雪灯祭）：不再看温度，一律本流派建筑 100%、其它 80%。
         温度文字缺失时才用数值（< -20）；都读不到按本流派口径。
         建筑等级读不全时也按本流派口径。
         """
@@ -191,16 +191,16 @@ class TrainingScoringMixin:
                               buildings=None, week=None):
         """建筑材料加权分。
 
-        - 第 1~5 周低温（极寒/严寒）：最高等级建筑 ×0.5，其余 ×1.0（均衡升级升温）；
-        - 其它情况（寒冷/温暖 / 第 6 周起 / 缺数据）：本流派建筑 ×1.0，其它 ×0.5。
+        - 第 1~5 周低温（极寒/严寒）：最高等级建筑 ×0.8，其余 ×1.0（均衡升级升温）；
+        - 其它情况（寒冷/温暖 / 第 6 周起 / 缺数据）：本流派建筑 ×1.0，其它 ×0.8。
         """
         materials = materials or {}
         low, top = cls.winter_material_mode(temp, buildings, week)
         if low:
-            return sum(float(v) * (0.5 if b in top else 1.0)
+            return sum(float(v) * (0.8 if b in top else 1.0)
                        for b, v in materials.items())
         current = cls.winter_style_building(style)
-        return sum(float(v) * (1.0 if b == current else 0.5)
+        return sum(float(v) * (1.0 if b == current else 0.8)
                    for b, v in materials.items())
 
     @classmethod
