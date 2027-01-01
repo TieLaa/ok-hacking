@@ -205,16 +205,19 @@ class TrainingScoringMixin:
 
     @classmethod
     def winter_subject_value(cls, r, style):
-        """雪原越冬选科（2026-12-25 口径）：
+        """雪原越冬选科（2026-12-25 口径；2027-01-01 补加训页无建材分支）：
 
         流派/温度加权建材 × 属性净收益（绿 +N 与红 -N 之和）× 人数倍率。
         小灯占 +1 人数，不再有 +22 经理加成。
+        加训页无建筑加成（加权建材 = 0）时不乘建材项，按 属性净 × 人数倍率 排序。
         """
         mat = cls.winter_material_score(
             r.get("winter_materials") or {}, style,
             temp=r.get("winter_temp"), buildings=r.get("winter_buildings"),
             week=r.get("winter_week"))
         attr = r.get("winter_attr_net") or 0
+        if mat == 0:
+            return attr * cls.people_mult(cls.subject_people(r), style)
         return mat * attr * cls.people_mult(cls.subject_people(r), style)
 
     @classmethod
@@ -250,6 +253,10 @@ class TrainingScoringMixin:
                 r.get("winter_week"))
             mode = ("低温降权" + "/".join(top)) if low else (
                 "本流派" + cls.winter_style_building(style))
+            if mat == 0:
+                # 加训页无建筑加成：不乘建材项，和 winter_subject_value 保持一致
+                return (f"无建材加成 → 属性净{attr}"
+                        f" ×{mult:.2f}（{style}·人{cls.subject_people(r)}）")
             return (f"建材{parts}→加权{mat:.1f}（{mode}）"
                     f" ×属性净{attr}"
                     f" ×{mult:.2f}（{style}·人{cls.subject_people(r)}）")

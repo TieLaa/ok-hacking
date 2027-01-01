@@ -448,6 +448,33 @@ class WinterSubjectScoringTest(unittest.TestCase):
         self.assertGreater(expected21, expected22)
         self.assertNotIn("经理", S.subject_value_text(r22, 0, "商店流"))
 
+    def test_extra_training_without_material_bonus_uses_attr_times_mult(self):
+        """2027-01-01：加训页无建筑加成时，不按 0 分全并列，改按 属性净 × 人数倍率。"""
+        from src.tasks.training.scoring import TrainingScoringMixin as S
+        # 主人实拍：运控 42(1人) / 防守 52(2人) / 弹跳 48(2人)，均无建材加成
+        yunkong = {"winter": True, "winter_materials": {},
+                   "winter_attr_net": 42, "mates": 1, "manager": 0}
+        fangshou = {"winter": True, "winter_materials": {},
+                    "winter_attr_net": 52, "mates": 2, "manager": 0}
+        tandan = {"winter": True, "winter_materials": {},
+                  "winter_attr_net": 48, "mates": 2, "manager": 0}
+        v_yun = S.subject_value(yunkong, 0, "训练流")
+        v_fang = S.subject_value(fangshou, 0, "训练流")
+        v_tan = S.subject_value(tandan, 0, "训练流")
+        self.assertAlmostEqual(v_yun, 42 * 1.10)
+        self.assertAlmostEqual(v_fang, 52 * 1.64)
+        self.assertAlmostEqual(v_tan, 48 * 1.64)
+        self.assertGreater(v_fang, v_tan)
+        self.assertGreater(v_tan, v_yun)
+        text = S.subject_value_text(fangshou, 0, "训练流")
+        self.assertIn("无建材加成", text)
+        self.assertIn("属性净52", text)
+        # 正常有建材时仍走原公式
+        normal = dict(yunkong, winter_materials={"球场": 10})
+        self.assertAlmostEqual(
+            S.subject_value(normal, 0, "训练流"),
+            10 * 42 * 1.10)
+
     def test_winter_temperature_building_weights(self):
         """第1~5周极寒/严寒（<-20℃）最高等级建筑建材×0.8、其余×1.0；
         寒冷（≥-20℃）及第6周起雪灯祭本流派建筑×1.0、其它×0.8。"""
