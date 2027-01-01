@@ -389,9 +389,12 @@ class WeekendHandlers:
             key = (item["name"], item["price"])
             cached = verified.get(key) if key[0] else None
             if cached is not None:
+                item["needs_detail"] = False   # 已确认过的卡不再被下方重复点详情
                 if cached.get("name"):
                     item["name"] = cached["name"]
-                if item.get("price") is None and cached.get("price") is not None:
+                if (item.get("price") is None
+                        or (item.get("price") or 0) >= 200) \
+                        and cached.get("price") is not None:
                     item["price"] = cached["price"]
                     item["price_backfilled"] = True
                 for k in ("detail", "detail_category", "stamina_amount"):
@@ -448,6 +451,8 @@ class WeekendHandlers:
             if (item.get("name") and item.get("price") is not None
                     and ck not in confirm_keys):
                 confirm_keys.add(ck)
+                # 详情确认已完成 → 清掉 needs_detail，防下方 read_shop_details 再点一次
+                item["needs_detail"] = False
                 items.append(item)
                 if cached is None:
                     self.log_info(
@@ -766,11 +771,14 @@ class WeekendHandlers:
         self.shop_stock_bought(pick["name"])
         return True
 
-    # 右侧详情面板（书页）：x1, y1, x2, y2（画面比例）。
-    # 实测 1920x1080（docs/shots/2026-10-26-shop.png）：标题 y≈0.246、
-    # 效果文本 y≈0.58；2026-12-26 扩到下界 0.87 以包含底部购买条价格（cy≈0.82），
-    # 数量选择器/纯数字由 SHOP_DETAIL_PRICE_ROW 与解析过滤。
-    SHOP_DETAIL_REGION = (0.55, 0.12, 0.90, 0.87)
+    # 右侧详情面板四个固定识别框（2027-01-01 主人在 1600x900 实拍上逐框指定）：
+    # 旧框 SHOP_DETAIL_REGION 右边界 0.90 会把 9 字名「超·白神的训练手册」的
+    # 「册」切在框外，导致标题少字归一失败。拆成四个独立框：红=名字、绿=X、
+    # 蓝=属性效果、黑=购买条金额，互不串字。
+    SHOP_NAME_REGION = (0.6594, 0.2389, 0.9281, 0.3122)    # 红框：商品名标题
+    SHOP_X_REGION = (0.9150, 0.1278, 0.9481, 0.1911)       # 绿框：右上角关闭 X
+    SHOP_ATTR_REGION = (0.6594, 0.4933, 0.9281, 0.6944)    # 蓝框：属性/效果文案
+    SHOP_PRICE_REGION = (0.7188, 0.7689, 0.8756, 0.8611)   # 黑框：购买条金额
 
     # 新版商店货架翻页（2026-12-24）：一页 3x2 = 6 件，上滑可看到下一页（第7件起）。
     SHOP_GRID_SWIPE = (0.375, 0.78, 0.375, 0.29)
@@ -859,16 +867,40 @@ class WeekendHandlers:
         上一件的效果安到这一件头上（商店列表里「剩余」不参与解析）。
         """
         self.click(item["x"], item["y"], after_sleep=0.25)
-        texts = self._ocr_region(
-            box=self.box_of_screen(*self.SHOP_DETAIL_REGION)) or []
+        name_texts = self._ocr_region(
+            box=self.box_of_screen(*self.SHOP_NAME_REGION)) or []
+        effect_texts = self._ocr_region(
+            box=self.box_of_screen(*self.SHOP_ATTR_REGION)) or []
+        price_texts = self._ocr_region(
+            box=self.box_of_screen(*self.SHOP_PRICE_REGION)) or []
+        texts = list(effect_texts)
+        seen_t = {(t.name, t.x, t.y) for t in texts}
+        for t in price_texts:
+            if (t.name, t.x, t.y) not in seen_t:
+                texts.append(t)
+                seen_t.add((t.name, t.x, t.y))
         name = item.get("name") or ""
-        # 详情面板的**第一行**是商品名（实测 cy=0.276，cx≈0.80），
-        # 效果文案在 cy≈0.58，中间是商品图。所以标题只从第一行里取。
+        # 标题只从主人指定的红框里读；若 OCR 把长标题拆成两段，按从左到右/从上到下拼回整名。
         title = None
-        title_row = [t for t in texts
+        title_row = [t for t in name_texts
                      if self.SHOP_DETAIL_TITLE_ROW[0] <=
                      (t.y + t.height / 2) / self.height <=
                      self.SHOP_DETAIL_TITLE_ROW[1]]
+        parts_title = "".join((t.name or "").strip() for t in
+                              sorted(title_row, key=lambda t: (round(t.y / 20), t.x))
+                              if (t.name or "").strip() and t.name.strip().upper() != "X")
+        if parts_title:
+            s_clean = parts_title.replace("补给", "").strip()
+            if s_clean:
+                # 优先返回图鉴规范名（精确命中时）；匹配校验仍走下面的原逻辑
+                hit = codex.lookup(s_clean)
+                if hit and (not name or name in s_clean or s_clean in name
+                            or labels.name_matches_loose(name, s_clean)
+                            or labels.name_matches_fragment(name, s_clean)
+                            or any(labels.name_matches_loose(c.get("name") or "", s_clean)
+                                   or (c.get("name") or "") in s_clean
+                                   for c in codex.shop_candidates(name))):
+                    return hit.get("name") or s_clean, texts
         for t in title_row:
             s = (t.name or "").strip()
             s_clean = s.replace("补给", "").strip()
@@ -916,7 +948,18 @@ class WeekendHandlers:
     def _shop_canonical_name(title):
         name = (title or "").replace("补给", "").strip()
         matched = codex.lookup(name) if name else None
-        return ((matched or {}).get("name") or "").strip()
+        if matched and matched.get("name"):
+            return matched["name"].strip()
+        # 兜底：标题末/首字偶尔被 OCR 漏读（如「超·白神的训练手」少「册」），
+        # 仅当与标题存在前缀/后缀包含关系的图鉴候选**唯一**时才归一，不猜。
+        if len(name) < 5:
+            return ""
+        uniq = {}
+        for cand in codex.shop_candidates(name):
+            cn = (cand.get("name") or "").strip()
+            if cn and len(cn) > len(name) and (cn.startswith(name) or cn.endswith(name)):
+                uniq[cn] = True
+        return next(iter(uniq)) if len(uniq) == 1 else ""
 
     def _unfreeze_shop_names(self, *names):
         """详情/标题已确认可点 → 从冻结跳过名单移除（同名旧误判不再拦）。
@@ -977,24 +1020,30 @@ class WeekendHandlers:
         self._unfreeze_shop_names(item.get("name"), title, canon)
         if canon and canon != item.get("name"):
             self._rename_shop_item(item, canon)
-        # 卡面没读到价格：详情标题归一到图鉴登记的 0 元免费品（白神的训练手册）
-        # 回填 0 元；其余从底部购买条读现价（2026-12-26 实拍弹跳秘籍++ 卡面被气泡
-        # 遮住 130，购买条仍显示 130）。两种都让残缺卡补全、能参与购买。
-        if item.get("price") is None:
-            if codex.is_free(item.get("name")):
+        # 卡面没读到价格、或卡面价 >=200（多半是原价 20/30 粘连误读如「200/300」）：以黑框
+        # 购买条的实付价为准；黑框只写「购买」（无数字）= 免费品回填 0 元（2027-01-01 主人指定）。
+        cur_price = item.get("price")
+        if cur_price is None or cur_price >= 200:
+            price = self._shop_detail_price(texts)
+            has_free_bar = any((t.name or "").strip() in ("购买", "购 买") for t in texts)
+            if price is not None:
+                item["price"] = price
+                item["price_backfilled"] = True
+            elif has_free_bar or (cur_price is None and codex.is_free(item.get("name"))):
                 item["price"] = 0
                 item["price_backfilled"] = True
-            else:
-                price = self._shop_detail_price(texts)
-                if price is not None:
-                    item["price"] = price
-                    item["price_backfilled"] = True
+        # 效果文案只取蓝框里的文字（同时兼容旧测试按整详情框坐标 mock 的 texts）：
+        # 排除标题行、购买条价格行、按钮文字「购买」、数量数字，避免混进「购买」后缀。
         parts = []
         for t in texts:
             s = (t.name or "").strip()
             if not s or s == title or s.isdigit() or len(s) < 2:
                 continue
-            if s in ("补给", "免费"):
+            if s in ("补给", "免费", "购买"):
+                continue
+            cy = (t.y + t.height / 2) / self.height
+            if (self.SHOP_PRICE_REGION[1] <= cy <= self.SHOP_PRICE_REGION[3]
+                    or self.SHOP_DETAIL_TITLE_ROW[0] <= cy <= self.SHOP_DETAIL_TITLE_ROW[1]):
                 continue
             parts.append(s)
         detail = "".join(parts)
@@ -1071,6 +1120,16 @@ class WeekendHandlers:
         texts = texts or self._ocr_region()
         target = next((t for t in self.texts_in_region(texts, "top_right")
                        if (t.name or "").strip().upper() in ("X", "×")), None)
+        if target is None:
+            # 主人指定的绿框（右上角 X 专用小框）：整屏漏读 X 时在绿框内补读一次。
+            x_texts = self._ocr_region(
+                box=self.box_of_screen(*self.SHOP_X_REGION)) or []
+            gx1, gy1, gx2, gy2 = self.SHOP_X_REGION
+            target = next((
+                t for t in x_texts
+                if (t.name or "").strip().upper() in ("X", "×")
+                and gx1 <= (t.x + t.width / 2) / self.width <= gx2
+                and gy1 <= (t.y + t.height / 2) / self.height <= gy2), None)
         if target is not None:
             x, y = self._x_click_point(target)
             self.click(x, y, after_sleep=0.8)

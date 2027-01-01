@@ -81,7 +81,7 @@ def _load():
         _shop_windows = {}
         for item in _by_name.values():
             name = item.get("name") or ""
-            if item.get("source") != "shop" or len(name) not in (7, 8):
+            if item.get("source") != "shop" or len(name) < 7:
                 continue
             for i in range(len(name) - 5):
                 window = name[i:i + 6]

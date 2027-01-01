@@ -1077,7 +1077,14 @@ class TrainingParsersMixin:
         return inter / max(1, min(a[2] * a[3], b[2] * b[3]))
 
     def _shop_price_above_tier(self, card):
-        """卡面价高于图鉴该名档位价 → OCR 多半丢了 +/++（如特调专属饮料配 100 元）。"""
+        """卡面价高于图鉴该名档位价，或卡面价 >= 200 → 点详情二次确认。
+
+        2027-01-01 主人指定：卡面价格 >= 200 一律去详情二次确认（图鉴正常档位最高
+        150 元；划线原价 20/30 与现价粘连会读成 200/300，进详情按购买条实付价纠正）。
+        """
+        price = card.get("price")
+        if price is not None and price >= 200:
+            return True
         name = (card.get("name") or "").strip()
         ref = card.get("orig_price")
         if ref is None:

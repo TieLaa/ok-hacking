@@ -12062,6 +12062,149 @@ class PurchaseRules(unittest.TestCase):
             {"name": "导妙防守秘籍+", "x": 400, "y": 300})
         self.assertEqual(title, "奇妙防守秘籍++")
 
+    def test_shop_four_regions_resolve_super_shirakami_manual_from_fixture(self):
+        """2027-01-01 用户实拍（1264×711 游戏画面，主人指定四框）：
+        卡面截断成「白神的训练手」，旧详情框右边界 0.90 把详情标题「册」切掉 → 未识别暂停。
+        新四框：红框读全名「超·白神的训练手册」、蓝框读效果「两个推荐属性+28+5」、
+        黑框购买条无数字（只写「购买」）回填 0 元；冬季守卫开启也不进 guard_unknown。"""
+        import os
+        from unittest import mock
+        from src.tasks.training import winter_review
+        fixture = os.path.join(
+            os.path.dirname(__file__), "fixtures", "shop",
+            "winter_super_shirakami_manual.txt")
+        texts = []
+        with open(fixture, encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                name, coords, _conf = line.split("\t")
+                x, y, w, h = (int(v) for v in coords.strip("()").split(","))
+                texts.append(box(x, y, name, w, h))
+        task = FakeTask(texts, config={"商店购买策略": "红包→彩→金→紫",
+                                       "训练代码": "雪原越冬"})
+        task._style = task._style_name = None
+        task._style = "商店流"
+        task._style_name = "白神时久"
+        task._shop_try_key = (3, "一")
+        task._shop_day = (3, "一")
+        task._shop_page = 2
+        task._shop_seeded = True
+        task._shop_seed_pages = {1, 2}
+        task._shop_visit = {}
+        task._winter_guard = True
+        task.read_money = lambda texts=None: 1683
+        # 冬季守卫在开发版会置 _winter_wait、安装版会置 paused；测试里模拟「一旦误触即暂停」
+        task._winter_wait = None
+
+        with mock.patch.object(winter_review, "guard_unknown") as guarded:
+            self.assertTrue(task.handle_shop(texts))
+
+        guarded.assert_not_called()
+        self.assertIsNone(task._winter_wait)
+        logs = "".join(task.logs)
+        self.assertIn("买「超·白神的训练手册」0", logs)
+
+    def test_shop_four_regions_reconcile_name_effect_price_fields(self):
+        """单件残名卡走 probe_shop_detail：名字/效果/价格三字段分别归位、不串「购买」后缀。"""
+        import os
+        fixture = os.path.join(
+            os.path.dirname(__file__), "fixtures", "shop",
+            "winter_super_shirakami_manual.txt")
+        all_texts = []
+        with open(fixture, encoding="utf-8") as f:
+            for line in f:
+                name, coords, _ = line.strip().split("\t")
+                x, y, w, h = (int(v) for v in coords.strip("()").split(","))
+                all_texts.append(box(x, y, name, w, h))
+        task = FakeTask(all_texts)
+        orig_ocr_region = task._ocr_region
+
+        def region_ocr(region_name=None, box=None):
+            if box is None:
+                return all_texts
+            return [t for t in all_texts
+                    if box.x <= t.x + t.width / 2 <= box.x + box.width
+                    and box.y <= t.y + t.height / 2 <= box.y + box.height]
+
+        task._ocr_region = region_ocr
+        item = {"name": "·白神的训练手", "price": None, "quality": "金",
+                "x": 940, "y": 680}
+        detail = task.probe_shop_detail(item)
+        self.assertEqual(item["name"], "超·白神的训练手册")
+        self.assertEqual(detail, "两个推荐属性+28")   # 不含标题字、不混「购买」后缀
+        self.assertEqual(item["price"], 0)
+
+    def test_shop_price_above_200_triggers_detail_and_overwrites_with_bar_price(self):
+        """主人 2027-01-01 指定：卡面价格 >= 200（如原价 30 + 现价 0 粘连成「300」）→ 详情二次确认，
+        用黑框购买条的真实价格覆盖误读价；150/130 正常档位不受影响；黑框只写「购买」无数字 → 0。"""
+        task = FakeTask([])
+        # 1) 价格 >=200 一律 needs_detail（哪怕名字是截断残名）；150 正常价不触发
+        card = {"name": "超·白神特制饮", "price": 300, "orig_price": 300}
+        self.assertTrue(task._shop_price_above_tier(card))
+        self.assertTrue(task._shop_price_above_tier(
+            {"name": "超·白神特制饮料", "price": 200, "orig_price": 200}))
+        self.assertFalse(task._shop_price_above_tier(
+            {"name": "投射教科书+", "price": 150, "orig_price": 150}))
+        self.assertFalse(task._shop_price_above_tier(
+            {"name": "超·白神特制饮料", "price": 30, "orig_price": 30}))
+
+        # 2) probe_shop_detail 对 >=200 的价格用黑框读到的 30 覆盖
+        bar30 = [box(int(1920 * 0.80) - 30, int(1080 * 0.82) - 15, "30", 60, 30)]
+        task.shop_select = lambda item: ("超·白神的训练手册", list(bar30))
+        item = {"name": "超·白神的训练", "price": 300, "quality": "金", "x": 500, "y": 300}
+        task.probe_shop_detail(item)
+        self.assertEqual(item["price"], 30)
+        self.assertEqual(item["name"], "超·白神的训练手册")
+
+        # 3) 黑框只写「购买」无数字 → 覆盖为 0（免费）
+        bar_free = [box(int(1920 * 0.80) - 30, int(1080 * 0.82) - 15, "购买", 60, 30)]
+        task.shop_select = lambda item: ("超·白神特制饮料", list(bar_free))
+        item2 = {"name": "超·白神特制饮", "price": 300, "quality": "金", "x": 500, "y": 300}
+        task.probe_shop_detail(item2)
+        self.assertEqual(item2["price"], 0)
+        self.assertEqual(item2["name"], "超·白神特制饮料")
+
+        # 4) 完整流程：>=200 卡先点详情确认，下一拍命中 verified 缓存直接按真实价买，不重复点详情
+        c1 = {"name": "超·白神特制饮", "price": 300, "quality": "金",
+              "hue": 30, "sat": 150, "x": 400, "y": 300,
+              "sold_out": False, "complete": False, "stock": 1,
+              "needs_detail": True}
+        task2, shop_texts = self._shop([("超·白神特制饮", 300)], money=500, week=3, day="二")
+        task2._shop_parse = {
+            "complete": False, "legacy": False, "banner_over": False,
+            "banners": [], "cards": [dict(c1)], "items": [],
+            "unassigned": [], "suspicious": [], "duplicate": False}
+        task2.shop_items = lambda texts=None: []
+        calls = []
+
+        def fake_details(items, money):
+            # 与真实 read_shop_details 一致：已知且不缺价/不需详情的卡直接跳过
+            from src.tasks.training import codex
+            pending_items = [
+                it for it in items
+                if not (codex.known(it.get("name")) and it.get("price") is not None
+                        and not it.get("needs_detail"))
+            ]
+            if not pending_items:
+                return
+            for it in pending_items:
+                calls.append(1)
+                it["name"] = "超·白神特制饮料"
+                it["price"] = 30
+                it["detail"] = "精力+70"
+                it["detail_category"] = "stamina"
+                it["stamina_amount"] = 70
+
+        task2.read_shop_details = fake_details
+        task2.top_bar = lambda texts=None: {"stamina": 20, "stamina_max": 130}
+        task2.handle_shop(shop_texts)
+        self.assertEqual(calls, [1])     # 详情确认了 1 次
+        task2.handle_shop(shop_texts)    # 第二拍缓存命中，不再点详情
+        self.assertEqual(len(calls), 1)
+        self.assertIn("买「超·白神特制饮料」30", "".join(task2.logs))
+
     def test_unknown_shop_detail_saved_once_in_dev(self):
         """2026-12-17：未收录商品详情页存图（源码直跑=开发版），同名每局一次。"""
         from unittest import mock
