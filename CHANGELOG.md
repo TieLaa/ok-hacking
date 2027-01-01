@@ -9,6 +9,8 @@ lists the entries of **every** version between the installed one and the target.
 
 ## v0.4.5
 
+- Shop catalog adds "Real5现实引擎" (style-exclusive priority for all styles, same tier as 鹿神护符, does not break the 120 reserve).
+- Training-style gacha adds the six "升级包 / 升级包+ / 升级包++" cards (bought only by training style), with style-exclusive cards ordered: 训练增强 > 升级包 > 器材暴击 > 器材熟练度.
 - Fixed shop items like "超·白神的训练手册" being reported as unknown and pausing, and 30-coin items being read as 300 (detail regions split, prices verified against the purchase bar).
 - Fixed all-zero subject scores on the extra-training page: when there are no building bonuses, subjects are now ranked by attribute net gain and people multiplier.
 
