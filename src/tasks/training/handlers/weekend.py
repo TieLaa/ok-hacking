@@ -652,6 +652,8 @@ class WeekendHandlers:
         # 回店重新给满等待额度（否则旧的连续空帧计数会立刻超限）。
         self._shop_empty_ticks = 0
         self._shop_reconfirm_miss = {}   # 买完进入新动画阶段，动画容忍重新计
+        # 买完会刷新/回第一页：允许下一拍再翻一次找刷新后的第二页商品。
+        self._winter_shop_flipped = False
         self.click(int(self.width * 0.79), int(self.height * 0.84), after_sleep=1.0)
         self.log_info(f"商店：买「{pick['name']}」{pick['price']}（{pick['quality']}｜零用钱 {money}）")
 

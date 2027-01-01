@@ -11662,6 +11662,25 @@ class PurchaseRules(unittest.TestCase):
         self.assertEqual(swipes, [True])
         self.assertTrue(closed)
 
+    def test_shop_purchase_resets_page_flip_for_fresh_shelf(self):
+        """买完刷新回第一页后，允许再翻一次看刷新后的第二页（2027-01-01 实拍漏买）。"""
+        task, texts = self._shop([("精力饮料", 30)], money=500)
+        texts.append(box(497, 121, "本期商店已补给：0/6次", 280, 30))
+        task._shop_try_key = (7, "一")
+        task._shop_day = (7, "一")
+        task._shop_aligned = True
+        swipes, closed = [], []
+        task._shop_swipe = lambda up=True: swipes.append(up)
+        task.finish_shop = lambda texts=None: closed.append(True)
+        self.assertTrue(task.handle_shop(texts))
+        self.assertIn("买「精力饮料」", "".join(task.logs))
+        # 刷新后当前页没有可买的（画面回到第一页）→ 应能再上滑看第二页
+        _, page1 = self._shop([("神之庇佑", 100)], money=500)
+        page1.append(box(497, 121, "本期商店已补给：1/6次", 280, 30))
+        self.assertTrue(task.handle_shop(page1))
+        self.assertEqual(swipes, [True])
+        self.assertEqual(closed, [])
+
     def test_shop_frozen_skip_ignored_when_temp_warm(self):
         """2026-12-25：跳过名单不释放；寒冷时忽略名单；确认可点后移出名单（12-26）。"""
         task, texts = self._shop([("精力饮料", 30)], money=500)
