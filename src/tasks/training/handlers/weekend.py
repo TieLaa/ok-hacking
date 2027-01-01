@@ -280,6 +280,7 @@ class WeekendHandlers:
             self._winter_shelf_acc = {}
             self._winter_shelf_recorded = False
             self._shop_aligned = False
+            self._shop_stock_aligned = False
         self._shop_day = entry_key
 
         # 2027-01-01 用户口径：中间固定区域蓝底白字「商品已售罄」= 全部售罄 → 直接关店。
@@ -293,7 +294,7 @@ class WeekendHandlers:
         if (not getattr(self, "_shop_aligned", False)
                 and self.match_text(texts, "本期商店已补给") is not None):
             self._shop_aligned = True
-            self.log_info("商店：进店先下滑一次对齐第一位商品")
+            self.log_info("商店：回到第一页对齐第一位商品")
             self._shop_swipe(up=False)
             return True
 
@@ -588,6 +589,14 @@ class WeekendHandlers:
                 self.log_info("商店：当前页没有可买的 → 上滑一次看下一页")
                 self._shop_swipe(up=True)
                 return True
+            # 2027-01-01 用户口径：所有购买完成后、离店之前再对齐一次库存——
+            # 回第一页重新识别（游戏会把新刷出的商品排在第一页第一格）。
+            if winter_shop and not getattr(self, "_shop_stock_aligned", False):
+                self._shop_stock_aligned = True
+                self._shop_aligned = True
+                self.log_info("商店：离店前对齐库存 → 回到第一页重新识别")
+                self._shop_swipe(up=False)
+                return True
             self.log_info(f"商店：{reason}，关店")
             self.finish_shop(texts)
             return True
@@ -654,6 +663,8 @@ class WeekendHandlers:
         self._shop_reconfirm_miss = {}   # 买完进入新动画阶段，动画容忍重新计
         # 买完会刷新/回第一页：允许下一拍再翻一次找刷新后的第二页商品。
         self._winter_shop_flipped = False
+        # 这一轮又买了东西 → 离店前还要再对齐一次库存（见 pick is None 分支）。
+        self._shop_stock_aligned = False
         self.click(int(self.width * 0.79), int(self.height * 0.84), after_sleep=1.0)
         self.log_info(f"商店：买「{pick['name']}」{pick['price']}（{pick['quality']}｜零用钱 {money}）")
 
@@ -661,6 +672,8 @@ class WeekendHandlers:
         if confirm is not None:
             self.click_box(confirm, after_sleep=0.6)
             self.log_info("商店：确认购买")
+        # 成交后才扣库存表（2027-01-01 用户口径：购买是扣减库存表的内容）。
+        self.shop_stock_bought(pick["name"])
         return True
 
     # 右侧详情面板（书页）：x1, y1, x2, y2（画面比例）。

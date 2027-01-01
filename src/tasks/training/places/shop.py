@@ -612,6 +612,36 @@ class ShopPlace:
             "items": [self._shop_stock_item(i) for i in items],
         }
 
+    def shop_stock_bought(self, name):
+        """购买成功后对齐记忆库存表：库存减 1，买光（≤1/未知）则移除。
+
+        2027-01-01 用户口径：买完回到第一页重新识别时要尽量对齐库存表——
+        刚买的商品不能继续以原库存留在待买清单 / 冬季货架累计里。
+        """
+        if not name:
+            return
+        stock = getattr(self, "_shop_stock", None)
+        if isinstance(stock, dict):
+            kept = []
+            for i in stock.get("items") or []:
+                if i.get("name") != name:
+                    kept.append(i)
+                    continue
+                left = i.get("stock")
+                if isinstance(left, int) and left > 1:
+                    i["stock"] = left - 1
+                    kept.append(i)
+            stock["items"] = kept
+        acc = getattr(self, "_winter_shelf_acc", None)
+        if isinstance(acc, dict):
+            c = acc.get(name)
+            if c is not None:
+                left = c.get("stock")
+                if isinstance(left, int) and left > 1:
+                    c["stock"] = left - 1
+                else:
+                    acc.pop(name, None)
+
     def shop_stock_items(self):
         """当前待买清单（拷贝）；空返回 []。"""
         stock = getattr(self, "_shop_stock", None) or {}

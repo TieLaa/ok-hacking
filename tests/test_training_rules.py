@@ -11275,9 +11275,10 @@ class PurchaseRules(unittest.TestCase):
         logs = "".join(task.logs)
         self.assertIn("卡片未完整「白神的训练手」→ 点详情二次确认", logs)
         self.assertIn("买「白神的训练手册」0", logs)
-        # 详情确认达标 → 待买清单照常更新
-        self.assertIn("白神的训练手册",
-                      {i["name"] for i in task._shop_stock["items"]})
+        # 详情确认达标 → 待买清单照常更新；买掉的白神的训练手册随即从清单扣掉
+        self.assertIsNotNone(task._shop_stock)
+        self.assertNotIn("白神的训练手册",
+                         {i["name"] for i in task._shop_stock["items"]})
 
     def test_shop_banner_over_frame_waits_instead_of_swiping(self):
         """2026-12-26 实拍：效果提升横幅盖住防守秘籍++，只剩 5 张卡被当完整 →
@@ -11646,7 +11647,7 @@ class PurchaseRules(unittest.TestCase):
         self.assertIn("买「精力饮料」", "".join(task.logs))
 
     def test_shop_swipes_next_page_only_once(self):
-        """2026-12-25 用户口径：上滑看下一页只允许一次，再无可买就关店。"""
+        """2026-12-25：上滑看下一页只允许一次；2027-01-01：离店前再对齐一次库存才关店。"""
         task, texts = self._shop([("神之庇佑", 100)], money=500)
         texts.append(box(497, 121, "本期商店已补给：0/6次", 280, 30))
         task._shop_try_key = (7, "一")
@@ -11658,12 +11659,16 @@ class PurchaseRules(unittest.TestCase):
         self.assertTrue(task.handle_shop(texts))
         self.assertEqual(swipes, [True])
         self.assertEqual(closed, [])
+        # 已翻过 → 离店前对齐库存（回第一页）
         self.assertTrue(task.handle_shop(texts))
-        self.assertEqual(swipes, [True])
+        self.assertEqual(swipes, [True, False])
+        self.assertEqual(closed, [])
+        # 对齐后仍无可买 → 关店
+        self.assertTrue(task.handle_shop(texts))
         self.assertTrue(closed)
 
     def test_shop_purchase_resets_page_flip_for_fresh_shelf(self):
-        """买完刷新回第一页后，允许再翻一次看刷新后的第二页（2027-01-01 实拍漏买）。"""
+        """买完刷新回第一页后，允许再翻一次看刷新后的第二页；离店前再对齐一次库存。"""
         task, texts = self._shop([("精力饮料", 30)], money=500)
         texts.append(box(497, 121, "本期商店已补给：0/6次", 280, 30))
         task._shop_try_key = (7, "一")
@@ -11680,6 +11685,59 @@ class PurchaseRules(unittest.TestCase):
         self.assertTrue(task.handle_shop(page1))
         self.assertEqual(swipes, [True])
         self.assertEqual(closed, [])
+        # 已翻过页 → 离店前对齐库存（回第一页）
+        self.assertTrue(task.handle_shop(page1))
+        self.assertEqual(swipes, [True, False])
+        self.assertEqual(closed, [])
+        # 对齐后仍无可买 → 关店
+        self.assertTrue(task.handle_shop(page1))
+        self.assertTrue(closed)
+
+    def test_shop_buy_syncs_stock_and_defers_stock_align(self):
+        """2027-01-01 用户口径：成交后扣库存表（买光移除/库存>1 减 1）；
+        买完不立刻回第一页，重置标记等离店前再对齐一次库存。"""
+        task, texts = self._shop([("投射秘籍", 60)], money=500, style="商店流")
+        texts.append(box(497, 121, "本期商店已补给：4/6次", 280, 30))
+        task._shop_try_key = (4, "二")
+        task._shop_day = (4, "二")
+        task._shop_aligned = True
+        task._winter_shop_flipped = True
+        item = {"name": "投射秘籍", "price": 60, "quality": "紫",
+                "sold_out": False, "complete": True, "x": 500, "y": 300,
+                "stock": 1}
+        task._shop_parse = {
+            "complete": True, "legacy": False, "cards": [item],
+            "items": [item], "banners": [], "unassigned": [], "suspicious": []}
+        task.shop_items = lambda texts=None: task._shop_parse["items"]
+        task.shop_select = lambda it: (
+            "投射秘籍", [box(950, 280, "投射秘籍", 200, 50)])
+        task._winter_shelf_acc = {
+            "投射秘籍": {"name": "投射秘籍", "price": 60, "quality": "紫", "stock": 1},
+            "精力饮料": {"name": "精力饮料", "price": 30, "quality": "蓝", "stock": 2}}
+        self.assertTrue(task.handle_shop(texts))
+        self.assertIn("买「投射秘籍」60", "".join(task.logs))
+        self.assertTrue(task._shop_aligned)          # 买完不立刻回第一页
+        self.assertFalse(task._winter_shop_flipped)
+        self.assertFalse(task._shop_stock_aligned)   # 离店前还要再对齐一次
+        self.assertNotIn("投射秘籍", task._winter_shelf_acc)
+        self.assertEqual(task._winter_shelf_acc["精力饮料"]["stock"], 2)
+
+    def test_shop_stock_bought_decrements_remaining(self):
+        """库存>1 扣 1 保留；买光（<=1/未知）从库存表与冬季累计移除。"""
+        task, _ = self._shop([], money=500)
+        task._shop_stock = {"items": [
+            {"name": "精力饮料", "stock": 2},
+            {"name": "投射秘籍", "stock": 1}]}
+        task._winter_shelf_acc = {
+            "精力饮料": {"name": "精力饮料", "stock": 2},
+            "投射秘籍": {"name": "投射秘籍", "stock": 1}}
+        task.shop_stock_bought("精力饮料")
+        self.assertEqual(task._shop_stock["items"][0]["stock"], 1)
+        self.assertEqual(task._winter_shelf_acc["精力饮料"]["stock"], 1)
+        task.shop_stock_bought("投射秘籍")
+        self.assertEqual([i["name"] for i in task._shop_stock["items"]],
+                         ["精力饮料"])
+        self.assertNotIn("投射秘籍", task._winter_shelf_acc)
 
     def test_shop_frozen_skip_ignored_when_temp_warm(self):
         """2026-12-25：跳过名单不释放；寒冷时忽略名单；确认可点后移出名单（12-26）。"""
@@ -11704,18 +11762,19 @@ class PurchaseRules(unittest.TestCase):
         self.assertNotIn("精力饮料", task._shop_frozen_names)
 
     def test_handle_shop_saves_shelf_stock(self):
-        """2026-12-20：进店读到有效商品列表就记成待买清单（跨天/跨局前保留）。"""
+        """2026-12-20：进店读到有效商品列表就记成待买清单（跨天/跨局前保留）；
+        2027-01-01：买掉的那件从待买清单扣掉（买光移除）。"""
         task, texts = self._shop([("投射教科书", 100), ("精力饮料", 30)],
                                  money=500, style="训练流")
         self.assertTrue(task.handle_shop(texts))
         names = {i["name"] for i in task._shop_stock["items"]}
         self.assertIn("投射教科书", names)
-        self.assertIn("精力饮料", names)
+        self.assertNotIn("精力饮料", names)          # 已买掉 → 扣库存表
         # 空列表不覆盖（页面未渲染完的一帧不能清掉清单）
         task.shop_stock_save([])
         self.assertEqual(
             {i["name"] for i in task._shop_stock["items"]},
-            {"投射教科书", "精力饮料"})
+            {"投射教科书"})
 
     def test_shop_select_rejects_stale_detail_title(self):
         """购买前标题校验：右侧还是上一件时返回 None。"""
