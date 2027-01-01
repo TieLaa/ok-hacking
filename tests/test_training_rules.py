@@ -460,7 +460,7 @@ class GachaRules(unittest.TestCase):
         task = FakeTask(gacha_texts([
             ("推荐属性++", "主力两项推荐属性+36，队友属性大幅提升"),
             ("体能增加+++", "主力体能+100，队友属性巨幅提升"),
-            ("运控升级包++", "运控属性+40，运控训练的训练等级+3"),
+            ("运控增加+++", "主力运控+100，队友属性巨幅提升"),
         ], stamina="57/130", money="524",
             price=[("100", "90"), ("120", "110"), ("100", "90")]),
             qualities=["金", "彩", "金"])
@@ -507,6 +507,9 @@ class GachaRules(unittest.TestCase):
             ("推荐属性++", "主力两项推荐属性+36"),
         ], stamina="58/130", money="612", price="50"),
             qualities=["金", "金"])
+        # 本条测「推荐属性 vs 单个属性」的属性档；弹跳升级包自 2027-01-01 起是
+        # 训练流专属（同品质专属 > 普通卡），所以这里指定扭蛋流避开专属身份
+        task._style = "扭蛋流"
         self.assertTrue(task.handle_street(task._texts))
         self.assertEqual(task.actions[0][1], 1100)          # 推荐属性（右）
 
@@ -560,8 +563,10 @@ class GachaRules(unittest.TestCase):
         self.assertEqual(card_style_target("器材暴击++", ""), "训练流")
         self.assertEqual(card_style_target("训练增强++", ""), "训练流")
         self.assertEqual(card_style_target("小游戏强化+", ""), "小游戏流")
-        # 必定成功 / 升级包 现在是 never，不是流派卡
-        for name in ("必定成功", "投射升级包++", "熟练度暴涨"):
+        # 升级包：2027-01-01 用户口径 → 训练流专属（rank=3）
+        self.assertEqual(card_style_target("投射升级包++", ""), "训练流")
+        # 必定成功 / 熟练度暴涨 是 never，不是流派卡
+        for name in ("必定成功", "熟练度暴涨"):
             self.assertIsNone(card_style_target(name, ""), name)
         self.assertIsNone(card_style_target("投射增加+", "主力投射+48，队友属性大幅提升"))
 
@@ -1062,9 +1067,9 @@ class GachaRules(unittest.TestCase):
         task = FakeTask(page, qualities=["紫", "金", "紫"], mates=[False, True, False])
         task.ocr_queue = [priced, priced, priced, priced]
         self.assertTrue(task.handle_street(page))
-        # 流派压过品质：训练增强（紫·训练流独占）赢 运控增加+++（金·属性卡）
+        # 专属压品质：训练增强（紫·训练流独占）赢 运控增加+++（金·普通属性卡）
         self.assertEqual(task.actions[0][0], "click")
-        self.assertEqual(task.actions[0][1], 620)      # 训练增强（紫，训练流独占）
+        self.assertEqual(task.actions[0][1], 620)      # 训练增强（紫，左）
         self.assertEqual(task.actions[-1][1], "确定")
 
     def test_no_price_never_buys(self):
@@ -7872,8 +7877,8 @@ class CodexCatalogRules(unittest.TestCase):
         self.assertEqual(best["name"], "笔记继承")
 
     def test_never_cards_rejected_for_every_style(self):
-        """熟练度暴涨 / 必定成功 / 升级包：所有流派都不买。"""
-        for name in ("必定成功", "投射升级包++", "熟练度暴涨"):
+        """熟练度暴涨 / 必定成功：所有流派都不买（升级包 2027-01-01 已改归训练流）。"""
+        for name in ("必定成功", "熟练度暴涨"):
             for style in ("训练流", "商店流", "扭蛋流", "小游戏流"):
                 task = FakeTask([])
                 task._style = style
@@ -8057,7 +8062,7 @@ class CodexCatalogRules(unittest.TestCase):
         self.assertIn("训练流专属", detail)
 
     def test_style_beats_quality(self):
-        """流派压过品质：紫器材暴击压过彩运控增加+++。"""
+        """专属压品质：紫器材暴击压过彩运控增加+++（紫流派专属天然大于金/彩普通）。"""
         task = FakeTask([])
         task._style = "训练流"
         best, _detail, _ = task.gacha_candidates(
@@ -8067,9 +8072,9 @@ class CodexCatalogRules(unittest.TestCase):
         self.assertEqual(best["name"], "器材暴击+")
 
     def test_cold_training_is_training_style_exclusive(self):
-        """2026-12-29 实拍「苦寒训练」→ 训练流专属（同「训练增强」rank 1）。
+        """2026-12-29 实拍「苦寒训练」→ 训练流专属（同「训练增强」档）。
 
-        训练流优先买；别的流派跳过（紫卡也不买）。
+        同品质里训练流优先买；别的流派跳过（紫卡也不买）。
         """
         eff = "本局训练主属性+3、副属性+3，训练精力消耗+10%。队友属性中幅提升"
         task = FakeTask([])
@@ -8126,18 +8131,21 @@ class CodexCatalogRules(unittest.TestCase):
             allow_others=False)
         self.assertIsNone(best)
 
-    def test_training_style_cards_same_rank(self):
-        """器材暴击 / 器材熟练度 / 训练增强同级，都压过同品质普通属性卡。"""
-        task = FakeTask([])
-        task._style = "训练流"
-        best, _detail, _ = task.gacha_candidates(
-            [self._card("器材暴击+", "金", 100),
-             self._card("器材熟练度+", "金", 100),
-             self._card("训练增强+", "金", 100),
-             self._card("运控增加+++", "彩", 100)],
-            stamina=100, stamina_max=130, money=500, week=6)
-        self.assertIn(best["name"],
-                      ("器材暴击+", "器材熟练度+", "训练增强+"))
+    def test_training_style_exclusive_internal_priority(self):
+        """2027-01-01 用户口径：专属内部优先级 ——
+        训练增强 > 升级包 > 器材暴击 > 器材熟练度（同品质内比较）。"""
+        for a, b in (("训练增强+", "运控升级包+"),
+                     ("运控升级包+", "器材暴击+"),
+                     ("器材暴击+", "器材熟练度+"),
+                     ("器材熟练度+", "运控增加++")):
+            task = FakeTask([])
+            task._style = "训练流"
+            eff_b = ("运控属性+30，运控训练的训练等级+2" if "升级包" in b
+                     else "主力运控+72")
+            best, _detail, _ = task.gacha_candidates(
+                [self._card(a, "金", 100), self._card(b, "金", 100, effect=eff_b)],
+                stamina=100, stamina_max=130, money=500, week=6, priority={"投射"})
+            self.assertEqual(best["name"], a, (a, b))
 
     def test_probe_buys_training_three(self):
         """训练流探卡池买器材暴击 / 器材熟练度 / 训练增强。"""

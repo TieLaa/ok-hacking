@@ -158,7 +158,8 @@ def is_random_effect(name):
 # 判据在 `codex_catalog.json`：`layer=style` + `styles` + `exclusive`。
 #   - 训练流独占：器材暴击 / 器材熟练度 / 训练增强（探卡池和正常模式都买）；
 #   - 小游戏流独占：小游戏强化；
-#   - 必定成功 / 熟练度暴涨 / 升级包：layer=never（所有流派都不买）。
+#   - 训练流独占（rank=3，专属内部梯度）：六科升级包（2027-01-01 用户口径）；
+#   - 必定成功 / 熟练度暴涨：layer=never（所有流派都不买）。
 # 这里不再写卡名表；catalog 未收录的卡返回 None（由调用方按未知卡处理）。
 
 

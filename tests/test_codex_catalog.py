@@ -57,13 +57,26 @@ class CodexCatalogGate(unittest.TestCase):
             self.assertIsInstance(item.get("styles", []), list, item["name"])
 
     def test_gacha_policy_samples(self):
-        for name in ("器材暴击++", "器材熟练度+", "训练增强+"):
+        # 2027-01-01 专属内部梯度：训练增强(4) > 升级包(3) >
+        # 器材暴击(2) > 器材熟练度(1)
+        for name, rank in (("器材暴击++", 2), ("器材熟练度+", 1), ("训练增强+", 4)):
             item = self.by_name[name]
             self.assertEqual(item["layer"], "style", name)
             self.assertEqual(item["styles"], ["训练流"], name)
             self.assertTrue(item["exclusive"], name)
-            self.assertEqual(item["rank"], 1, name)
-        for name in ("必定成功", "投射升级包++", "熟练度暴涨"):
+            self.assertEqual(item["rank"], rank, name)
+        # 升级包（6 科 × 3 档 = 18 张）：2027-01-01 用户口径 → 训练流专属，
+        # rank=3（同梯度内再按品质排，品质优先于低梯度以外的普通卡）
+        for a in ("投射", "弹跳", "防守", "体能", "运控", "意识"):
+            for suffix, base in (("", 60), ("+", 80), ("++", 100)):
+                name = f"{a}升级包{suffix}"
+                item = self.by_name[name]
+                self.assertEqual(item["layer"], "style", name)
+                self.assertEqual(item["styles"], ["训练流"], name)
+                self.assertTrue(item["exclusive"], name)
+                self.assertEqual(item["rank"], 3, name)
+                self.assertEqual(item["base_value"], base, name)
+        for name in ("必定成功", "熟练度暴涨"):
             self.assertEqual(self.by_name[name]["layer"], "never", name)
         self.assertEqual(self.by_name["小游戏强化+"]["styles"], ["小游戏流"])
         self.assertTrue(self.by_name["小游戏强化+"]["exclusive"])
@@ -315,28 +328,29 @@ class CodexCatalogGate(unittest.TestCase):
     def test_winter_gacha_new_cards_registered(self):
         """2026-12-29 实拍扭蛋三选一：苦寒训练 / 以寒淬骨+ 登记进 winter 扭蛋清单。
 
-        同框的「弹跳升级包+」旧 catalog 早就有（layer=never），
+        同框的「弹跳升级包+」旧 catalog 早就有（2027-01-01 起为训练流专属），
         「体能增加」也有（layer=color），不重复登记。
         """
         from src.tasks.training import codex
 
-        # 升级包：旧表已有，仍是 never
+        # 升级包：旧表已有，训练流专属（rank=3）
         pack = codex.lookup("弹跳升级包+")
         self.assertIsNotNone(pack)
-        self.assertEqual(pack.get("layer"), "never")
+        self.assertEqual(pack.get("layer"), "style")
+        self.assertEqual(pack.get("rank"), 3)
         self.assertEqual(pack.get("attr_target"), "弹跳")
 
         # 体能增加：旧表已有
         self.assertEqual(codex.lookup("体能增加").get("layer"), "color")
 
-        # 苦寒训练：2026-12-29 用户口径 → 训练流专属（同「训练增强」rank 1）
+        # 苦寒训练：2026-12-29 用户口径 → 训练流专属（同「训练增强」档）
         cold = codex.lookup("苦寒训练")
         self.assertIsNotNone(cold)
         self.assertEqual(cold.get("source"), "gacha")
         self.assertEqual(cold.get("layer"), "style")
         self.assertEqual(cold.get("styles"), ["训练流"])
         self.assertTrue(cold.get("exclusive"))
-        self.assertEqual(cold.get("rank"), 1)
+        self.assertEqual(cold.get("rank"), 4)
         self.assertEqual(cold.get("base_value"), 80)
 
         # 以寒淬骨+：金卡「增强 | 精力上限不降低」，主能力能、意识各 +105

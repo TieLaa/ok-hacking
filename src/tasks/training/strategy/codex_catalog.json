@@ -586,7 +586,7 @@
       "origin": "observed",
       "inferred_from": "",
       "confidence": "",
-      "note": ""
+      "note": "专属内部优先级（2027-01-01 用户口径）：训练增强 > 升级包 > 器材暴击 > 器材熟练度（高梯度跨品质也压过）；品质购买优先级在同一梯度内生效（如金升级包++ > 紫升级包+），120 储备与蓝卡白名单照旧。"
     },
     {
       "source": "gacha",
@@ -608,7 +608,7 @@
       "origin": "observed",
       "inferred_from": "",
       "confidence": "",
-      "note": ""
+      "note": "专属内部优先级（2027-01-01 用户口径）：训练增强 > 升级包 > 器材暴击 > 器材熟练度（高梯度跨品质也压过）；品质购买优先级在同一梯度内生效（如金升级包++ > 紫升级包+），120 储备与蓝卡白名单照旧。"
     },
     {
       "source": "gacha",
@@ -618,7 +618,7 @@
         "训练流"
       ],
       "exclusive": true,
-      "rank": 1,
+      "rank": 2,
       "attr_kind": "",
       "attr_target": "",
       "late": false,
@@ -630,7 +630,7 @@
       "origin": "observed",
       "inferred_from": "",
       "confidence": "",
-      "note": ""
+      "note": "专属内部优先级（2027-01-01 用户口径）：训练增强 > 升级包 > 器材暴击 > 器材熟练度（高梯度跨品质也压过）；品质购买优先级在同一梯度内生效（如金升级包++ > 紫升级包+），120 储备与蓝卡白名单照旧。"
     },
     {
       "source": "gacha",
@@ -640,7 +640,7 @@
         "训练流"
       ],
       "exclusive": true,
-      "rank": 1,
+      "rank": 2,
       "attr_kind": "",
       "attr_target": "",
       "late": false,
@@ -652,7 +652,7 @@
       "origin": "observed",
       "inferred_from": "",
       "confidence": "",
-      "note": ""
+      "note": "专属内部优先级（2027-01-01 用户口径）：训练增强 > 升级包 > 器材暴击 > 器材熟练度（高梯度跨品质也压过）；品质购买优先级在同一梯度内生效（如金升级包++ > 紫升级包+），120 储备与蓝卡白名单照旧。"
     },
     {
       "source": "gacha",
@@ -662,7 +662,7 @@
         "训练流"
       ],
       "exclusive": true,
-      "rank": 1,
+      "rank": 4,
       "attr_kind": "",
       "attr_target": "",
       "late": false,
@@ -674,7 +674,7 @@
       "origin": "observed",
       "inferred_from": "",
       "confidence": "",
-      "note": ""
+      "note": "专属内部优先级（2027-01-01 用户口径）：训练增强 > 升级包 > 器材暴击 > 器材熟练度（高梯度跨品质也压过）；品质购买优先级在同一梯度内生效（如金升级包++ > 紫升级包+），120 储备与蓝卡白名单照旧。"
     },
     {
       "source": "gacha",
@@ -684,7 +684,7 @@
         "训练流"
       ],
       "exclusive": true,
-      "rank": 1,
+      "rank": 4,
       "attr_kind": "",
       "attr_target": "",
       "late": false,
@@ -696,15 +696,17 @@
       "origin": "observed",
       "inferred_from": "",
       "confidence": "",
-      "note": ""
+      "note": "专属内部优先级（2027-01-01 用户口径）：训练增强 > 升级包 > 器材暴击 > 器材熟练度（高梯度跨品质也压过）；品质购买优先级在同一梯度内生效（如金升级包++ > 紫升级包+），120 储备与蓝卡白名单照旧。"
     },
     {
       "source": "gacha",
       "name": "投射升级包+",
-      "layer": "never",
-      "styles": [],
-      "exclusive": false,
-      "rank": 0,
+      "layer": "style",
+      "styles": [
+        "训练流"
+      ],
+      "exclusive": true,
+      "rank": 3,
       "attr_kind": "",
       "attr_target": "投射",
       "late": false,
@@ -716,15 +718,17 @@
       "origin": "observed",
       "inferred_from": "",
       "confidence": "",
-      "note": ""
+      "note": "2027-01-01 用户口径（图鉴详情实拍：运控升级包 60 / + 80 / ++ 100）：六科 18 张升级包归训练流专属。 专属内部优先级（2027-01-01 用户口径）：训练增强 > 升级包 > 器材暴击 > 器材熟练度（高梯度跨品质也压过）；品质购买优先级在同一梯度内生效（如金升级包++ > 紫升级包+），120 储备与蓝卡白名单照旧。"
     },
     {
       "source": "gacha",
       "name": "投射升级包",
-      "layer": "never",
-      "styles": [],
-      "exclusive": false,
-      "rank": 0,
+      "layer": "style",
+      "styles": [
+        "训练流"
+      ],
+      "exclusive": true,
+      "rank": 3,
       "attr_kind": "",
       "attr_target": "投射",
       "late": false,
@@ -736,15 +740,17 @@
       "origin": "inferred",
       "inferred_from": "同族六科：运控升级包已实测",
       "confidence": "high",
-      "note": ""
+      "note": "2027-01-01 用户口径（图鉴详情实拍：运控升级包 60 / + 80 / ++ 100）：六科 18 张升级包归训练流专属。 专属内部优先级（2027-01-01 用户口径）：训练增强 > 升级包 > 器材暴击 > 器材熟练度（高梯度跨品质也压过）；品质购买优先级在同一梯度内生效（如金升级包++ > 紫升级包+），120 储备与蓝卡白名单照旧。"
     },
     {
       "source": "gacha",
       "name": "弹跳升级包",
-      "layer": "never",
-      "styles": [],
-      "exclusive": false,
-      "rank": 0,
+      "layer": "style",
+      "styles": [
+        "训练流"
+      ],
+      "exclusive": true,
+      "rank": 3,
       "attr_kind": "",
       "attr_target": "弹跳",
       "late": false,
@@ -756,15 +762,17 @@
       "origin": "inferred",
       "inferred_from": "同族六科：运控升级包已实测",
       "confidence": "high",
-      "note": ""
+      "note": "2027-01-01 用户口径（图鉴详情实拍：运控升级包 60 / + 80 / ++ 100）：六科 18 张升级包归训练流专属。 专属内部优先级（2027-01-01 用户口径）：训练增强 > 升级包 > 器材暴击 > 器材熟练度（高梯度跨品质也压过）；品质购买优先级在同一梯度内生效（如金升级包++ > 紫升级包+），120 储备与蓝卡白名单照旧。"
     },
     {
       "source": "gacha",
       "name": "防守升级包",
-      "layer": "never",
-      "styles": [],
-      "exclusive": false,
-      "rank": 0,
+      "layer": "style",
+      "styles": [
+        "训练流"
+      ],
+      "exclusive": true,
+      "rank": 3,
       "attr_kind": "",
       "attr_target": "防守",
       "late": false,
@@ -776,15 +784,17 @@
       "origin": "inferred",
       "inferred_from": "同族六科：运控升级包已实测",
       "confidence": "high",
-      "note": ""
+      "note": "2027-01-01 用户口径（图鉴详情实拍：运控升级包 60 / + 80 / ++ 100）：六科 18 张升级包归训练流专属。 专属内部优先级（2027-01-01 用户口径）：训练增强 > 升级包 > 器材暴击 > 器材熟练度（高梯度跨品质也压过）；品质购买优先级在同一梯度内生效（如金升级包++ > 紫升级包+），120 储备与蓝卡白名单照旧。"
     },
     {
       "source": "gacha",
       "name": "体能升级包",
-      "layer": "never",
-      "styles": [],
-      "exclusive": false,
-      "rank": 0,
+      "layer": "style",
+      "styles": [
+        "训练流"
+      ],
+      "exclusive": true,
+      "rank": 3,
       "attr_kind": "",
       "attr_target": "体能",
       "late": false,
@@ -796,15 +806,17 @@
       "origin": "inferred",
       "inferred_from": "同族六科：运控升级包已实测",
       "confidence": "high",
-      "note": ""
+      "note": "2027-01-01 用户口径（图鉴详情实拍：运控升级包 60 / + 80 / ++ 100）：六科 18 张升级包归训练流专属。 专属内部优先级（2027-01-01 用户口径）：训练增强 > 升级包 > 器材暴击 > 器材熟练度（高梯度跨品质也压过）；品质购买优先级在同一梯度内生效（如金升级包++ > 紫升级包+），120 储备与蓝卡白名单照旧。"
     },
     {
       "source": "gacha",
       "name": "意识升级包",
-      "layer": "never",
-      "styles": [],
-      "exclusive": false,
-      "rank": 0,
+      "layer": "style",
+      "styles": [
+        "训练流"
+      ],
+      "exclusive": true,
+      "rank": 3,
       "attr_kind": "",
       "attr_target": "意识",
       "late": false,
@@ -816,15 +828,17 @@
       "origin": "observed",
       "inferred_from": "同族六科：运控升级包已实测",
       "confidence": "",
-      "note": "2026-12-14 23:20 扭蛋实拍确认（卡名 OCR 缺科目；效果：意识属性+20，意识训练等级+1）"
+      "note": "2027-01-01 用户口径（图鉴详情实拍：运控升级包 60 / + 80 / ++ 100）：六科 18 张升级包归训练流专属。 专属内部优先级（2027-01-01 用户口径）：训练增强 > 升级包 > 器材暴击 > 器材熟练度（高梯度跨品质也压过）；品质购买优先级在同一梯度内生效（如金升级包++ > 紫升级包+），120 储备与蓝卡白名单照旧。"
     },
     {
       "source": "gacha",
       "name": "投射升级包++",
-      "layer": "never",
-      "styles": [],
-      "exclusive": false,
-      "rank": 0,
+      "layer": "style",
+      "styles": [
+        "训练流"
+      ],
+      "exclusive": true,
+      "rank": 3,
       "attr_kind": "",
       "attr_target": "投射",
       "late": false,
@@ -836,15 +850,17 @@
       "origin": "observed",
       "inferred_from": "",
       "confidence": "",
-      "note": ""
+      "note": "2027-01-01 用户口径（图鉴详情实拍：运控升级包 60 / + 80 / ++ 100）：六科 18 张升级包归训练流专属。 专属内部优先级（2027-01-01 用户口径）：训练增强 > 升级包 > 器材暴击 > 器材熟练度（高梯度跨品质也压过）；品质购买优先级在同一梯度内生效（如金升级包++ > 紫升级包+），120 储备与蓝卡白名单照旧。"
     },
     {
       "source": "gacha",
       "name": "弹跳升级包+",
-      "layer": "never",
-      "styles": [],
-      "exclusive": false,
-      "rank": 0,
+      "layer": "style",
+      "styles": [
+        "训练流"
+      ],
+      "exclusive": true,
+      "rank": 3,
       "attr_kind": "",
       "attr_target": "弹跳",
       "late": false,
@@ -856,15 +872,17 @@
       "origin": "observed",
       "inferred_from": "",
       "confidence": "",
-      "note": ""
+      "note": "2027-01-01 用户口径（图鉴详情实拍：运控升级包 60 / + 80 / ++ 100）：六科 18 张升级包归训练流专属。 专属内部优先级（2027-01-01 用户口径）：训练增强 > 升级包 > 器材暴击 > 器材熟练度（高梯度跨品质也压过）；品质购买优先级在同一梯度内生效（如金升级包++ > 紫升级包+），120 储备与蓝卡白名单照旧。"
     },
     {
       "source": "gacha",
       "name": "弹跳升级包++",
-      "layer": "never",
-      "styles": [],
-      "exclusive": false,
-      "rank": 0,
+      "layer": "style",
+      "styles": [
+        "训练流"
+      ],
+      "exclusive": true,
+      "rank": 3,
       "attr_kind": "",
       "attr_target": "弹跳",
       "late": false,
@@ -876,15 +894,17 @@
       "origin": "observed",
       "inferred_from": "",
       "confidence": "",
-      "note": ""
+      "note": "2027-01-01 用户口径（图鉴详情实拍：运控升级包 60 / + 80 / ++ 100）：六科 18 张升级包归训练流专属。 专属内部优先级（2027-01-01 用户口径）：训练增强 > 升级包 > 器材暴击 > 器材熟练度（高梯度跨品质也压过）；品质购买优先级在同一梯度内生效（如金升级包++ > 紫升级包+），120 储备与蓝卡白名单照旧。"
     },
     {
       "source": "gacha",
       "name": "防守升级包+",
-      "layer": "never",
-      "styles": [],
-      "exclusive": false,
-      "rank": 0,
+      "layer": "style",
+      "styles": [
+        "训练流"
+      ],
+      "exclusive": true,
+      "rank": 3,
       "attr_kind": "",
       "attr_target": "防守",
       "late": false,
@@ -896,15 +916,17 @@
       "origin": "observed",
       "inferred_from": "",
       "confidence": "",
-      "note": ""
+      "note": "2027-01-01 用户口径（图鉴详情实拍：运控升级包 60 / + 80 / ++ 100）：六科 18 张升级包归训练流专属。 专属内部优先级（2027-01-01 用户口径）：训练增强 > 升级包 > 器材暴击 > 器材熟练度（高梯度跨品质也压过）；品质购买优先级在同一梯度内生效（如金升级包++ > 紫升级包+），120 储备与蓝卡白名单照旧。"
     },
     {
       "source": "gacha",
       "name": "防守升级包++",
-      "layer": "never",
-      "styles": [],
-      "exclusive": false,
-      "rank": 0,
+      "layer": "style",
+      "styles": [
+        "训练流"
+      ],
+      "exclusive": true,
+      "rank": 3,
       "attr_kind": "",
       "attr_target": "防守",
       "late": false,
@@ -916,15 +938,17 @@
       "origin": "observed",
       "inferred_from": "",
       "confidence": "",
-      "note": ""
+      "note": "2027-01-01 用户口径（图鉴详情实拍：运控升级包 60 / + 80 / ++ 100）：六科 18 张升级包归训练流专属。 专属内部优先级（2027-01-01 用户口径）：训练增强 > 升级包 > 器材暴击 > 器材熟练度（高梯度跨品质也压过）；品质购买优先级在同一梯度内生效（如金升级包++ > 紫升级包+），120 储备与蓝卡白名单照旧。"
     },
     {
       "source": "gacha",
       "name": "体能升级包+",
-      "layer": "never",
-      "styles": [],
-      "exclusive": false,
-      "rank": 0,
+      "layer": "style",
+      "styles": [
+        "训练流"
+      ],
+      "exclusive": true,
+      "rank": 3,
       "attr_kind": "",
       "attr_target": "体能",
       "late": false,
@@ -936,15 +960,17 @@
       "origin": "observed",
       "inferred_from": "",
       "confidence": "",
-      "note": ""
+      "note": "2027-01-01 用户口径（图鉴详情实拍：运控升级包 60 / + 80 / ++ 100）：六科 18 张升级包归训练流专属。 专属内部优先级（2027-01-01 用户口径）：训练增强 > 升级包 > 器材暴击 > 器材熟练度（高梯度跨品质也压过）；品质购买优先级在同一梯度内生效（如金升级包++ > 紫升级包+），120 储备与蓝卡白名单照旧。"
     },
     {
       "source": "gacha",
       "name": "体能升级包++",
-      "layer": "never",
-      "styles": [],
-      "exclusive": false,
-      "rank": 0,
+      "layer": "style",
+      "styles": [
+        "训练流"
+      ],
+      "exclusive": true,
+      "rank": 3,
       "attr_kind": "",
       "attr_target": "体能",
       "late": false,
@@ -956,15 +982,17 @@
       "origin": "observed",
       "inferred_from": "",
       "confidence": "",
-      "note": ""
+      "note": "2027-01-01 用户口径（图鉴详情实拍：运控升级包 60 / + 80 / ++ 100）：六科 18 张升级包归训练流专属。 专属内部优先级（2027-01-01 用户口径）：训练增强 > 升级包 > 器材暴击 > 器材熟练度（高梯度跨品质也压过）；品质购买优先级在同一梯度内生效（如金升级包++ > 紫升级包+），120 储备与蓝卡白名单照旧。"
     },
     {
       "source": "gacha",
       "name": "运控升级包",
-      "layer": "never",
-      "styles": [],
-      "exclusive": false,
-      "rank": 0,
+      "layer": "style",
+      "styles": [
+        "训练流"
+      ],
+      "exclusive": true,
+      "rank": 3,
       "attr_kind": "",
       "attr_target": "运控",
       "late": false,
@@ -976,15 +1004,17 @@
       "origin": "observed",
       "inferred_from": "",
       "confidence": "",
-      "note": ""
+      "note": "2027-01-01 用户口径（图鉴详情实拍：运控升级包 60 / + 80 / ++ 100）：六科 18 张升级包归训练流专属。 专属内部优先级（2027-01-01 用户口径）：训练增强 > 升级包 > 器材暴击 > 器材熟练度（高梯度跨品质也压过）；品质购买优先级在同一梯度内生效（如金升级包++ > 紫升级包+），120 储备与蓝卡白名单照旧。"
     },
     {
       "source": "gacha",
       "name": "运控升级包+",
-      "layer": "never",
-      "styles": [],
-      "exclusive": false,
-      "rank": 0,
+      "layer": "style",
+      "styles": [
+        "训练流"
+      ],
+      "exclusive": true,
+      "rank": 3,
       "attr_kind": "",
       "attr_target": "运控",
       "late": false,
@@ -996,15 +1026,17 @@
       "origin": "observed",
       "inferred_from": "",
       "confidence": "",
-      "note": ""
+      "note": "2027-01-01 用户口径（图鉴详情实拍：运控升级包 60 / + 80 / ++ 100）：六科 18 张升级包归训练流专属。 专属内部优先级（2027-01-01 用户口径）：训练增强 > 升级包 > 器材暴击 > 器材熟练度（高梯度跨品质也压过）；品质购买优先级在同一梯度内生效（如金升级包++ > 紫升级包+），120 储备与蓝卡白名单照旧。"
     },
     {
       "source": "gacha",
       "name": "运控升级包++",
-      "layer": "never",
-      "styles": [],
-      "exclusive": false,
-      "rank": 0,
+      "layer": "style",
+      "styles": [
+        "训练流"
+      ],
+      "exclusive": true,
+      "rank": 3,
       "attr_kind": "",
       "attr_target": "运控",
       "late": false,
@@ -1016,15 +1048,17 @@
       "origin": "observed",
       "inferred_from": "",
       "confidence": "",
-      "note": ""
+      "note": "2027-01-01 用户口径（图鉴详情实拍：运控升级包 60 / + 80 / ++ 100）：六科 18 张升级包归训练流专属。 专属内部优先级（2027-01-01 用户口径）：训练增强 > 升级包 > 器材暴击 > 器材熟练度（高梯度跨品质也压过）；品质购买优先级在同一梯度内生效（如金升级包++ > 紫升级包+），120 储备与蓝卡白名单照旧。"
     },
     {
       "source": "gacha",
       "name": "意识升级包+",
-      "layer": "never",
-      "styles": [],
-      "exclusive": false,
-      "rank": 0,
+      "layer": "style",
+      "styles": [
+        "训练流"
+      ],
+      "exclusive": true,
+      "rank": 3,
       "attr_kind": "",
       "attr_target": "意识",
       "late": false,
@@ -1036,15 +1070,17 @@
       "origin": "observed",
       "inferred_from": "",
       "confidence": "",
-      "note": ""
+      "note": "2027-01-01 用户口径（图鉴详情实拍：运控升级包 60 / + 80 / ++ 100）：六科 18 张升级包归训练流专属。 专属内部优先级（2027-01-01 用户口径）：训练增强 > 升级包 > 器材暴击 > 器材熟练度（高梯度跨品质也压过）；品质购买优先级在同一梯度内生效（如金升级包++ > 紫升级包+），120 储备与蓝卡白名单照旧。"
     },
     {
       "source": "gacha",
       "name": "意识升级包++",
-      "layer": "never",
-      "styles": [],
-      "exclusive": false,
-      "rank": 0,
+      "layer": "style",
+      "styles": [
+        "训练流"
+      ],
+      "exclusive": true,
+      "rank": 3,
       "attr_kind": "",
       "attr_target": "意识",
       "late": false,
@@ -1056,7 +1092,7 @@
       "origin": "observed",
       "inferred_from": "",
       "confidence": "",
-      "note": ""
+      "note": "2027-01-01 用户口径（图鉴详情实拍：运控升级包 60 / + 80 / ++ 100）：六科 18 张升级包归训练流专属。 专属内部优先级（2027-01-01 用户口径）：训练增强 > 升级包 > 器材暴击 > 器材熟练度（高梯度跨品质也压过）；品质购买优先级在同一梯度内生效（如金升级包++ > 紫升级包+），120 储备与蓝卡白名单照旧。"
     },
     {
       "source": "gacha",
@@ -1950,7 +1986,7 @@
         "训练流"
       ],
       "exclusive": true,
-      "rank": 1,
+      "rank": 2,
       "attr_kind": "",
       "attr_target": "",
       "late": false,
@@ -1962,7 +1998,7 @@
       "origin": "inferred",
       "inferred_from": "同族：器材暴击+/++ 已实测",
       "confidence": "medium",
-      "note": ""
+      "note": "专属内部优先级（2027-01-01 用户口径）：训练增强 > 升级包 > 器材暴击 > 器材熟练度（高梯度跨品质也压过）；品质购买优先级在同一梯度内生效（如金升级包++ > 紫升级包+），120 储备与蓝卡白名单照旧。"
     },
     {
       "source": "gacha",
@@ -1984,7 +2020,7 @@
       "origin": "inferred",
       "inferred_from": "同族：器材熟练度+/++ 已实测",
       "confidence": "medium",
-      "note": ""
+      "note": "专属内部优先级（2027-01-01 用户口径）：训练增强 > 升级包 > 器材暴击 > 器材熟练度（高梯度跨品质也压过）；品质购买优先级在同一梯度内生效（如金升级包++ > 紫升级包+），120 储备与蓝卡白名单照旧。"
     },
     {
       "source": "gacha",
@@ -1994,7 +2030,7 @@
         "训练流"
       ],
       "exclusive": true,
-      "rank": 1,
+      "rank": 4,
       "attr_kind": "",
       "attr_target": "",
       "late": false,
@@ -2006,7 +2042,7 @@
       "origin": "inferred",
       "inferred_from": "同族：训练增强+/++ 已实测",
       "confidence": "medium",
-      "note": ""
+      "note": "专属内部优先级（2027-01-01 用户口径）：训练增强 > 升级包 > 器材暴击 > 器材熟练度（高梯度跨品质也压过）；品质购买优先级在同一梯度内生效（如金升级包++ > 紫升级包+），120 储备与蓝卡白名单照旧。"
     },
     {
       "source": "gacha",
