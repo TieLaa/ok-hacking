@@ -7,6 +7,11 @@ here, it falls back to that version's commit messages.
 Format: `## <version>` starts a version, `- ` starts one change. The About page
 lists the entries of **every** version between the installed one and the target.
 
+## v0.4.5
+
+- Fixed shop items like "超·白神的训练手册" being reported as unknown and pausing, and 30-coin items being read as 300 (detail regions split, prices verified against the purchase bar).
+- Fixed all-zero subject scores on the extra-training page: when there are no building bonuses, subjects are now ranked by attribute net gain and people multiplier.
+
 ## v0.4.4
 
 - 这个版本大幅改动了商店的识别逻辑，大大提升了识别质量，同时根据群友意见大量修改了逻辑，感谢各位群友的帮助，祝大家新年快乐！
