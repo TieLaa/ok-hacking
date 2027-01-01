@@ -118,6 +118,9 @@ class EffectCategory(unittest.TestCase):
             ("恢复精力", "精力"),
             ("随机比赛技能", "技能"),
             ("获得剧本技能", "技能"),
+            ("获得踏雪游龙Ⅱ", "技能"),
+            ("获得体能", "属性"),
+            ("获得零用钱", "其它"),
             ("获得意识", "属性"),
             ("体能+10", "属性"),
             ("50%概率体能+40", "属性"),
@@ -219,6 +222,21 @@ class PickCard(unittest.TestCase):
     def _card(self, name, effects):
         return {"name": name, "effect_texts": effects, "rect": [0, 0, 1, 1],
                 "name_rect": None, "effect_rects": []}
+
+    def test_skill_named_directly_beats_stamina_20(self):
+        """2027-01-01 实拍 171823：右卡直写技能名「获得踏雪游龙Ⅱ」，不能被精力+20 压过。
+
+        存证：logs/choice_samples/20270101/171823_3fd3c28d1af0_h.json
+        """
+        cards = [
+            {"name": "休息恢复", "effect_texts": ["精力+20"], "rect": [338, 717, 433, 133],
+             "name_rect": [469, 730, 177, 50], "effect_rects": [[490, 796, 136, 32]]},
+            {"name": "获得历练", "effect_texts": ["获得踏雪游龙Ⅱ"], "rect": [827, 717, 433, 133],
+             "name_rect": [957, 731, 177, 47], "effect_rects": [[951, 798, 182, 28]]},
+        ]
+        pick, why = choices.pick_card(cards, 78, ["技能", "精力", "属性"], 10)
+        self.assertEqual(pick["name"], "获得历练")
+        self.assertIn("技能", why)
 
     def test_skill_wins_over_stamina(self):
         cards = [self._card("婉拒邀请", ["精力+10"]),

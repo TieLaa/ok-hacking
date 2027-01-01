@@ -157,8 +157,13 @@ def classify_effect(text):
     # 状态说明：「获得了…状态…」或长句里带「状态」
     if joined.startswith("获得了") or ("状态" in joined and len(joined) > 12):
         return "状态"
-    # 技能
-    if "技能" in joined:
+    # 技能（除「技能」字样外，「获得踏雪游龙Ⅱ」这类直写技能名的也算技能；
+    # 排除属性/精力/零用钱，防止「获得体能」「获得投射上限」误判）
+    if "技能" in joined or (
+            joined.startswith("获得")
+            and not any(k in joined for k in (
+                "属性", "上限", "精力", "体力", "零用钱", "金钱", "状态", "熟练度",
+                *ATTR_NAMES))):
         return "技能"
     # 精力（精力+10 / 精力+20 / 恢复精力）
     if re.search(r"(精力|体力)\s*\+\s*\d+", joined) or "恢复精力" in joined:
