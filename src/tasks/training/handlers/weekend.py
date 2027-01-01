@@ -279,17 +279,16 @@ class WeekendHandlers:
             self._winter_shelf_recorded = False
             # 2027-01-01 用户口径（识别 / 购买 / 库存分开）：
             #   识别 = 刷新「本次到店货架记忆」`_shop_visit`（带页码、成交扣减）；
-            #   购买 = 进店扫完两页后按整架挑一次并导航到目标页，之后只看当前页，
-            #          当前页空且本轮没查过另一页才切过去，两页都空才离店；
-            #   离店 = 把货架记忆写进跨天库存表（供下次判断要不要进店）。
+            #   购买 = 每拍从「当前屏 + 整架记忆」里按 pick_shop_item 全局挑第一名：
+            #          在当前屏就买，只在另一页就切到那一页买（不拿眼前低优先级凑合）；
+            #   离店 = 两页和整架记忆都没有可买的才离店，把记忆写进跨天库存表。
             self._shop_page = None              # 当前页 1 / 2（由滑动动作决定）
             self._shop_seed_pages = set()       # 进店扫描已识别的页
             self._shop_seeded = False           # 进店两页是否都已识别
-            self._shop_nav_done = False         # 整架导航是否已做过
-            self._shop_nav_tries = 0            # 整架导航切页次数（防死循环）
+            self._shop_nav_miss = {}            # 按记忆找货但扑空的次数（防死循环）
             self._shop_visit = {}               # 本次到店货架记忆
             self._shop_visit_touched = False    # 本次到店是否识别过可信货架
-            self._shop_browse_empty = set()     # 本轮成交后已确认无货的页
+            self._shop_browse_empty = set()     # 合并记忆也空货时已确认过的页
         self._shop_day = entry_key
 
         # 2027-01-01 用户口径：中间固定区域蓝底白字「商品已售罄」= 全部售罄 → 直接关店。
@@ -519,6 +518,22 @@ class WeekendHandlers:
             and (shelf_ready or (info.get("cards") and not unconfirmed)))
         page_clean = page_known and not unconfirmed and not info.get("legacy")
         if page_known:
+            # 整架导航到目标页后没在当前屏见到目标商品 → 记一次扑空；
+            # 同一件扑空满 2 次（已被补货刷掉）→ 移出本次记忆，不再为它来回翻页。
+            nav_target = getattr(self, "_shop_nav_target", None)
+            self._shop_nav_target = None
+            if nav_target and nav_target not in {i.get("name") for i in items}:
+                miss_map = getattr(self, "_shop_nav_miss", None)
+                if not isinstance(miss_map, dict):
+                    miss_map = self._shop_nav_miss = {}
+                n = miss_map.get(nav_target, 0) + 1
+                if n >= 2:
+                    (getattr(self, "_shop_visit", None) or {}).pop(nav_target, None)
+                    miss_map.pop(nav_target, None)
+                    self.log_info(f"商店：找「{nav_target}」两次翻页都没见到"
+                                  "（已刷新下架）→ 移出货架记忆")
+                else:
+                    miss_map[nav_target] = n
             # 2027-01-01 用户口径：识别 = 刷新「本次到店货架记忆」（带页码、按页合并）；
             # 购买 = 成交扣记忆；离店 = 记忆整份写进跨天库存表。
             if getattr(self, "_shop_visit", None) is None:
@@ -555,28 +570,6 @@ class WeekendHandlers:
                         self, texts, cards=list(acc.values()),
                         items=list(acc.values()))
                     self._winter_shelf_recorded = True
-            # 扫完两页 → 按整架记忆挑一次：挑中的商品不在当前屏才切到它那一页；
-            # 之后转「只看当前页」（买完刷新的 0 元商品以当前页为准）。
-            if (winter_shop and getattr(self, "_shop_seeded", False)
-                    and not getattr(self, "_shop_nav_done", False)):
-                visit_items = [dict(v) for v in
-                               (getattr(self, "_shop_visit", None) or {}).values()]
-                bar0 = self.top_bar(texts)
-                gpick, _greason = self.pick_shop_item(
-                    visit_items, money, policy, stamina=bar0.get("stamina"),
-                    stamina_max=bar0.get("stamina_max"),
-                    **self.shop_pick_kwargs())
-                here = {i.get("name") for i in items}
-                target = (gpick or {}).get("page") or page
-                tries = getattr(self, "_shop_nav_tries", 0)
-                if (gpick is not None and gpick["name"] not in here
-                        and target != page and tries < 2):
-                    self._shop_nav_tries = tries + 1
-                    self.log_info(f"商店：整架挑中「{gpick['name']}」在第 {target} 页"
-                                  " → 切页购买")
-                    self._shop_swipe(up=(target == 2))
-                    return True
-                self._shop_nav_done = True
         # winter 赛季（2026-12-24）：未识别商品开发版停下等推理，
         # 安装版只弹常驻提示并跳过，不拿未知商品做买卖决策。
         # 未知拦截只看**当前帧在售** items：2026-12-25 实拍丰收补货动画把首位
@@ -645,23 +638,52 @@ class WeekendHandlers:
                             "detail": i.get("detail")} for i in fresh],
                     note="商店未登记商品")
 
+        # 2027-01-01 用户口径：每拍都在「当前屏 + 整架记忆」里用同一套 pick_shop_item
+        # 排全局最优；最优在当前屏就直接买，只在另一页就滑过去买（不拿眼前蓝卡凑合）。
+        # 记忆里的候选同样过滤冻结商品和未识别商品，避免为买不了的东西反复翻页。
+        here_names = {i.get("name") for i in items}
+        visit_extra = []
+        for v in (getattr(self, "_shop_visit", None) or {}).values():
+            name = v.get("name")
+            if not name or name in here_names:
+                continue
+            if name in frozen_names and (
+                    not season.is_winter(self)
+                    or self.winter_temp_low(getattr(self, "_shop_temp", None)) is not False):
+                continue
+            if guarded and not codex.known(name):
+                continue
+            visit_extra.append(v)
+        # 非雪原商店没有「本期商店已补给」两页机制，仍只看当前屏实时商品。
+        candidates = (items + visit_extra) if winter_shop else items
         pick, reason = self.pick_shop_item(
-            items, money, policy, stamina=bar.get("stamina"),
-            stamina_max=bar.get("stamina_max"),
-            **self.shop_pick_kwargs())
+            candidates, money, policy, stamina=bar.get("stamina"),
+            stamina_max=bar.get("stamina_max"), **self.shop_pick_kwargs())
+        if pick is not None and pick["name"] not in here_names and winter_shop:
+            # 全局最优不在当前屏（在另一页记忆）→ 往它那一页滑去找；
+            # 若刚滑过还没见到（可能没滑到位或已下架），由 _shop_nav_target 在
+            # 上方可信帧里计扑空，满 2 次才移出记忆，绝不因一次没滑到位误删。
+            target = pick.get("page") or (2 if page == 1 else 1)
+            self._shop_nav_target = pick["name"]
+            self.log_info(
+                f"商店：整架全局挑中「{pick['name']}」({pick['price']}/{pick['quality']})"
+                f"在第 {target} 页 → 切过去买（不先买当前屏低优先级商品）")
+            self._shop_swipe(up=(target == 2))
+            return True
+
         if pick is None:
             if pending:
                 self.log_info("商店：还有卡片待详情确认 → 下一拍再确认，先不关店")
                 return True
-            # 2027-01-01 用户口径：当前页没有可买的 → 本轮没查过另一页才切过去
-            # 识别（涵盖 0 元商品先刷在后面、买完又刷回第一页）；两页都空 → 离店。
+            # 当前屏和整架记忆都没可买的：若另一页本轮还没确认过（涵盖新刷出
+            # 的 0 元商品在另一页），切去另一页确认一次；两页都确认过 → 离店写库存。
             empty = set(getattr(self, "_shop_browse_empty", ()) or ())
             empty.add(page)
             other = 2 if page == 1 else 1
             if winter_shop and other not in empty:
                 self._shop_browse_empty = empty
                 self.log_info(
-                    f"商店：第 {page} 页没有可买的 → 切到第 {other} 页识别")
+                    f"商店：第 {page} 页与货架记忆都没有可买的 → 切到第 {other} 页确认")
                 self._shop_swipe(up=(other == 2))
                 return True
             self._shop_browse_empty = empty
@@ -730,8 +752,8 @@ class WeekendHandlers:
         # 回店重新给满等待额度（否则旧的连续空帧计数会立刻超限）。
         self._shop_empty_ticks = 0
         self._shop_reconfirm_miss = {}   # 买完进入新动画阶段，动画容忍重新计
-        # 2027-01-01 用户口径：买完只看当前页（涵盖刷新出来的 0 元商品）；
-        # 重新允许查一次另一页（_shop_browse_empty 清空），两页都空就离店写库存。
+        # 2027-01-01 用户口径：成交后允许再确认另一页（新刷出的 0 元商品）；
+        # 整架记忆由 `shop_stock_bought` 扣减，下一拍在记忆+当前屏里重新全局挑。
         self._shop_browse_empty = set()
         self.click(int(self.width * 0.79), int(self.height * 0.84), after_sleep=1.0)
         self.log_info(f"商店：买「{pick['name']}」{pick['price']}（{pick['quality']}｜零用钱 {money}）")

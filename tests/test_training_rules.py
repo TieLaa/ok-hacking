@@ -11938,6 +11938,112 @@ class PurchaseRules(unittest.TestCase):
         self.assertEqual(closed[:1], [True])       # 确实离店
         self.assertLessEqual(len(swipes), 4)       # 至多来回核对一次，不无限往返
 
+    def test_shop_global_pick_does_not_get_stuck_buying_blue_on_page2(self):
+        """2027-01-01 实跑 bug 回归：
+        第 1 页有金「防守秘籍++」(130 金)，第 2 页有 0 元「白神的馈赠」和多张蓝秘籍。
+        正确顺序 = 先买 0 元馈赠 → 回第 1 页买金「防守秘籍++」→ 才轮到蓝秘籍。
+        绝不留在第 2 页把蓝秘籍先买光。
+        """
+        task, texts, pages, swipes, closed = self._shop_flow_task(
+            page1=[("防守秘籍++", 130), ("神之庇佑", 100)],
+            page2=[("白神的馈赠", 0), ("运控秘籍", 60), ("专属饮料", 60)],
+            money=1067, week=6, day="一", style="商店流")
+
+        # 按商品真实品质取色：防守秘籍++ 是金，运控/专属饮料是蓝，白神的馈赠是金。
+        def q_of(name):
+            return "蓝" if name in ("运控秘籍", "专属饮料") else "金"
+
+        task.card_quality = lambda name, pt: (q_of(name), 30, 150)
+        for cards in pages.values():
+            for c in cards:
+                c["quality"] = q_of(c["name"])
+
+        # 1. 对齐下滑；2. 第1页扫完上滑去第2页；3. 第2页见到0元馈赠 → 原地买下
+        for _ in range(3):
+            self.assertTrue(task.handle_shop(texts))
+        self.assertIn("买「白神的馈赠」0", "".join(task.logs))
+
+        # 关键断言：买完馈赠后不能就地买第 2 页的蓝卡，而是先切回第 1 页，再买下金防守秘籍++
+        self.assertTrue(task.handle_shop(texts))       # 第 4 拍：切回第 1 页
+        self.assertEqual(task._shop_page, 1,
+                         "买完 0 元馈赠后必须回第 1 页买金防守秘籍++，不能留在第 2 页买蓝卡")
+        self.assertNotIn("买「运控秘籍」", "".join(task.logs))
+        self.assertTrue(task.handle_shop(texts))       # 第 5 拍：在第 1 页买下金防守秘籍++
+        self.assertIn("买「防守秘籍++」", "".join(task.logs))
+
+        for _ in range(12):
+            if closed:
+                break
+            task.handle_shop(texts)
+        self.assertTrue(closed)
+        logs = "".join(task.logs)
+        self.assertLess(logs.index("买「防守秘籍++」"), logs.index("买「运控秘籍」"))
+        self.assertLess(logs.index("买「防守秘籍++」") if "买「防守秘籍++」" in logs
+                        else logs.index("买「防守秘籍++」"), logs.index("买「专属饮料」"))
+
+    def test_shop_global_pick_removes_gone_item_after_two_misses(self):
+        """记忆里的商品已不在架上、且页面有残缺未确认卡无法整页覆盖时，最多找 2 次就移出记忆。"""
+        task, texts, pages, swipes, closed = self._shop_flow_task(
+            page1=[("防守秘籍++", 130), ("投射秘籍+", 100)],
+            page2=[("神之庇佑", 100)],
+            money=1067, week=6, day="一", style="商店流")
+        for _ in range(3):
+            self.assertTrue(task.handle_shop(texts))
+        self.assertIn("防守秘籍++", task._shop_visit)
+
+        # 模拟：金防守秘籍已被补货刷走，且画面处于旧文本兜底模式（legacy=True → 不按页清空记忆）
+        pages[1] = [c for c in pages[1] if c["name"] != "防守秘籍++"]
+        real_parse = task.shop_parse if hasattr(task, "shop_parse") else None
+
+        orig_items = task.shop_items
+        def legacy_items(texts=None):
+            it = orig_items(texts)
+            task._shop_parse["legacy"] = True
+            return it
+        task.shop_items = legacy_items
+
+        for _ in range(14):
+            if closed:
+                break
+            task.handle_shop(texts)
+        logs = "".join(task.logs)
+        self.assertIn("移出货架记忆", logs)
+        self.assertTrue(closed, "清掉幻影记忆后必须能正常买剩余商品或确认两页无货后离店")
+
+    def test_shop_global_pick_keeps_item_when_swipe_not_settled_yet(self):
+        """找金商品途中第一次滑没到位（画面还在第 2 页）→ 第一次扑空不删记忆，第二次滑到位买下。"""
+        task, texts, pages, swipes, closed = self._shop_flow_task(
+            page1=[("防守秘籍++", 130)],
+            page2=[("白神的馈赠", 0)],
+            money=1067, week=6, day="一", style="商店流")
+        for _ in range(3):
+            self.assertTrue(task.handle_shop(texts))
+        # 前 3 拍：下滑对齐 → 上滑扫第2页 → 买下第2页 0 元馈赠
+        self.assertIn("买「白神的馈赠」0", "".join(task.logs))
+        self.assertIn("防守秘籍++", task._shop_visit)
+
+        state = {"down": 0}
+
+        def sticky_swipe(up=True):
+            swipes.append(up)
+            if not up:
+                state["down"] += 1
+                # 第一次下滑惯性没到位（仍在第 2 页），第二次才回第 1 页
+                if state["down"] == 1:
+                    return
+            task._shop_page = 2 if up else 1
+
+        task._shop_swipe = sticky_swipe
+        # 第 4 拍：发起回第 1 页（没滑到位）
+        self.assertTrue(task.handle_shop(texts))
+        self.assertIn("防守秘籍++", task._shop_visit)
+        # 第 5 拍：发现仍不在屏 → 再滑一次（这次到位）
+        self.assertTrue(task.handle_shop(texts))
+        # 第 6 拍：在第 1 页看到并买下金防守秘籍++
+        self.assertTrue(task.handle_shop(texts))
+        self.assertIn("买「防守秘籍++」", "".join(task.logs))
+
+
     def test_shop_select_rejects_stale_detail_title(self):
         """购买前标题校验：右侧还是上一件时返回 None。"""
         task = FakeTask([
