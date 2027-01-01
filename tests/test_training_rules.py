@@ -11028,7 +11028,6 @@ class PurchaseRules(unittest.TestCase):
             return []
 
         task.shop_items = empty_items
-        task._shop_incomplete_ticks = 3          # 已超「按已解析继续」阈值
         task._shop_empty_ticks = 0
         closed = []
         task.finish_shop = lambda texts=None: closed.append(True)
@@ -11040,8 +11039,8 @@ class PurchaseRules(unittest.TestCase):
         self.assertTrue(task.handle_shop(texts))
         self.assertTrue(closed)
 
-    def test_buy_clears_incomplete_counter(self):
-        """超限后按已解析商品买了 → 清未完整/空帧计数，回店重新给等待额度。"""
+    def test_buy_clears_empty_counter(self):
+        """空帧等待额度买完就清零（回店重新给等待额度）。"""
         task, texts = self._shop([("精力饮料", 30)], money=500, quality="蓝")
         task._shop_try_key = "T"
         task._shop_day = "T"
@@ -11055,11 +11054,10 @@ class PurchaseRules(unittest.TestCase):
             return [item]
 
         task.shop_items = items
-        task._shop_incomplete_ticks = 3
+        task._shop_empty_ticks = 3
         task.shop_select = lambda it: ("精力饮料", [])
         self.assertTrue(task.handle_shop(texts))
         self.assertIn("买「精力饮料」", "".join(task.logs))
-        self.assertEqual(task._shop_incomplete_ticks, 0)
         self.assertEqual(task._shop_empty_ticks, 0)
 
     def test_read_shop_details_normalizes_fragment_name(self):
@@ -11087,20 +11085,22 @@ class PurchaseRules(unittest.TestCase):
 
     def test_shop_incomplete_card_recovers_via_detail_confirm(self):
         """2026-12-26 第7周实拍：白神的训练手册卡名读成「白神的训练手」且没读到 0 元价，
-        卡不完整被丢出 items → 等满拍数后点详情二次确认补回名称，按免费回填 0 元并买到。"""
+        卡不完整被丢出 items → 2026-12-31 用户口径：同一拍直接点详情二次确认补回名称，
+        按免费回填 0 元并买到（不再等 4 拍）。"""
         task, texts = self._shop([], money=500, week=7, day="一")
         task._shop_try_key = (7, "一")
         task._shop_day = (7, "一")
         task._shop_aligned = True
-        task._shop_incomplete_ticks = task.SHOP_INCOMPLETE_WAIT_TICKS
-        task._shop_empty_ticks = task.SHOP_EMPTY_WAIT_TICKS
         card = {"name": "白神的训练手", "price": None, "quality": "金",
                 "hue": 30, "sat": 150, "x": 356, "y": 347,
                 "sold_out": False, "complete": False, "stock": 1}
+        filler = {"name": "占位", "price": 10, "quality": "蓝",
+                  "hue": 0, "sat": 0, "x": 0, "y": 0,
+                  "sold_out": True, "complete": True, "needs_detail": False}
         task._shop_parse = {
             "complete": False, "legacy": False, "banner_over": False,
-            "banners": [], "cards": [card], "items": [],
-            "unassigned": [], "suspicious": []}
+            "banners": [], "cards": [card, dict(filler), dict(filler), dict(filler)],
+            "items": [], "unassigned": [], "suspicious": [], "duplicate": False}
         task.shop_items = lambda texts=None: []
         task.shop_select = lambda item: ("白神的训练手册", [
             box(950, 280, "白神的训练手册", 240, 50),
@@ -11109,6 +11109,9 @@ class PurchaseRules(unittest.TestCase):
         logs = "".join(task.logs)
         self.assertIn("卡片未完整「白神的训练手」→ 点详情二次确认", logs)
         self.assertIn("买「白神的训练手册」0", logs)
+        # 详情确认达标 → 待买清单照常更新
+        self.assertIn("白神的训练手册",
+                      {i["name"] for i in task._shop_stock["items"]})
 
     def test_shop_banner_over_frame_waits_instead_of_swiping(self):
         """2026-12-26 实拍：效果提升横幅盖住防守秘籍++，只剩 5 张卡被当完整 →
@@ -11127,43 +11130,39 @@ class PurchaseRules(unittest.TestCase):
         self.assertTrue(task.handle_shop(texts))
         self.assertIn("买「防守秘籍++」130", "".join(task.logs))
 
-    def test_shop_banner_over_waits_past_incomplete_wait_ticks(self):
-        """2026-12-26：横幅持续超过旧的 4 拍上限时仍单独等（不消耗卡片不完整额度），
-        横幅消失照常买；超过 SHOP_BANNER_WAIT_TICKS 才放行走普通残缺帧等待。"""
+    def test_shop_banner_over_waits_then_continues_after_limit(self):
+        """2026-12-26：横幅持续超过上限时仍单独等（不消耗空帧等待额度），
+        横幅消失照常买；超过 SHOP_BANNER_WAIT_TICKS 才放行按已解析商品继续。"""
         task, texts = self._shop([("防守秘籍++", 130)], money=652,
                                  week=3, day="二")
         swipes, closed = [], []
         task._shop_swipe = lambda up=True: swipes.append(up)
         task.finish_shop = lambda texts=None: closed.append(True)
         task._shop_banner_ticks = 0
-        task._shop_incomplete_ticks = 0
+        task._shop_empty_ticks = 0
         banner = box(186, 215, "效果提升", 209, 64)
-        for _ in range(task.SHOP_INCOMPLETE_WAIT_TICKS + 3):
+        for _ in range(6):
             self.assertTrue(task.handle_shop(texts + [banner]))
-        self.assertEqual(task._shop_incomplete_ticks, 0)
         self.assertNotIn("买「", "".join(task.logs))
         self.assertEqual(swipes, [])
         self.assertEqual(closed, [])
         # 横幅消失：正常买
         self.assertTrue(task.handle_shop(texts))
         self.assertIn("买「防守秘籍++」130", "".join(task.logs))
-        # 横幅一直不消失：到上限后不再无限等，落回普通残缺帧计数
+        # 横幅一直不消失：到上限后不再无限等
         task._shop_banner_ticks = task.SHOP_BANNER_WAIT_TICKS
-        task._shop_incomplete_ticks = 0
         task.handle_shop(texts + [banner])
         self.assertEqual(task._shop_banner_ticks,
                          task.SHOP_BANNER_WAIT_TICKS + 1)
-        self.assertEqual(task._shop_incomplete_ticks, 1)
 
     def test_shop_incomplete_known_card_price_reads_from_detail_buy_bar(self):
         """2026-12-26 第6周实拍：常客气泡盖住「弹跳秘籍++」卡的价格 130 → 卡片未完整；
-        已知商品缺价格也要点详情，从右侧购买条读回 130 并买到（不再被 codex.known 短路）。"""
+        已知商品缺价格也要点详情，从右侧购买条读回 130 并买到（不再被 codex.known 短路）；
+        同一拍完成，不先等 4 拍。"""
         task, texts = self._shop([], money=500, week=6, day="一")
         task._shop_try_key = (6, "一")
         task._shop_day = (6, "一")
         task._shop_aligned = True
-        task._shop_incomplete_ticks = task.SHOP_INCOMPLETE_WAIT_TICKS
-        task._shop_empty_ticks = task.SHOP_EMPTY_WAIT_TICKS
         card = {"name": "弹跳秘籍++", "price": None, "quality": "金",
                 "hue": 30, "sat": 150, "x": 356, "y": 347,
                 "sold_out": False, "complete": False, "stock": 1}
@@ -11187,8 +11186,6 @@ class PurchaseRules(unittest.TestCase):
         task._shop_try_key = (6, "一")
         task._shop_day = (6, "一")
         task._shop_aligned = True
-        task._shop_incomplete_ticks = task.SHOP_INCOMPLETE_WAIT_TICKS
-        task._shop_empty_ticks = task.SHOP_EMPTY_WAIT_TICKS
         card = {"name": "弹跳秘籍++", "price": None, "quality": "金",
                 "hue": 30, "sat": 150, "x": 356, "y": 347,
                 "sold_out": False, "complete": False, "stock": 1}
@@ -11197,6 +11194,8 @@ class PurchaseRules(unittest.TestCase):
             "banners": [], "cards": [card], "items": [],
             "unassigned": [], "suspicious": []}
         task.shop_items = lambda texts=None: []
+        old_stock = {"items": [{"name": "旧商品", "price": 10, "y": 0}]}
+        task._shop_stock = old_stock
         calls = []
 
         def select(item):
@@ -11215,6 +11214,72 @@ class PurchaseRules(unittest.TestCase):
         self.assertEqual(len(calls), task.SHOP_RECONFIRM_MAX)
         self.assertNotIn("买「", "".join(task.logs))
         self.assertIn("详情二次确认仍缺价格", "".join(task.logs))
+        # 确认失败/放弃期间不得覆盖跨天待买清单
+        self.assertEqual(task._shop_stock, old_stock)
+
+    def test_shop_few_or_duplicate_cards_do_not_overwrite_stock(self):
+        """2027-01-01 review：卡数不足（<4）或同卡位重影（duplicate）的帧即使卡片完整，
+        也不能覆盖跨天待买清单（旧逻辑靠 complete 门禁挡住）。"""
+        card = {"name": "精力饮料", "price": 30, "quality": "紫",
+                "x": 400, "y": 300, "sold_out": False, "complete": True,
+                "needs_detail": False}
+        for label, cards, duplicate in (
+                ("few", [dict(card)], False),
+                ("duplicate", [dict(card) for _ in range(4)], True),
+        ):
+            task, texts = self._shop([("精力饮料", 30)], money=500)
+            task._shop_try_key = "T"
+            task._shop_day = "T"
+            task._shop_aligned = True
+            task.config["商店购买策略"] = "不买"
+            task.finish_shop = lambda texts=None: True
+            old = {"items": [{"name": "旧商品", "price": 10, "y": 0}]}
+            task._shop_stock = old
+            task._shop_parse = {
+                "complete": False, "legacy": False, "banner_over": False,
+                "banners": [], "cards": cards, "items": list(cards),
+                "unassigned": [], "suspicious": [], "duplicate": duplicate}
+            task.shop_items = lambda texts=None, _c=list(cards): _c
+            self.assertTrue(task.handle_shop(texts), label)
+            self.assertEqual(task._shop_stock, old, label)
+
+    def test_shop_detail_title_miss_waits_instead_of_closing(self):
+        """2027-01-01 review：动画/转场里点详情标题对不上 → 不扣确认次数、本拍不关店，
+        下一拍重试；动画过后详情确认补回并买到。"""
+        task, texts = self._shop([], money=500, week=6, day="一")
+        task._shop_try_key = (6, "一")
+        task._shop_day = (6, "一")
+        task._shop_aligned = True
+        card = {"name": "弹跳秘籍++", "price": None, "quality": "金",
+                "hue": 30, "sat": 150, "x": 356, "y": 347,
+                "sold_out": False, "complete": False, "stock": 1}
+        task._shop_parse = {
+            "complete": False, "legacy": False, "banner_over": False,
+            "banners": [], "cards": [card], "items": [],
+            "unassigned": [], "suspicious": [], "duplicate": False}
+        task.shop_items = lambda texts=None: []
+        closed = []
+        task.finish_shop = lambda texts=None: closed.append(True)
+        calls = []
+
+        def select(item):
+            calls.append(item["name"])
+            if len(calls) < 3:
+                return None, []
+            return "弹跳秘籍++", [
+                box(1150, 280, "弹跳秘籍++", 240, 50),
+                box(1250, 860, "130", 110, 46)]
+
+        task.shop_select = select
+        for _ in range(2):
+            self.assertTrue(task.handle_shop(texts))
+        self.assertEqual(closed, [])                     # 等确认，没关店
+        self.assertNotIn("买「", "".join(task.logs))
+        self.assertEqual(task._shop_reconfirm_fail, {})  # 动画没扣确认次数
+        self.assertEqual(task._shop_reconfirm_miss.get(("弹跳秘籍++", None)), 2)
+        self.assertTrue(task.handle_shop(texts))
+        self.assertIn("买「弹跳秘籍++」130", "".join(task.logs))
+        self.assertEqual(len(calls), 4)   # 3 次详情确认 + 1 次购买前标题校验
 
     def test_shop_collision_cards_kept_and_confirmed_via_detail(self):
         """同帧不同卡位两张撞名卡（特调专属饮料+ 130 金 / 100 紫）：不合并成一张；

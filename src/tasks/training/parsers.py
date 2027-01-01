@@ -1116,6 +1116,7 @@ class TrainingParsersMixin:
                 "clipped": [],
                 "unassigned": [],
                 "suspicious": [],
+                "duplicate": False,
             }
         height = frame.shape[0]
         width = frame.shape[1]
@@ -1215,6 +1216,7 @@ class TrainingParsersMixin:
             "clipped": clipped,
             "unassigned": unassigned,
             "suspicious": suspicious,
+            "duplicate": bool(duplicate),
         }
 
     def read_shop_items(self, texts):

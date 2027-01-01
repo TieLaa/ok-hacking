@@ -633,7 +633,6 @@ class TrainingFlowMixin:
         self._shop_stock = None             # 待买清单（货架快照，跨天留到下次上新）
         self._shop_day_kind = None          # 今天训练日/比赛日/周末（现场读，按日期键）
         self._shop_parse = None             # 最近一次商店卡片解析信息（完整性门禁）
-        self._shop_incomplete_ticks = 0     # 商店卡片连续不完整拍数
         self._shop_detail_cache = None      # 未登记商品详情缓存（跨局清）
         self._shop_frozen_names = set()     # 新版冻卡：跳过名单（不释放，升温到寒冷时忽略）
         self._shop_title_miss = {}          # 买前标题对不上重试计数（按商品名）
