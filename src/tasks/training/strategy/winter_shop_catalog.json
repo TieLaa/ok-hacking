@@ -500,6 +500,36 @@
       "note": "随机属性+55（+18 额外），售价 30（金）；白神时久天赋商品升级款",
       "slot": 3,
       "review": "confirmed"
+    },
+    {
+      "name": "Real5现实引擎",
+      "source": "shop",
+      "season": "winter",
+      "category": "shop_effect",
+      "layer": "style",
+      "styles": [
+        "训练流",
+        "商店流",
+        "扭蛋流",
+        "小游戏流"
+      ],
+      "exclusive": true,
+      "rank": 0,
+      "attr_kind": "",
+      "attr_target": "",
+      "late": false,
+      "target_rank": 0,
+      "config_gate": "",
+      "money": false,
+      "free": false,
+      "week_min": 0,
+      "base_value": 100,
+      "origin": "observed",
+      "inferred_from": "2027-01-01 用户实拍照片：详情标题「Real5现实引擎」，效果「这是必要的牺牲，你也懂吧？（当前进度x1.5）」，现价 70；同店 100 元商品 7 折为 70 元，反推原价 100",
+      "confidence": "high",
+      "note": "流派专属配置（天赋事件商品，全流派均视为专属）：效果「当前进度x1.5」；原价 100（实拍现价 70 为 7 折）；走鹿神护符同一 shop_effect + exclusive 优先分支，只要出现就优先购买（不破 120 预留）",
+      "slot": 3,
+      "review": "confirmed"
     }
   ]
 }

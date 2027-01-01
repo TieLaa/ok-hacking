@@ -12213,6 +12213,50 @@ class PurchaseRules(unittest.TestCase):
         self.assertEqual(len(calls), 1)
         self.assertIn("买「超·白神特制饮料」30", "".join(task2.logs))
 
+    def test_real5_engine_style_exclusive_priority(self):
+        """2027-01-01 主人指定：Real5现实引擎（原价 100，7 折 70）不新增类别，
+        放进流派专属（shop_effect + exclusive）→ 只要出现就优先购买（与鹿神护符同一最优先档）。"""
+        from src.tasks.training import codex, season
+        from src.tasks.training.strategy import styles as styles_mod
+        codex.set_season(season.WINTER)
+        item = codex.lookup("Real5现实引擎")
+        self.assertIsNotNone(item)
+        self.assertEqual(item["category"], "shop_effect")   # 不新增 spec 类别
+        self.assertTrue(item["exclusive"])
+        self.assertEqual(item["base_value"], 100)
+        for st in styles_mod.STYLES:
+            self.assertIn(st, item["styles"])
+
+        # 各流派下它都在「商店专属效果优先」档位，优先于现金/免费/精力商品
+        for st in ("商店流", "训练流", "扭蛋流"):
+            task = FakeTask([], config={"商店购买策略": "红包→彩→金→紫"})
+            task._style = st
+            task.shop_date = lambda: (3, "三")
+            task.training_days_left = lambda: 10
+            items = [
+                {"name": "Real5现实引擎", "price": 70, "quality": "金", "y": 0},
+                {"name": "白神的馈赠", "price": 0, "quality": "金", "y": 1},
+                {"name": "精力饮料", "price": 20, "quality": "紫", "y": 2},
+            ]
+            pick, why = task.pick_shop_item(items, 500, "红包→彩→金→紫")
+            self.assertEqual(pick["name"], "Real5现实引擎", st)
+            self.assertIn("专属效果优先", why)
+
+        # 不破 120 预留（与流派专属一致）：钱只有 160（扣 120 预留剩 40 < 70）时不提前买
+        t2 = FakeTask([], config={"商店购买策略": "红包→彩→金→紫"})
+        t2._style = "商店流"
+        t2.shop_date = lambda: (3, "三")
+        t2.training_days_left = lambda: 10
+        pick_low, _ = t2.pick_shop_item(
+            [{"name": "Real5现实引擎", "price": 70, "quality": "金", "y": 0}],
+            160, "红包→彩→金→紫")
+        self.assertIsNone(pick_low)
+        # 策略「不买」仍否决
+        pick_none, _ = t2.pick_shop_item(
+            [{"name": "Real5现实引擎", "price": 70, "quality": "金", "y": 0}],
+            500, "不买")
+        self.assertIsNone(pick_none)
+
     def test_unknown_shop_detail_saved_once_in_dev(self):
         """2026-12-17：未收录商品详情页存图（源码直跑=开发版），同名每局一次。"""
         from unittest import mock
