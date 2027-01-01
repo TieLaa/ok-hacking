@@ -178,6 +178,17 @@ class StaminaHandlers:
             self._stamina_giveup_at = time.monotonic()
             self.close_stamina_recover(texts)
             return True
+        # ① **先看专注够不够**（用户 2026-11-04 口径：这个页面要先检测专注值，
+        #    确认不够了再吃，够了就退出）。不够 → 才继续；够了 → 立刻关页。
+        #    必须放在 8 拍兜底之前：正常喝完等待刷新的拍数接近 8，够了要正常关页而不是记 giveup。
+        deficit = self.stamina_deficit(texts)
+        if deficit is not None and deficit <= 0:
+            self.log_info(f"专注恢复：专注已够（差 {deficit}）→ 直接关闭这一页，不再喝")
+            self._stamina_wait_until = 0.0
+            self._stamina_before = None
+            self.close_stamina_recover(texts)
+            return True
+
         self._stamina_ticks = getattr(self, "_stamina_ticks", 0) + 1
         if self._stamina_ticks > self.STAMINA_PAGE_MAX_TICKS:
             # 兜底：连点这么多拍还没离开恢复页（列表页 / 详情层都算）→ 认了「补不了」，
@@ -188,22 +199,18 @@ class StaminaHandlers:
             self.close_stamina_recover(texts)
             return True
 
-        # ① **先看专注够不够**（用户 2026-11-04 口径：这个页面要先检测专注值，
-        #    确认不够了再吃，够了就退出）。不够 → 才继续；够了 → 立刻关页。
-        deficit = self.stamina_deficit(texts)
-        if deficit is not None and deficit <= 0:
-            self.log_info(f"专注恢复：专注已够（差 {deficit}）→ 直接关闭这一页，不再喝")
-            self._stamina_wait_until = 0.0
-            self._stamina_before = None
-            self.close_stamina_recover(texts)
-            return True
-
         # ② 刚喝过 → 等精力数字刷新，**这段时间一下都不许再点**
         #    （2026-11-04 事故：详情层确认后立刻连点，一口气喝掉两罐，专注却没涨）
         if time.monotonic() < getattr(self, "_stamina_wait_until", 0.0):
             return True
 
-        # ③ 喝完等过一轮了：如果专注**一点没涨**，说明这瓶没生效（页面读数滞后/被挡），
+        # 详情层必须先处理：点列表上的「使用」只是打开详情层、一滴药都没喝，
+        # 若先走下面「喝了没涨」检查，会因专注没变（cur <= before）误判没涨而关页
+        # 并记 giveup（2027-01-01 用户反馈「有药却提示没有可喝的饮料」根因）。
+        if self.in_stamina_item_detail(texts):
+            return self._confirm_stamina_use(texts)
+
+        # ③ 喝完回到列表页后：如果专注**一点没涨**，说明这瓶没生效（页面读数滞后/被挡），
         #    不许接着喝第二罐 —— 记 giveup 关页退出，下一轮再补。
         before = getattr(self, "_stamina_before", None)
         if (before is not None and before[0] is not None
@@ -218,9 +225,6 @@ class StaminaHandlers:
                 self._stamina_wait_until = 0.0
                 self.close_stamina_recover(texts)
                 return True
-
-        if self.in_stamina_item_detail(texts):
-            return self._confirm_stamina_use(texts)
         if getattr(self, "_stamina_use_at", 0.0):
             if time.monotonic() - self._stamina_use_at < 1.2:
                 return True                      # 刚点过「使用」，等数字刷新
@@ -277,15 +281,12 @@ class StaminaHandlers:
 
         「补多少」不是「补满」——补满会把 +60 的大瓶浪费在只差 25 的时候：
 
-        | 怎么进来的 | 目标 |
-        |---|---|
-        | 「训练所需专注还差 N」弹窗（`_stamina_need = N`） | 当前 + N |
-        | 大厅主动补（`ensure_stamina`，专注 < 30） | 补到开一局所需 30 |
-        | 兜底（两种情况都没记） | 补满 |
+        目标统一是开一局所需 `STAMINA_SESSION_COST`（30），弹窗缺口更大时按缺口：
+        `min(mx, max(30, need))`。不用 `cur + need`——否则喝一瓶 cur 涨一截、目标也跟着涨，
+        差 14 也会连喝两瓶（2027-01-01 模拟实测 16 → 46 → 76）。
 
-        数值来源优先**顶栏**（`top_bar` 自带专注条像素兜底）；页面上那个大数字
-        （「当前专注 107/150」）只当兜底，而且**上限必须在
-        `labels.STAMINA_CAP_RANGE` 里才采信** —— 2026-11-04 事故：
+        数值来源见 `stamina_read`（右上专注药丸框优先，页面「当前专注 N/M」兜底），
+        上限必须在 `labels.STAMINA_CAP_RANGE` 里才采信 —— 2026-11-04 事故：
         道具详情层的「当前专注 15/150」被 OCR 拆成 `15/15` + `0`，
         旧代码把 15 当上限 → 目标 15 → 差 0 → 该喝饮料的时候判「不用喝」，
         于是恢复页来回空转 60 拍。
@@ -294,27 +295,31 @@ class StaminaHandlers:
         if cur is None or mx is None:
             return None
         need = getattr(self, "_stamina_need", None)
-        if need:
-            target = min(mx, cur + int(need))
-        else:
-            floor = STAMINA_SESSION_COST
-            target = min(mx, max(floor, 0))
+        target = min(mx, max(STAMINA_SESSION_COST, int(need or 0)))
         return max(0, target - cur)
 
-    def stamina_read(self, texts):
+    def stamina_read(self, texts=None):
         """当前专注读数 → `(cur, max)`，读不到 `(None, None)`。
 
-        优先顶栏（`top_bar` 自带专注条像素兜底），再用页面里「当前专注 N/M」兜底，
-        而且**上限必须落在 `labels.STAMINA_CAP_RANGE`（100~250）**才采信 ——
-        2026-11-04 事故：详情层的「当前专注 15/150」被 OCR 拆成 `15/15` + `0`，
-        把 15 当上限 → 目标 15 → 差 0 → 该喝的时候判「不用喝」。
+        只认主人 2027-01-01 实拍标注的两个专注药丸框（大厅 / 训练剧本与恢复页），
+        上限落在 `labels.STAMINA_CAP_RANGE`（100~250）才采信。**不读 `top_bar()`**：
+        `top_bar` 框的是左上角精力条（N/130），会把精力误当专注（11-15 拆分后遗留）。
+        两个药丸框都没读到时再用页面「当前专注 N/M」兜底（上限同样须在 100~250，
+        排掉详情层 `15/150` 被拆成的 `15/15` 假上限）。
         """
-        bar = self.top_bar(texts)
-        cur, mx = bar.get("stamina"), bar.get("stamina_max")
-        if cur is not None and mx is not None:
-            return cur, mx
+        pool = texts if texts is not None else (getattr(self, "_tick_texts", None) or [])
         lo, hi = labels.STAMINA_CAP_RANGE
-        for t in texts:
+        for x1, y1, x2, y2 in ((0.673, 0.017, 0.791, 0.069),
+                               (0.836, 0.012, 0.979, 0.072)):
+            for t in pool:
+                cx = (t.x + t.width / 2) / self.width
+                cy = (t.y + t.height / 2) / self.height
+                if not (x1 <= cx <= x2 and y1 <= cy <= y2):
+                    continue
+                m = re.search(r"(\d{1,3})\s*[/|]\s*(\d{2,3})", t.name.replace(" ", ""))
+                if m and lo <= int(m.group(2)) <= hi and int(m.group(1)) <= int(m.group(2)):
+                    return int(m.group(1)), int(m.group(2))
+        for t in pool:
             m = labels.STAMINA_RE.search(t.name.replace(" ", ""))
             if not m:
                 continue
@@ -361,8 +366,7 @@ class StaminaHandlers:
         giveup = getattr(self, "_stamina_giveup_at", 0.0)
         if giveup and time.monotonic() - giveup < 60:
             return False
-        bar = self.top_bar()
-        cur, mx = bar.get("stamina"), bar.get("stamina_max")
+        cur, mx = self.stamina_read()
         if cur is None or mx is None:
             return False
         if need is None:

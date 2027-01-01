@@ -38,11 +38,11 @@ def task_with(texts, config=None, size=(1549, 871)):
 
 # 「专注恢复」页（用户 2026-11-04 截图，1549x871）的 OCR 版式：
 #   标题「专注恢复」/「当前专注 107/150」/ 三张卡（钻石购买 + 两瓶能量饮料）。
-def recover_page(owned_small=21, owned_big=2):
+def recover_page(owned_small=21, owned_big=2, cur=107):
     return [
         box(80, 118, "专注恢复", 160, 42),
         box(200, 205, "当前专注", 190, 40),
-        box(215, 490, "107/150", 150, 40),
+        box(215, 490, f"{cur}/150", 150, 40),
         box(240, 610, "下次恢复：00:00:34", 300, 26),
         # ① 钻石购买（按钮是钻石图标 + 价格 50，没有「使用」）
         box(660, 262, "钻石购买", 160, 34),
@@ -226,9 +226,9 @@ class StaminaRecoverDetail(unittest.TestCase):
 class StaminaRecoverHandler(unittest.TestCase):
 
     def test_uses_small_bottle_and_never_diamond(self):
-        page = recover_page()
-        task = task_with(page)                       # 107/150，还差 23
-        task._stamina_need = 23
+        page = recover_page(cur=16)                  # 16/150，补到开一局所需 30 还差 14
+        task = task_with(page)
+        task._stamina_need = 14
         self.assertTrue(task.handle_stamina_recover(page))
         clicks = [a for a in task.actions if a[0] == "click_box"]
         self.assertEqual(len(clicks), 1)
@@ -237,15 +237,67 @@ class StaminaRecoverHandler(unittest.TestCase):
         self.assertGreater(clicks[0][3], 400)
         self.assertLess(clicks[0][3], 500)
 
-    def test_need_from_popup_overrides_floor(self):
-        page = recover_page()
+    def test_big_bottle_when_popup_need_exceeds_small(self):
+        # need=45、cur=0 → 缺口 45 > 小瓶 +30，选 +60 大瓶
+        page = recover_page(cur=0)
         task = task_with(page)
-        task._stamina_need = 40                      # 「还差40」弹窗进来的 → +30 不够
+        task._stamina_need = 45
         self.assertTrue(task.handle_stamina_recover(page))
         clicks = [a for a in task.actions if a[0] == "click_box"]
         self.assertEqual(clicks[0][1], "使用")
         self.assertGreater(clicks[0][3], 550)        # 大瓶那一行
         self.assertLess(clicks[0][3], 650)
+
+    def test_detail_layer_not_mistaken_for_failed_drink(self):
+        """列表页点「使用」只是打开详情层（没喝药），下一拍专注没变也必须点「使用道具」。
+
+        2027-01-01 用户反馈「有药却提示没有可喝的饮料」根因：旧代码「喝了没涨」检查
+        排在详情层分支前面，列表页已记 _stamina_before=16，详情层 cur 还是 16 →
+        误判没涨 → 记 giveup 关页 → 回弹窗报「没有可喝的饮料」。
+        """
+        list_page = recover_page(cur=16)
+        list_page.append(box(1366, 12, "16/150+", 142, 43))
+        detail = [box(323, 138, "道具详情", 137, 43),
+                  box(546, 250, "专注能量饮料拥有:5", 286, 40),
+                  box(698, 619, "使用道具", 145, 49),
+                  box(1366, 12, "16/150+", 142, 43),
+                  box(1433, 91, "X", 30, 29)]
+        task = task_with(list_page, size=(1549, 871))
+        task._stamina_need = 14
+        # 第 1 拍：列表页点「使用」（详情层尚未打开）
+        self.assertTrue(task.handle_stamina_recover(list_page))
+        self.assertFalse(getattr(task, "_stamina_giveup_at", 0))
+        # 第 2 拍：进入详情层（专注还没喝，仍是 16）→ 必须点「使用道具」，不关页
+        task._tick_texts = detail
+        task.actions.clear()
+        task._stamina_use_at = 0.0                 # 模拟距点「使用」已超过 1.2s
+        self.assertTrue(task.handle_stamina_recover(detail))
+        clicks = [a for a in task.actions if a[0] == "click_box"]
+        self.assertEqual([c[1] for c in clicks], ["使用道具"])
+        self.assertFalse(getattr(task, "_stamina_giveup_at", 0))
+        self.assertEqual(task.stamina_read(detail), (16, 150))
+
+    def test_reads_focus_pill_not_energy_bar(self):
+        """专注读右上药丸（大厅/训练剧本黄框），绝不把左上精力 80/130 当专注。"""
+        page = recover_page(cur=16)
+        page.append(box(385, 17, "80/130", 120, 40))        # 左上精力（在旧 top_bar 内）
+        page.append(box(1366, 12, "16/150+", 142, 43))      # 训练剧本/恢复页专注黄框
+        task = task_with(page, size=(1549, 871))
+        task._tick_texts = page
+        self.assertEqual(task.stamina_read(page), (16, 150))
+
+        # 大厅黄框（74/150 在 x≈1363~1477）：专注够 30 时不主动补
+        lobby_ok = [box(1363, 28, "74/150", 114, 44), box(385, 17, "20/130", 120, 40)]
+        task_ok = task_with(lobby_ok, size=(1920, 1080))
+        task_ok._tick_texts = lobby_ok
+        self.assertEqual(task_ok.stamina_read(lobby_ok), (74, 150))
+        self.assertFalse(task_ok.ensure_stamina())
+
+        # 大厅专注 16/150（即便精力 80/130）→ 主动补
+        lobby_low = [box(1363, 28, "16/150", 114, 44), box(385, 17, "80/130", 120, 40)]
+        task_low = task_with(lobby_low, size=(1920, 1080))
+        task_low._tick_texts = lobby_low
+        self.assertTrue(task_low.ensure_stamina())
 
     def test_closes_page_when_nothing_to_drink(self):
         page = recover_page(owned_small=0, owned_big=0)
