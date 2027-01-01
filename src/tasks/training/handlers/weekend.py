@@ -275,12 +275,21 @@ class WeekendHandlers:
             if not isinstance(getattr(self, "_shop_frozen_names", None), set):
                 self._shop_frozen_names = set()
             self._shop_title_miss = {}
-            self._winter_shop_scan_key = None
-            self._winter_shop_flipped = False
             self._winter_shelf_acc = {}
             self._winter_shelf_recorded = False
-            self._shop_aligned = False
-            self._shop_stock_aligned = False
+            # 2027-01-01 用户口径（识别 / 购买 / 库存分开）：
+            #   识别 = 刷新「本次到店货架记忆」`_shop_visit`（带页码、成交扣减）；
+            #   购买 = 进店扫完两页后按整架挑一次并导航到目标页，之后只看当前页，
+            #          当前页空且本轮没查过另一页才切过去，两页都空才离店；
+            #   离店 = 把货架记忆写进跨天库存表（供下次判断要不要进店）。
+            self._shop_page = None              # 当前页 1 / 2（由滑动动作决定）
+            self._shop_seed_pages = set()       # 进店扫描已识别的页
+            self._shop_seeded = False           # 进店两页是否都已识别
+            self._shop_nav_done = False         # 整架导航是否已做过
+            self._shop_nav_tries = 0            # 整架导航切页次数（防死循环）
+            self._shop_visit = {}               # 本次到店货架记忆
+            self._shop_visit_touched = False    # 本次到店是否识别过可信货架
+            self._shop_browse_empty = set()     # 本轮成交后已确认无货的页
         self._shop_day = entry_key
 
         # 2027-01-01 用户口径：中间固定区域蓝底白字「商品已售罄」= 全部售罄 → 直接关店。
@@ -291,13 +300,14 @@ class WeekendHandlers:
 
         # 2026-12-25 用户口径：有时打开商店首屏不在第一位商品上（沿用上次滚动位置）。
         # 新版货架进店先下滑一次对齐到第一个商品（只允许一次，不循环），再 OCR 识别。
-        if (not getattr(self, "_shop_aligned", False)
+        if (getattr(self, "_shop_page", None) is None
                 and self.match_text(texts, "本期商店已补给") is not None):
-            self._shop_aligned = True
-            self.log_info("商店：回到第一页对齐第一位商品")
+            self._shop_page = 1
+            self.log_info("商店：进店回到第一页对齐第一位商品")
             self._shop_swipe(up=False)
             return True
 
+        page = getattr(self, "_shop_page", None) or 1
         policy = self.config.get("商店购买策略")
         money = self.read_money(texts)
         items = self.shop_items(texts)
@@ -471,11 +481,6 @@ class WeekendHandlers:
             for it in items:
                 acc.setdefault(it["name"], dict(it))
             shelf_items = list(acc.values())
-            if (getattr(self, "_winter_shop_flipped", False)
-                    and not getattr(self, "_winter_shelf_recorded", False)):
-                winter_review.record_shelf(
-                    self, texts, cards=list(acc.values()), items=shelf_items)
-                self._winter_shelf_recorded = True
             restocked = [i["name"] for i in items if i.get("restocked")]
             if restocked:
                 self.log_info("商店：补货生效「" + "、".join(restocked)
@@ -506,8 +511,72 @@ class WeekendHandlers:
                                                "restocked")
                             if k in it})
                 shelf_items = list(acc.values())
-        if shelf_ready:
-            self.shop_stock_save(shelf_items)
+        page = getattr(self, "_shop_page", None) or 1
+        # 本页可信、或在场卡片都已做过详情确认（含重试后放弃的）→ 可用来刷新记忆/翻页。
+        page_known = bool(
+            not banner_over and not info.get("suspicious")
+            and not info.get("duplicate") and not pending
+            and (shelf_ready or (info.get("cards") and not unconfirmed)))
+        page_clean = page_known and not unconfirmed and not info.get("legacy")
+        if page_known:
+            # 2027-01-01 用户口径：识别 = 刷新「本次到店货架记忆」（带页码、按页合并）；
+            # 购买 = 成交扣记忆；离店 = 记忆整份写进跨天库存表。
+            if getattr(self, "_shop_visit", None) is None:
+                self._shop_visit = {}
+            seed_pages = getattr(self, "_shop_seed_pages", None)
+            if not isinstance(seed_pages, set):
+                seed_pages = self._shop_seed_pages = set()
+            self.shop_visit_merge(items, page, replace=page_clean)
+            self._shop_visit_touched = True
+            # 进店先把两页都识别一遍（识别完才允许做购买决策）。
+            if winter_shop and not getattr(self, "_shop_seeded", False):
+                seed_pages.add(page)
+                # 扫描时这页本来就挑不出可买的 → 记入已空页，两页都空就直接离店不多滑。
+                seed_bar = self.top_bar(texts)
+                seed_pick, _ = self.pick_shop_item(
+                    items, money, policy, stamina=seed_bar.get("stamina"),
+                    stamina_max=seed_bar.get("stamina_max"),
+                    **self.shop_pick_kwargs())
+                if seed_pick is None and not pending:
+                    empty = set(getattr(self, "_shop_browse_empty", ()) or ())
+                    empty.add(page)
+                    self._shop_browse_empty = empty
+                other = 2 if page == 1 else 1
+                if other not in seed_pages:
+                    self.log_info(f"商店：进店扫描 → 切到第 {other} 页识别")
+                    self._shop_swipe(up=(other == 2))
+                    return True
+                self._shop_seeded = True
+            if (winter_shop and self._shop_seeded and guarded
+                    and not getattr(self, "_winter_shelf_recorded", False)):
+                acc = getattr(self, "_winter_shelf_acc", None)
+                if isinstance(acc, dict) and acc:
+                    winter_review.record_shelf(
+                        self, texts, cards=list(acc.values()),
+                        items=list(acc.values()))
+                    self._winter_shelf_recorded = True
+            # 扫完两页 → 按整架记忆挑一次：挑中的商品不在当前屏才切到它那一页；
+            # 之后转「只看当前页」（买完刷新的 0 元商品以当前页为准）。
+            if (winter_shop and getattr(self, "_shop_seeded", False)
+                    and not getattr(self, "_shop_nav_done", False)):
+                visit_items = [dict(v) for v in
+                               (getattr(self, "_shop_visit", None) or {}).values()]
+                bar0 = self.top_bar(texts)
+                gpick, _greason = self.pick_shop_item(
+                    visit_items, money, policy, stamina=bar0.get("stamina"),
+                    stamina_max=bar0.get("stamina_max"),
+                    **self.shop_pick_kwargs())
+                here = {i.get("name") for i in items}
+                target = (gpick or {}).get("page") or page
+                tries = getattr(self, "_shop_nav_tries", 0)
+                if (gpick is not None and gpick["name"] not in here
+                        and target != page and tries < 2):
+                    self._shop_nav_tries = tries + 1
+                    self.log_info(f"商店：整架挑中「{gpick['name']}」在第 {target} 页"
+                                  " → 切页购买")
+                    self._shop_swipe(up=(target == 2))
+                    return True
+                self._shop_nav_done = True
         # winter 赛季（2026-12-24）：未识别商品开发版停下等推理，
         # 安装版只弹常驻提示并跳过，不拿未知商品做买卖决策。
         # 未知拦截只看**当前帧在售** items：2026-12-25 实拍丰收补货动画把首位
@@ -584,20 +653,20 @@ class WeekendHandlers:
             if pending:
                 self.log_info("商店：还有卡片待详情确认 → 下一拍再确认，先不关店")
                 return True
-            if winter_shop and not getattr(self, "_winter_shop_flipped", False):
-                self._winter_shop_flipped = True
-                self.log_info("商店：当前页没有可买的 → 上滑一次看下一页")
-                self._shop_swipe(up=True)
+            # 2027-01-01 用户口径：当前页没有可买的 → 本轮没查过另一页才切过去
+            # 识别（涵盖 0 元商品先刷在后面、买完又刷回第一页）；两页都空 → 离店。
+            empty = set(getattr(self, "_shop_browse_empty", ()) or ())
+            empty.add(page)
+            other = 2 if page == 1 else 1
+            if winter_shop and other not in empty:
+                self._shop_browse_empty = empty
+                self.log_info(
+                    f"商店：第 {page} 页没有可买的 → 切到第 {other} 页识别")
+                self._shop_swipe(up=(other == 2))
                 return True
-            # 2027-01-01 用户口径：所有购买完成后、离店之前再对齐一次库存——
-            # 回第一页重新识别（游戏会把新刷出的商品排在第一页第一格）。
-            if winter_shop and not getattr(self, "_shop_stock_aligned", False):
-                self._shop_stock_aligned = True
-                self._shop_aligned = True
-                self.log_info("商店：离店前对齐库存 → 回到第一页重新识别")
-                self._shop_swipe(up=False)
-                return True
-            self.log_info(f"商店：{reason}，关店")
+            self._shop_browse_empty = empty
+            tail = "，两页都没有可买的" if winter_shop else ""
+            self.log_info(f"商店：{reason}{tail} → 关店")
             self.finish_shop(texts)
             return True
 
@@ -661,10 +730,9 @@ class WeekendHandlers:
         # 回店重新给满等待额度（否则旧的连续空帧计数会立刻超限）。
         self._shop_empty_ticks = 0
         self._shop_reconfirm_miss = {}   # 买完进入新动画阶段，动画容忍重新计
-        # 买完会刷新/回第一页：允许下一拍再翻一次找刷新后的第二页商品。
-        self._winter_shop_flipped = False
-        # 这一轮又买了东西 → 离店前还要再对齐一次库存（见 pick is None 分支）。
-        self._shop_stock_aligned = False
+        # 2027-01-01 用户口径：买完只看当前页（涵盖刷新出来的 0 元商品）；
+        # 重新允许查一次另一页（_shop_browse_empty 清空），两页都空就离店写库存。
+        self._shop_browse_empty = set()
         self.click(int(self.width * 0.79), int(self.height * 0.84), after_sleep=1.0)
         self.log_info(f"商店：买「{pick['name']}」{pick['price']}（{pick['quality']}｜零用钱 {money}）")
 
@@ -684,7 +752,6 @@ class WeekendHandlers:
 
     # 新版商店货架翻页（2026-12-24）：一页 3x2 = 6 件，上滑可看到下一页（第7件起）。
     SHOP_GRID_SWIPE = (0.375, 0.78, 0.375, 0.29)
-    SHOP_SCAN_MAX = 4
 
     @staticmethod
     def shop_frozen_banner(texts):
@@ -699,6 +766,8 @@ class WeekendHandlers:
         x1, y1, x2, y2 = self.SHOP_GRID_SWIPE
         if not up:
             y1, y2 = y2, y1
+        # 2027-01-01 用户口径：页位置只由滑动动作自己记（上滑 = 第二页）。
+        self._shop_page = 2 if up else 1
         # 翻页后是全新一页卡片，空帧/确认计数从 0 重新等。
         self._shop_empty_ticks = 0
         self._shop_banner_ticks = 0
@@ -960,6 +1029,13 @@ class WeekendHandlers:
             texts = texts if texts is not None else (self._ocr_region() or [])
             winter_review.record_shelf(self, texts, cards=list(acc.values()))
             self._winter_shelf_recorded = True
+        # 2027-01-01 用户口径：离店时把本次到店货架记忆（两页合并、已扣购买）
+        # 整份写进跨天库存表，供离店后判断「下次要不要进店」；全买光则清空旧表。
+        visit = getattr(self, "_shop_visit", None)
+        if getattr(self, "_shop_visit_touched", False) and isinstance(visit, dict):
+            self.shop_stock_save(list(visit.values()))
+            if not visit:
+                self._shop_stock = {"items": []}
         self.close_shop(texts)
 
     def close_shop(self, texts=None):

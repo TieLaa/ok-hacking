@@ -11083,6 +11083,16 @@ class PurchaseRules(unittest.TestCase):
         task._style_name = "测试队长"
         task.read_money = lambda texts=None: money
         task.card_quality = lambda name, pt: (quality, 30, 150)
+        # 默认视为「已完成当天进店初始化并停在第一页」（单页购买测试不触发进店扫描）；
+        # 测进店流程的用例把 task._shop_day = None 即可走真实进店初始化。
+        task._shop_day = (week, day) if week is not None else task.current_day(texts)
+        task._shop_page = 1
+        task._shop_seed_pages = {1, 2}
+        task._shop_visit = {}
+        task._shop_seeded = True
+        task._shop_nav_done = True
+        task._shop_browse_empty = set()
+        task._shop_visit_touched = False
         return task, texts
 
     def _arcade(self, money=300, price="64", quality="金"):
@@ -11113,7 +11123,6 @@ class PurchaseRules(unittest.TestCase):
         task, texts = self._shop([("投射秘籍", 60)], money=500, style="商店流")
         texts.append(box(497, 121, "本期商店已补给：0/6次", 280, 30))
         task._winter_guard = True
-        task._shop_aligned = True
         task._shop_try_key = (2, "一")
         task._shop_day = (2, "一")
         ghost = {"name": "新芽", "price": 30, "quality": "金",
@@ -11147,7 +11156,6 @@ class PurchaseRules(unittest.TestCase):
         task, texts = self._shop([("投射秘籍", 60)], money=500, style="商店流")
         texts.append(box(497, 121, "本期商店已补给：0/6次", 280, 30))
         task._winter_guard = True
-        task._shop_aligned = True
         task._shop_try_key = (2, "一")
         task._shop_day = (2, "一")
         ghost = {"name": "未知新商品", "price": 30, "quality": "金",
@@ -11256,7 +11264,6 @@ class PurchaseRules(unittest.TestCase):
         task, texts = self._shop([], money=500, week=7, day="一")
         task._shop_try_key = (7, "一")
         task._shop_day = (7, "一")
-        task._shop_aligned = True
         card = {"name": "白神的训练手", "price": None, "quality": "金",
                 "hue": 30, "sat": 150, "x": 356, "y": 347,
                 "sold_out": False, "complete": False, "stock": 1}
@@ -11275,10 +11282,9 @@ class PurchaseRules(unittest.TestCase):
         logs = "".join(task.logs)
         self.assertIn("卡片未完整「白神的训练手」→ 点详情二次确认", logs)
         self.assertIn("买「白神的训练手册」0", logs)
-        # 详情确认达标 → 待买清单照常更新；买掉的白神的训练手册随即从清单扣掉
-        self.assertIsNotNone(task._shop_stock)
-        self.assertNotIn("白神的训练手册",
-                         {i["name"] for i in task._shop_stock["items"]})
+        # 2027-01-01 新口径：购买中只扣货架记忆，跨天库存表离店时才写
+        self.assertNotIn("白神的训练手册", task._shop_visit)
+        self.assertIsNone(getattr(task, "_shop_stock", None))
 
     def test_shop_banner_over_frame_waits_instead_of_swiping(self):
         """2026-12-26 实拍：效果提升横幅盖住防守秘籍++，只剩 5 张卡被当完整 →
@@ -11329,7 +11335,6 @@ class PurchaseRules(unittest.TestCase):
         task, texts = self._shop([], money=500, week=6, day="一")
         task._shop_try_key = (6, "一")
         task._shop_day = (6, "一")
-        task._shop_aligned = True
         card = {"name": "弹跳秘籍++", "price": None, "quality": "金",
                 "hue": 30, "sat": 150, "x": 356, "y": 347,
                 "sold_out": False, "complete": False, "stock": 1}
@@ -11352,7 +11357,6 @@ class PurchaseRules(unittest.TestCase):
         task, texts = self._shop([], money=500, week=6, day="一")
         task._shop_try_key = (6, "一")
         task._shop_day = (6, "一")
-        task._shop_aligned = True
         card = {"name": "弹跳秘籍++", "price": None, "quality": "金",
                 "hue": 30, "sat": 150, "x": 356, "y": 347,
                 "sold_out": False, "complete": False, "stock": 1}
@@ -11397,7 +11401,6 @@ class PurchaseRules(unittest.TestCase):
             task, texts = self._shop([("精力饮料", 30)], money=500)
             task._shop_try_key = "T"
             task._shop_day = "T"
-            task._shop_aligned = True
             task.config["商店购买策略"] = "不买"
             task.finish_shop = lambda texts=None: True
             old = {"items": [{"name": "旧商品", "price": 10, "y": 0}]}
@@ -11416,7 +11419,6 @@ class PurchaseRules(unittest.TestCase):
         task, texts = self._shop([], money=500, week=6, day="一")
         task._shop_try_key = (6, "一")
         task._shop_day = (6, "一")
-        task._shop_aligned = True
         card = {"name": "弹跳秘籍++", "price": None, "quality": "金",
                 "hue": 30, "sat": 150, "x": 356, "y": 347,
                 "sold_out": False, "complete": False, "stock": 1}
@@ -11454,7 +11456,6 @@ class PurchaseRules(unittest.TestCase):
         task, texts = self._shop([], money=500, week=7, day="一")
         task._shop_try_key = (7, "一")
         task._shop_day = (7, "一")
-        task._shop_aligned = True
         base = {"hue": 30, "sat": 150, "sold_out": False,
                 "complete": True, "needs_detail": True,
                 "collision": True, "stock": 1}
@@ -11504,7 +11505,6 @@ class PurchaseRules(unittest.TestCase):
         task, texts = self._shop([], money=500, week=7, day="一")
         task._shop_try_key = (7, "一")
         task._shop_day = (7, "一")
-        task._shop_aligned = True
         card = {"name": "特调专属饮料", "price": 100, "quality": "紫",
                 "hue": 30, "sat": 150, "x": 356, "y": 347,
                 "sold_out": False, "complete": True,
@@ -11539,7 +11539,6 @@ class PurchaseRules(unittest.TestCase):
         """2026-12-25 用户口径：未识别商品不再 0.3s×8 休眠，直接点卡读详情二次确认。"""
         task, texts = self._shop([("意识秘籍+", 100)], money=500, style="商店流")
         task._winter_guard = True
-        task._shop_aligned = True
         task._shop_try_key = (7, "一")
         task._shop_day = (7, "一")
         sleeps = []
@@ -11568,7 +11567,6 @@ class PurchaseRules(unittest.TestCase):
         task, texts = self._shop([("器材手册+", 100)], money=500, style="训练流")
         texts.append(box(497, 121, "本期商店已补给：0/6次", 280, 30))
         task._winter_guard = True
-        task._shop_aligned = True
         task._shop_try_key = (6, "三")
         task._shop_day = (6, "三")
         sold = {"name": "白神特制", "price": 0, "quality": "金",
@@ -11591,7 +11589,6 @@ class PurchaseRules(unittest.TestCase):
         task, texts = self._shop([("意识秘籍+", 100)], money=500, style="商店流")
         texts.append(box(497, 121, "本期商店已补给：2/6次", 280, 30))
         task._winter_guard = True
-        task._shop_aligned = True
         task._shop_try_key = (7, "一")
         task._shop_day = (7, "一")
         frag = {"name": "秘籍", "price": 100, "quality": "紫",
@@ -11612,7 +11609,6 @@ class PurchaseRules(unittest.TestCase):
     def test_shop_detail_confirm_clears_stale_frozen_skip(self):
         """2026-12-26 实拍：白神的训练手册昨天被记冻结，今天详情确认可点后要移出名单并买到。"""
         task, texts = self._shop([("白神的训练手册", 0)], money=120, style="商店流")
-        task._shop_aligned = True
         task._shop_try_key = (1, "三")
         task._shop_day = (1, "三")
         task._shop_frozen_names = {"白神的训练手册"}
@@ -11641,102 +11637,116 @@ class PurchaseRules(unittest.TestCase):
         self.assertTrue(task.handle_shop(texts))
         self.assertEqual(swipes, [False])
         self.assertNotIn("买「", "".join(task.logs))
-        # 第二拍已对齐：不再下滑，正常识别/购买
+        # 第二拍已对齐：不再下滑；进入进店两页扫描（上滑去第二页）
         self.assertTrue(task.handle_shop(texts))
-        self.assertEqual(swipes, [False])
-        self.assertIn("买「精力饮料」", "".join(task.logs))
+        self.assertEqual(swipes, [False, True])
+        self.assertNotIn("买「", "".join(task.logs))
 
-    def test_shop_swipes_next_page_only_once(self):
-        """2026-12-25：上滑看下一页只允许一次；2027-01-01：离店前再对齐一次库存才关店。"""
+    def test_shop_checks_other_page_once_before_closing(self):
+        """2027-01-01 用户口径：当前页没可买切另一页；两页都没可买直接关店写库存，不来回滑。"""
         task, texts = self._shop([("神之庇佑", 100)], money=500)
         texts.append(box(497, 121, "本期商店已补给：0/6次", 280, 30))
         task._shop_try_key = (7, "一")
         task._shop_day = (7, "一")
-        task._shop_aligned = True
         swipes, closed = [], []
-        task._shop_swipe = lambda up=True: swipes.append(up)
+
+        def swipe(up=True):
+            swipes.append(up)
+            task._shop_page = 2 if up else 1
+
+        task._shop_swipe = swipe
         task.finish_shop = lambda texts=None: closed.append(True)
+        # 第 1 页无货 → 切第 2 页
         self.assertTrue(task.handle_shop(texts))
         self.assertEqual(swipes, [True])
         self.assertEqual(closed, [])
-        # 已翻过 → 离店前对齐库存（回第一页）
+        # 第 2 页也无货 → 两页都空，直接关店，不再滑回第 1 页
         self.assertTrue(task.handle_shop(texts))
-        self.assertEqual(swipes, [True, False])
-        self.assertEqual(closed, [])
-        # 对齐后仍无可买 → 关店
-        self.assertTrue(task.handle_shop(texts))
-        self.assertTrue(closed)
+        self.assertEqual(swipes, [True])
+        self.assertEqual(closed, [True])
 
-    def test_shop_purchase_resets_page_flip_for_fresh_shelf(self):
-        """买完刷新回第一页后，允许再翻一次看刷新后的第二页；离店前再对齐一次库存。"""
+    def test_shop_purchase_resets_browse_empty(self):
+        """2027-01-01：买完当前页优先，空了可再切另一页；两页都空就关店。"""
         task, texts = self._shop([("精力饮料", 30)], money=500)
         texts.append(box(497, 121, "本期商店已补给：0/6次", 280, 30))
         task._shop_try_key = (7, "一")
         task._shop_day = (7, "一")
-        task._shop_aligned = True
         swipes, closed = [], []
-        task._shop_swipe = lambda up=True: swipes.append(up)
+
+        def swipe(up=True):
+            swipes.append(up)
+            task._shop_page = 2 if up else 1
+
+        task._shop_swipe = swipe
         task.finish_shop = lambda texts=None: closed.append(True)
         self.assertTrue(task.handle_shop(texts))
         self.assertIn("买「精力饮料」", "".join(task.logs))
-        # 刷新后当前页没有可买的（画面回到第一页）→ 应能再上滑看第二页
-        _, page1 = self._shop([("神之庇佑", 100)], money=500)
-        page1.append(box(497, 121, "本期商店已补给：1/6次", 280, 30))
-        self.assertTrue(task.handle_shop(page1))
+        # 买完当前页空了 → 允许切另一页（涵盖 0 元商品刷在后面）
+        _, page_empty = self._shop([("神之庇佑", 100)], money=500)
+        page_empty.append(box(497, 121, "本期商店已补给：1/6次", 280, 30))
+        self.assertTrue(task.handle_shop(page_empty))
         self.assertEqual(swipes, [True])
         self.assertEqual(closed, [])
-        # 已翻过页 → 离店前对齐库存（回第一页）
-        self.assertTrue(task.handle_shop(page1))
-        self.assertEqual(swipes, [True, False])
-        self.assertEqual(closed, [])
-        # 对齐后仍无可买 → 关店
-        self.assertTrue(task.handle_shop(page1))
+        # 另一页也没有 → 两页都空 → 关店（不再额外回第一页扫）
+        self.assertTrue(task.handle_shop(page_empty))
+        self.assertEqual(swipes, [True])
         self.assertTrue(closed)
 
-    def test_shop_buy_syncs_stock_and_defers_stock_align(self):
-        """2027-01-01 用户口径：成交后扣库存表（买光移除/库存>1 减 1）；
-        买完不立刻回第一页，重置标记等离店前再对齐一次库存。"""
+    def test_shop_buy_deducts_visit_and_saves_stock_on_exit(self):
+        """2027-01-01 用户口径：成交扣货架记忆（购买中不动跨天库存表），离店时整份写入。"""
         task, texts = self._shop([("投射秘籍", 60)], money=500, style="商店流")
         texts.append(box(497, 121, "本期商店已补给：4/6次", 280, 30))
         task._shop_try_key = (4, "二")
         task._shop_day = (4, "二")
-        task._shop_aligned = True
-        task._winter_shop_flipped = True
+        task._shop_page = 1
         item = {"name": "投射秘籍", "price": 60, "quality": "紫",
                 "sold_out": False, "complete": True, "x": 500, "y": 300,
                 "stock": 1}
+        other = {"name": "神之庇佑", "price": 100, "quality": "蓝",
+                 "sold_out": False, "complete": True, "x": 700, "y": 300,
+                 "stock": 2}
         task._shop_parse = {
-            "complete": True, "legacy": False, "cards": [item],
-            "items": [item], "banners": [], "unassigned": [], "suspicious": []}
-        task.shop_items = lambda texts=None: task._shop_parse["items"]
+            "complete": True, "legacy": False, "cards": [item, other],
+            "items": [item, other], "banners": [], "unassigned": [],
+            "suspicious": []}
+        cur = [[item]]
+        task.shop_items = lambda texts=None: cur[0]
         task.shop_select = lambda it: (
             "投射秘籍", [box(950, 280, "投射秘籍", 200, 50)])
-        task._winter_shelf_acc = {
-            "投射秘籍": {"name": "投射秘籍", "price": 60, "quality": "紫", "stock": 1},
-            "精力饮料": {"name": "精力饮料", "price": 30, "quality": "蓝", "stock": 2}}
+        task.close_shop = lambda texts=None: None
+        task._shop_stock = {"items": [{"name": "旧货", "price": 1}]}
         self.assertTrue(task.handle_shop(texts))
         self.assertIn("买「投射秘籍」60", "".join(task.logs))
-        self.assertTrue(task._shop_aligned)          # 买完不立刻回第一页
-        self.assertFalse(task._winter_shop_flipped)
-        self.assertFalse(task._shop_stock_aligned)   # 离店前还要再对齐一次
-        self.assertNotIn("投射秘籍", task._winter_shelf_acc)
-        self.assertEqual(task._winter_shelf_acc["精力饮料"]["stock"], 2)
+        # 成交后从记忆扣掉，跨天库存表还没动
+        self.assertNotIn("投射秘籍", task._shop_visit)
+        self.assertEqual(task._shop_stock["items"][0]["name"], "旧货")
+        # 下一拍当前页只剩买不了的（非商店流第4周不买属性）→ 切第 2 页
+        swipes = []
+        task._shop_swipe = lambda up=True: (
+            swipes.append(up), setattr(task, "_shop_page", 2 if up else 1))
+        cur[0] = [other]
+        self.assertTrue(task.handle_shop(texts))
+        self.assertEqual(swipes, [True])
+        # 第 2 页也没有可买的 → 离店写库存表
+        self.assertTrue(task.handle_shop(texts))
+        self.assertEqual({i["name"] for i in task._shop_stock["items"]},
+                         {"神之庇佑"})
+        self.assertEqual(task._shop_stock["items"][0]["stock"], 2)
 
     def test_shop_stock_bought_decrements_remaining(self):
         """库存>1 扣 1 保留；买光（<=1/未知）从库存表与冬季累计移除。"""
         task, _ = self._shop([], money=500)
-        task._shop_stock = {"items": [
-            {"name": "精力饮料", "stock": 2},
-            {"name": "投射秘籍", "stock": 1}]}
+        task._shop_visit = {
+            "精力饮料": {"name": "精力饮料", "stock": 2},
+            "投射秘籍": {"name": "投射秘籍", "stock": 1}}
         task._winter_shelf_acc = {
             "精力饮料": {"name": "精力饮料", "stock": 2},
             "投射秘籍": {"name": "投射秘籍", "stock": 1}}
         task.shop_stock_bought("精力饮料")
-        self.assertEqual(task._shop_stock["items"][0]["stock"], 1)
+        self.assertEqual(task._shop_visit["精力饮料"]["stock"], 1)
         self.assertEqual(task._winter_shelf_acc["精力饮料"]["stock"], 1)
         task.shop_stock_bought("投射秘籍")
-        self.assertEqual([i["name"] for i in task._shop_stock["items"]],
-                         ["精力饮料"])
+        self.assertEqual(list(task._shop_visit), ["精力饮料"])
         self.assertNotIn("投射秘籍", task._winter_shelf_acc)
 
     def test_shop_frozen_skip_ignored_when_temp_warm(self):
@@ -11745,7 +11755,6 @@ class PurchaseRules(unittest.TestCase):
         texts.append(box(497, 121, "本期商店已补给：0/6次", 280, 30))
         task._shop_try_key = (7, "一")
         task._shop_day = (7, "一")
-        task._shop_aligned = True
         task._shop_frozen_names = {"精力饮料"}
         swipes = []
         task._shop_swipe = lambda up=True: swipes.append(up)
@@ -11762,19 +11771,172 @@ class PurchaseRules(unittest.TestCase):
         self.assertNotIn("精力饮料", task._shop_frozen_names)
 
     def test_handle_shop_saves_shelf_stock(self):
-        """2026-12-20：进店读到有效商品列表就记成待买清单（跨天/跨局前保留）；
-        2027-01-01：买掉的那件从待买清单扣掉（买光移除）。"""
-        task, texts = self._shop([("投射教科书", 100), ("精力饮料", 30)],
+        """2027-01-01 用户口径：购买中只更新货架记忆 `_shop_visit`，离店时才整份写库存表。"""
+        task, texts = self._shop([("神之庇佑", 120), ("精力饮料", 30)],
                                  money=500, style="训练流")
+        texts.append(box(497, 121, "本期商店已补给：0/6次", 280, 30))
+        task.close_shop = lambda texts=None: None
+        self.assertTrue(task.handle_shop(texts))                # 买下精力饮料
+        self.assertIsNone(getattr(task, "_shop_stock", None))
+        self.assertNotIn("精力饮料", task._shop_visit)
+        self.assertIn("神之庇佑", task._shop_visit)
+        # 下一拍精力饮料已买走，只剩不买的神之庇佑 → 当前页无可买切另一页，另一页也无 → 离店写表
+        left = [dict(v) for v in task._shop_visit.values()]
+        task.shop_items = lambda texts=None: left
+        swipes = []
+
+        def fake_swipe(up=True):
+            swipes.append(up)
+            task._shop_page = 2 if up else 1
+
+        task._shop_swipe = fake_swipe
         self.assertTrue(task.handle_shop(texts))
+        self.assertEqual(swipes, [True])
+        self.assertIsNone(getattr(task, "_shop_stock", None))  # 仍在店里，没写表
+        self.assertTrue(task.handle_shop(texts))               # 第 2 页也无 → 离店
         names = {i["name"] for i in task._shop_stock["items"]}
-        self.assertIn("投射教科书", names)
-        self.assertNotIn("精力饮料", names)          # 已买掉 → 扣库存表
-        # 空列表不覆盖（页面未渲染完的一帧不能清掉清单）
-        task.shop_stock_save([])
-        self.assertEqual(
-            {i["name"] for i in task._shop_stock["items"]},
-            {"投射教科书"})
+        self.assertEqual(names, {"神之庇佑"})
+
+    def _shop_flow_task(self, page1, page2, money=500, week=3, day="三",
+                        style="训练流"):
+        """模拟两页真实货架：点购买条会把当前页商品下架，滑动会切换当前页。"""
+        task, texts = self._shop(page1, money=money, week=week, day=day,
+                                 style=style)
+        texts.append(box(497, 121, "本期商店已补给：0/6次", 280, 30))
+        pages = {
+            1: [self._flow_card(n, p, i) for i, (n, p) in enumerate(page1)],
+            2: [self._flow_card(n, p, i) for i, (n, p) in enumerate(page2)],
+        }
+        swipes, closed = [], []
+        selected = []
+
+        def current_items(texts=None):
+            items = [dict(c) for c in pages.get(task._shop_page, [])]
+            task._shop_parse = {
+                "complete": True, "legacy": False, "banner_over": False,
+                "cards": [dict(c) for c in items],
+                "items": items, "banners": [], "unassigned": [],
+                "suspicious": [], "duplicate": False}
+            return items
+
+        def select(item):
+            selected.append((task._shop_page, item["name"]))
+            found = any(c["name"] == item["name"]
+                        for c in pages.get(task._shop_page, []))
+            if not found:
+                return None, []
+            return item["name"], [box(950, 280, item["name"], 200, 50)]
+
+        def click(x, y, **kw):
+            # 购买条点击 = 成交（把已选中的当前页商品扣库存 1）
+            if abs(x - int(task.width * 0.79)) < 5:
+                for c in list(pages.get(task._shop_page, [])):
+                    if c["name"] == selected[-1][1]:
+                        left = (c.get("stock") or 1) - 1
+                        if left > 0:
+                            c["stock"] = left
+                        else:
+                            pages[task._shop_page].remove(c)
+                        break
+
+        def swipe(up=True):
+            swipes.append(up)
+            task._shop_page = 2 if up else 1
+            task._shop_pages_swiped = True
+
+        def close(texts=None):
+            closed.append(True)
+
+        task._shop_day = None        # 走真实进店初始化
+        task.shop_items = current_items
+        task.shop_select = select
+        task.click = click
+        task.find_text = lambda *a, **k: None
+        task._shop_swipe = swipe
+        task.close_shop = close
+        return task, texts, pages, swipes, closed
+
+    @staticmethod
+    def _flow_card(name, price, i):
+        return {"name": name, "price": price, "quality": "金",
+                "x": 400 + (i % 3) * 200, "y": 300 + (i // 3) * 220,
+                "sold_out": False, "complete": True, "stock": 1}
+
+    def test_shop_visit_scans_two_pages_then_navigates_to_pick_page(self):
+        """2027-01-01 用户口径：进店先扫第1、2页 → 挑中的商品在第1页就切回第1页买。"""
+        task, texts, pages, swipes, closed = self._shop_flow_task(
+            page1=[("精力饮料", 30)],
+            page2=[("神之庇佑", 100)])
+        # 1. 进店下滑对齐第一位商品
+        self.assertTrue(task.handle_shop(texts))
+        self.assertEqual(swipes, [False])
+        # 2. 第 1 页识别完 → 上滑扫第 2 页（不买东西）
+        self.assertTrue(task.handle_shop(texts))
+        self.assertEqual(swipes, [False, True])
+        self.assertEqual(closed, [])
+        # 3. 第 2 页识别完 → 整架挑中第 1 页的精力饮料，当前屏没有 → 切回第 1 页
+        self.assertTrue(task.handle_shop(texts))
+        self.assertEqual(swipes, [False, True, False])
+        self.assertEqual(task._shop_page, 1)
+        # 4. 回到第 1 页见到目标商品 → 买下精力饮料，整架导航完成
+        self.assertTrue(task.handle_shop(texts))
+        self.assertTrue(task._shop_nav_done)
+        self.assertIn("买「精力饮料」30", "".join(task.logs))
+        self.assertEqual(pages[1], [])
+        self.assertEqual(closed, [])          # 买完不立刻关店
+
+    def test_shop_visit_current_page_first_then_other_then_exit_writes_stock(self):
+        """买完看当前页 → 当前页空切另一页 → 另一页也没有（两页都空）→ 离店写库存。"""
+        task, texts, pages, swipes, closed = self._shop_flow_task(
+            page1=[("神之庇佑", 100)],
+            page2=[("精力饮料", 30), ("神之庇佑", 100)])
+        for _ in range(3):
+            self.assertTrue(task.handle_shop(texts))
+        # 扫完两页后当前停在第 2 页，精力饮料就在当前页 → 原地买，不再切页
+        self.assertEqual(swipes, [False, True])
+        self.assertIn("买「精力饮料」30", "".join(task.logs))
+        # 当前页（第 2 页）只剩神之庇佑 → 切去另一页（第 1 页）
+        self.assertTrue(task.handle_shop(texts))
+        self.assertEqual(swipes, [False, True, False])
+        self.assertEqual(task._shop_page, 1)
+        # 第 1 页也只有神之庇佑（另一页也确认没货）→ 离店写库存，不再回滑
+        self.assertTrue(task.handle_shop(texts))
+        self.assertEqual(closed, [True])
+        self.assertEqual(swipes, [False, True, False])
+        names = [i["name"] for i in task._shop_stock["items"]]
+        self.assertEqual(names, ["神之庇佑"])
+        self.assertNotIn("精力饮料", names)
+
+    def test_shop_partial_overlap_both_empty_closes_without_extra_swipes(self):
+        """一页不满/重叠画面（第二屏只露出第一屏末尾几件）且都没货：直接关店，不来回滑。"""
+        task, texts, pages, swipes, closed = self._shop_flow_task(
+            page1=[("神之庇佑", 100), ("神之庇佑", 100), ("神之庇佑", 100),
+                   ("神之庇佑", 100), ("神之庇佑", 100), ("神之庇佑", 100)],
+            page2=[("神之庇佑", 100), ("神之庇佑", 100)])  # 只是末尾重叠
+        # 进店第 1 页无货 → 照样上滑扫第 2 页；第 2 页也没货 → 关店，不回头空滑
+        self.assertTrue(task.handle_shop(texts))   # 对齐下滑
+        self.assertTrue(task.handle_shop(texts))   # 上滑看第 2 页
+        self.assertTrue(task.handle_shop(texts))   # 第 2 页也没货 → 关店
+        self.assertEqual(swipes, [False, True])
+        self.assertEqual(closed, [True])
+
+    def test_shop_one_page_store_closes_without_looping(self):
+        """一页店（商品不足 6 件，上滑后还是同一批）：能买到本页商品，买完后至多核对一次就关店。"""
+        task, texts, pages, swipes, closed = self._shop_flow_task(
+            page1=[("精力饮料", 30), ("神之庇佑", 100)],
+            page2=[("精力饮料", 30), ("神之庇佑", 100)])
+        self.assertTrue(task.handle_shop(texts))   # 对齐下滑
+        self.assertTrue(task.handle_shop(texts))   # 上滑扫第 2 页
+        self.assertEqual(swipes, [False, True])
+        # 第 2 页有精力饮料 → 直接买下
+        self.assertTrue(task.handle_shop(texts))
+        self.assertIn("买「精力饮料」30", "".join(task.logs))
+        # 同一屏共享货架：两屏的精力饮料都买光
+        pages[1] = [c for c in pages[1] if c["name"] != "精力饮料"]
+        for _ in range(3):
+            task.handle_shop(texts)               # 关店后 flow 主循环不再调 handle_shop
+        self.assertEqual(closed[:1], [True])       # 确实离店
+        self.assertLessEqual(len(swipes), 4)       # 至多来回核对一次，不无限往返
 
     def test_shop_select_rejects_stale_detail_title(self):
         """购买前标题校验：右侧还是上一件时返回 None。"""

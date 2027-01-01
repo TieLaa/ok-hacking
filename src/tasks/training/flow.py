@@ -630,7 +630,6 @@ class TrainingFlowMixin:
         self._abort_reason = None
         self._force_rest = False
         self._shop_day = None
-        self._shop_aligned = False
         self._shop_try_key = None
         self._shop_try_count = 0
         self._shop_seen = False
@@ -642,7 +641,6 @@ class TrainingFlowMixin:
         self._shop_frozen_names = set()     # 新版冻卡：跳过名单（不释放，升温到寒冷时忽略）
         self._shop_title_miss = {}          # 买前标题对不上重试计数（按商品名）
         self._shop_temp = None              # 最近读到的雪原温度 {value,label}
-        self._winter_shop_scan_key = None   # 新版商店翻页扫描：按进店 key 只扫一次
         self._gacha_refresh_pending = False  # 扭蛋转运刷新：上一局刷过后是否还没重判
         # 每局第一次扭蛋页存证（2026-12-31 用户口径：已收录的卡也要留原图，
         # 免得主人说「闪一下就跳过了、没存证」时无从查证）。跨局要清。

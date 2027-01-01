@@ -603,8 +603,33 @@ class ShopPlace:
         out.setdefault("y", 0)
         return out
 
+    def shop_visit_merge(self, items, page, replace=True):
+        """本次到店的货架记忆：把当前页商品合并进来（同名更新、记页码）。
+
+        2027-01-01 用户口径：识别 = 刷新货架记忆，购买 = 从当前页挑并扣减，
+        离店时整份写进跨天库存表（`shop_stock_save`）。
+        `replace=True`（整页无未确认卡）时先清掉该页旧条目，防止已下架商品残留；
+        页里有放弃确认的卡时只增改不删，避免漏记其它好卡。
+        """
+        visit = getattr(self, "_shop_visit", None)
+        if not isinstance(visit, dict):
+            visit = self._shop_visit = {}
+        if replace:
+            visit = {n: e for n, e in visit.items() if e.get("page") != page}
+            self._shop_visit = visit
+        for it in items or []:
+            name = it.get("name")
+            if not name:
+                continue
+            entry = dict(visit.get(name) or {})
+            entry.update({k: v for k, v in it.items() if v is not None})
+            entry["name"] = name
+            entry["page"] = page
+            visit[name] = entry
+        return visit
+
     def shop_stock_save(self, items):
-        """记住货架：非空列表整批覆盖；只由下次上新/新局重置。"""
+        """写跨天库存表：离店时整份覆盖（本次到店两页合并）；空列表不覆盖。"""
         items = [i for i in (items or []) if not i.get("sold_out")]
         if not items:
             return
@@ -613,25 +638,20 @@ class ShopPlace:
         }
 
     def shop_stock_bought(self, name):
-        """购买成功后对齐记忆库存表：库存减 1，买光（≤1/未知）则移除。
+        """成交后扣本次到店的货架记忆：库存减 1，买光（≤1/未知）则移除。
 
-        2027-01-01 用户口径：买完回到第一页重新识别时要尽量对齐库存表——
-        刚买的商品不能继续以原库存留在待买清单 / 冬季货架累计里。
+        2027-01-01 用户口径：购买 = 扣减库存表的内容；跨天库存表在离店时
+        用这份记忆整份写入（`shop_stock_save`）。
         """
         if not name:
             return
-        stock = getattr(self, "_shop_stock", None)
-        if isinstance(stock, dict):
-            kept = []
-            for i in stock.get("items") or []:
-                if i.get("name") != name:
-                    kept.append(i)
-                    continue
-                left = i.get("stock")
-                if isinstance(left, int) and left > 1:
-                    i["stock"] = left - 1
-                    kept.append(i)
-            stock["items"] = kept
+        visit = getattr(self, "_shop_visit", None)
+        if isinstance(visit, dict) and name in visit:
+            left = visit[name].get("stock")
+            if isinstance(left, int) and left > 1:
+                visit[name]["stock"] = left - 1
+            else:
+                visit.pop(name, None)
         acc = getattr(self, "_winter_shelf_acc", None)
         if isinstance(acc, dict):
             c = acc.get(name)
