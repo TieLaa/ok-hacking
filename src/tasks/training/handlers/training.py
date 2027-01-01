@@ -686,13 +686,10 @@ class TrainingHandlers:
             self.log_warning("认不出任何训练科目")
             return False
 
-        # 候选科目 = **彩框 / 金框 / 队友 满足其一**（2026-12-10 用户口径）。
-        # 判定顺序按「越好认的越靠前」：彩框 > 金框 > 小人。Python 的 `or`
-        # 从左到右短路，写在最前面的先求值、先满足；`ring_hit` 也放在
-        # `with_team` 前面，仅框的科目就不依赖更难认的小人识别。
-        # 旧规则（2026-11-20「没有队友不能入选」）的前提是「队友=基数」；
-        # 现在基数来自预览主+副（已含器材/等级），队友只是乘数，所以
-        # 「只有金框/彩框、没有小人」的科目同样可能赢（实拍 71×1.25 > 25×1.4）。
+        # 候选科目 = **有队友小人标识**（2027-01-01 用户口径，老版本/雪原一致）。
+        # 只有金框/彩框、没有小人标识的科目**不进候选**：暴击已含在预览基数里，
+        # 框不再决定候选资格；老版看橙色小人，雪原看彩色小人（read_winter_icons）。
+        # 框照常识别，只进日志「圈亮」和「圈亮无小人」漏检存证。
         winter_page = self.is_winter_subject_page(texts)
         if winter_page and not season.is_winter(self):
             self._abort_reason = (
@@ -704,16 +701,12 @@ class TrainingHandlers:
         ring_hit = [n for n in boxes
                     if self.has_crit_border(texts, subject=n, quiet=True)
                     or self.has_gold_border(texts, subject=n, quiet=True)]
+        current = self.current_subject(texts)
         if winter:
             # 冬季：小人换成彩色头像（绿球场/黄餐车/紫营舍），仍表示队友/候选
             wicons = self.read_winter_icons(texts)
             with_team = [n for n in boxes if n in wicons]
-            current = self.current_subject(texts)
-            candidates = [n for n in boxes if n in ring_hit or n in with_team]
-            if current in boxes and current not in candidates:
-                candidates.append(current)
-            if not candidates:
-                candidates = list(boxes)
+            candidates = list(with_team)
             icon_text = "、".join(f"{n}:{wicons[n]['building']}"
                                   for n in with_team) or "无"
             self.log_info("候选科目（小人 " + icon_text
@@ -721,19 +714,17 @@ class TrainingHandlers:
                           + "｜当前 " + (current or "无") + "）："
                           + "、".join(candidates))
         else:
-            rest = [n for n in boxes if n not in ring_hit]
-            icons = self.find_teammate_icons() if rest else []
-            with_team = [n for n in rest if self.has_teammate_icon(boxes[n], icons)]
-            current = self.current_subject(texts)
-            candidates = [n for n in boxes if n in ring_hit or n in with_team]
+            icons = self.find_teammate_icons()
+            with_team = [n for n in boxes if self.has_teammate_icon(boxes[n], icons)]
+            candidates = list(with_team)
             self.log_info("候选科目（小人 " + ("、".join(with_team) if with_team else "无")
                           + "｜圈亮 " + ("、".join(ring_hit) if ring_hit else "无")
                           + "｜当前 " + (current or "无") + "）：" + "、".join(candidates))
         # 2026-12-02：圈亮却不认小人 = 最可能被跳过的漏检，留一帧给事后核对。
-        # 2026-12-10 起这类科目已进候选（仅框），这帧仍留作「框没认错」的证据。
+        # 2027-01-01 起这类科目不再进候选，这帧留作「框没认错 / 小人漏了」的证据。
         missed = [n for n in ring_hit if n not in with_team]
         if missed:
-            self.dump_candidate_frame(texts, "仅框候选:" + "、".join(missed))
+            self.dump_candidate_frame(texts, "圈亮无小人:" + "、".join(missed))
 
         # 当前已经选中的科目（右边有「决定」的那一行）不要点：点它有直接开练的风险。
         # 它的预览信息直接读当前帧（彩虹边框在开页第一帧就有，器材卡随后出现）。

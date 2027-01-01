@@ -19,7 +19,8 @@ class TrainingScoringMixin:
     #   - people_mult 查表：训练流 / 其它流派两张表（1:1:1 与 60% 同表情率枚举），
     #     n>6 按各自斜率外推；不封顶，希雅等超人数上限直接算；
     #   - 经理帮助 22 点是属性点，直接加、不乘人数，和基数分差同一量纲。
-    # 金框/彩框只决定候选资格，不进评分；旧的 five-weight 只给兜底用。
+    # 金框/彩框不进评分、也不单独构成候选资格（只进日志/漏检存证）；
+    # 旧的 five-weight 只给兜底用。
     @classmethod
     def _weights(cls):
         return params.scoring
@@ -264,8 +265,8 @@ class TrainingScoringMixin:
     def subject_score(cls, r):
         """**兜底**：一个基数都没读到时用的旧五项权重（不参与正常选科）。
 
-        2026-12-10 起主路径改用 `subject_value`（基数保留点数、人数倍率查表、
-        金/彩只作候选资格）；这里保留给 `attributes.subject_priority` 的兜底排序。
+        2026-12-10 起主路径改用 `subject_value`（基数保留点数、人数倍率查表；
+        金/彩不参与评分/候选）；这里保留给 `attributes.subject_priority` 的兜底排序。
         """
         if not r:
             return 0.0

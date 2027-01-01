@@ -600,6 +600,18 @@ class WinterLastWarmPickTest(unittest.TestCase):
         self.assertTrue(any("训练「投射」" in m for m in task.logs), task.logs)
         self.assertFalse(any("升级优先" in m for m in task.logs), task.logs)
 
+    def test_winter_ring_only_subject_is_not_candidate(self):
+        """2027-01-01：雪原同样只认队友小人；只有金框/彩框的科目不进候选。"""
+        task = self._task(1, "四")
+        task.read_winter_icons = lambda texts: {
+            "意识": {"color": "purple", "building": "营舍"}}
+        task.has_gold_border = lambda texts, subject=None, **k: subject == "投射"
+        self.assertTrue(task.handle_subject_select(task._texts))
+        self.assertTrue(any(
+            "候选科目（小人 意识:营舍｜圈亮 投射｜当前 投射）：意识" in m
+            for m in task.logs), task.logs)
+        self.assertFalse(any("训练「投射」" in m for m in task.logs), task.logs)
+
 
 class WinterSubjectParserTest(unittest.TestCase):
     def _task(self):
