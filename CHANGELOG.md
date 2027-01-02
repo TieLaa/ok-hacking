@@ -7,6 +7,12 @@ here, it falls back to that version's commit messages.
 Format: `## <version>` starts a version, `- ` starts one change. The About page
 lists the entries of **every** version between the installed one and the target.
 
+## v0.4.6
+
+- 降旗千红纱's talent "玩游戏" now plays automatically and closes the popup when out of tickets, instead of stalling.
+- Fixed "没有可喝的饮料" being shown when focus potions are available: focus is now read from the top-right potion pill, and the item detail layer is no longer mistaken for a failed drink.
+- Fixed shop supply boxes (e.g. 豪华补给箱) being reported as unknown after a banner covers them (the "补给" in real names is no longer stripped).
+
 ## v0.4.5
 
 - Shop catalog adds "Real5现实引擎" (style-exclusive priority for all styles, same tier as 鹿神护符, does not break the 120 reserve).
