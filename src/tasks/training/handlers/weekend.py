@@ -40,6 +40,23 @@ def gacha_reason_text(cards, best):
     return text if len(text) <= 90 else text[:89] + "…"
 
 
+def _clean_shop_supply_label(text):
+    """清洗商品名里粘连的「补给」角标后缀，但绝不能删掉商品名自带的「补给」二字。
+
+    2027-01-02 用户日志实证：详情标题「豪华补给箱」被旧的 replace("补给","") 删成
+    「豪华箱」→ 图鉴查无此名 → 卡面残名「给箱」被误判真未知暂停 600+ 秒。
+    规则：图鉴精确全名原样保留；只去掉末尾粘连的独立「补给」后缀（如 防守秘籍补给）。
+    """
+    raw = (text or "").strip()
+    if not raw:
+        return ""
+    if codex.lookup(raw):
+        return raw
+    if raw.endswith("补给") and len(raw) > 2:
+        return raw[:-2]
+    return raw
+
+
 class WeekendHandlers:
 
     # 训练流周末首页「出行」头几拍先等：加训页的横幅/上一格「训练」按钮
@@ -746,7 +763,7 @@ class WeekendHandlers:
         if isinstance(getattr(self, "_shop_title_miss", None), dict):
             self._shop_title_miss.pop(pick["name"], None)
         # 卡名是滚动截断/半边字片段时，以右侧详情标题的完整图鉴名为准。
-        title_name = (title or "").replace("补给", "").strip()
+        title_name = _clean_shop_supply_label((title or ""))
         matched = codex.lookup(title_name) if title_name else None
         self._unfreeze_shop_names(pick["name"], title_name)
         if matched and matched.get("name"):
@@ -890,7 +907,7 @@ class WeekendHandlers:
                               sorted(title_row, key=lambda t: (round(t.y / 20), t.x))
                               if (t.name or "").strip() and t.name.strip().upper() != "X")
         if parts_title:
-            s_clean = parts_title.replace("补给", "").strip()
+            s_clean = _clean_shop_supply_label(parts_title)
             if s_clean:
                 # 优先返回图鉴规范名（精确命中时）；匹配校验仍走下面的原逻辑
                 hit = codex.lookup(s_clean)
@@ -903,7 +920,7 @@ class WeekendHandlers:
                     return hit.get("name") or s_clean, texts
         for t in title_row:
             s = (t.name or "").strip()
-            s_clean = s.replace("补给", "").strip()
+            s_clean = _clean_shop_supply_label(s)
             if s_clean and (not name or s_clean == name or name in s_clean
                             or s_clean in name):
                 title = s
@@ -924,7 +941,7 @@ class WeekendHandlers:
                           if c.get("name")]
             for t in title_row:
                 s = (t.name or "").strip()
-                s_clean = s.replace("补给", "").strip()
+                s_clean = _clean_shop_supply_label(s)
                 if s_clean and any(
                         s_clean == cand or labels.name_matches_loose(cand, s_clean)
                         for cand in cand_names):
@@ -935,7 +952,7 @@ class WeekendHandlers:
             # 差 3 字、不足 6 字窗口 → 标题是图鉴已知名且卡名字符按序包含则采信。
             for t in title_row:
                 s = (t.name or "").strip()
-                s_clean = s.replace("补给", "").strip()
+                s_clean = _clean_shop_supply_label(s)
                 if (s_clean and codex.known(s_clean)
                         and labels.name_matches_fragment(name, s_clean)):
                     title = s
@@ -946,7 +963,7 @@ class WeekendHandlers:
 
     @staticmethod
     def _shop_canonical_name(title):
-        name = (title or "").replace("补给", "").strip()
+        name = _clean_shop_supply_label((title or ""))
         matched = codex.lookup(name) if name else None
         if matched and matched.get("name"):
             return matched["name"].strip()
@@ -971,7 +988,7 @@ class WeekendHandlers:
         if not isinstance(frozen, set):
             return
         for name in names:
-            clean = (name or "").replace("补给", "").strip()
+            clean = _clean_shop_supply_label((name or ""))
             if clean:
                 frozen.discard(clean)
 
