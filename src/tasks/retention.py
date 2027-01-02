@@ -164,11 +164,6 @@ LOG_NAMES = {
         "build": "dev", "default": True, "install_default": False,
         "config": None, "cleanup": "manual",
     },
-    "captures": {
-        "writer": "tools/codex_catalog_build / tools/mcp/codex_harvest",
-        "build": "dev", "default": True, "install_default": False,
-        "config": None, "cleanup": "manual",
-    },
     "history": {
         "writer": "tools/probe_history",
         "build": "dev", "default": True, "install_default": False,

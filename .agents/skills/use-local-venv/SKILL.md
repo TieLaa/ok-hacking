@@ -15,7 +15,27 @@ Use the project `.venv` for Python commands so agent work uses the same dependen
 - Prefer invoking the interpreter directly rather than relying on activation.
 - Use the global `python` command only when no local `.venv` interpreter exists.
 
-## PowerShell
+## Git Bash / POSIX Shells（本仓库默认 shell，2027-01-02 起）
+
+```bash
+if [ -x "./.venv/bin/python" ]; then
+  PYTHON="./.venv/bin/python"
+elif [ -x "./.venv/Scripts/python.exe" ]; then
+  PYTHON="./.venv/Scripts/python.exe"
+else
+  PYTHON="python"
+fi
+
+PYTHONUTF8=1 $PYTHON -m pytest
+```
+
+For one-off commands in this repository on Windows Git Bash:
+
+```bash
+PYTHONUTF8=1 .venv/Scripts/python.exe -m unittest discover tests
+```
+
+## Windows PowerShell 5.1（仅在显式调用 powershell.exe 时）
 
 Resolve the interpreter once, then call it with `&`:
 
@@ -30,24 +50,4 @@ $Python = if (Test-Path ".\.venv\Scripts\python.exe") {
 
 & $Python -m pytest
 & $Python .agent/skills/github_issue_solver/scripts/github_api.py get 123
-```
-
-For one-off commands in this repository on Windows, this is usually enough:
-
-```powershell
-.\.venv\Scripts\python.exe -m unittest discover tests
-```
-
-## POSIX Shells
-
-```bash
-if [ -x "./.venv/bin/python" ]; then
-  PYTHON="./.venv/bin/python"
-elif [ -x "./.venv/Scripts/python.exe" ]; then
-  PYTHON="./.venv/Scripts/python.exe"
-else
-  PYTHON="python"
-fi
-
-$PYTHON -m pytest
 ```

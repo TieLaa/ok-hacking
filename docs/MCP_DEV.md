@@ -5,9 +5,9 @@
 
 ## 一条命令起服务
 
-```powershell
+```bash
 # 必须是管理员终端：游戏进程是管理员权限，非管理员发不进消息
-.venv\Scripts\python.exe -m ok mcp --config src.config:config
+PYTHONUTF8=1 .venv/Scripts/python.exe -m ok mcp --config src.config:config
 ```
 
 - 默认 `http://127.0.0.1:8765/mcp`，端口被占自动 +1。
@@ -16,7 +16,7 @@
 - 服务是 headless 的：没有 Qt 界面，常驻 TriggerTask 默认 `enabled=false` 不会自己跑。
 
 GUI 里也能开：设置 → 基本选项 → Enable MCP Server（默认关），或
-`python main_debug.py --mcp`。**GUI 启动会顶掉同项目的 console 实例并关掉它的 MCP**，
+`PYTHONUTF8=1 .venv/Scripts/python.exe main_debug.py --mcp`。**GUI 启动会顶掉同项目的 console 实例并关掉它的 MCP**，
 所以二者不要同时开。
 
 ## 新流程
@@ -144,23 +144,19 @@ artifact_directory`；`run_registered()` 额外支持本次运行的 config 覆�
 | 手段 | 什么时候能用 | 说明 |
 |---|---|---|
 | `client.py --exit` | runtime 空闲时 | 需要非空 `reason`；旧客户端没传，请求被拒后仍打印「已请求退出」（2026-12-08 修） |
-| 管理员 shell 里 `restart_mcp_runtime.ps1` | 你的 shell 是管理员 | 最干净 |
+| 管理员 shell 里 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/restart_mcp_runtime.ps1` | 你的 shell 是管理员 | 最干净 |
 
 **先确认游戏是不是管理员进程**（今天就不一定是）：
 
-```powershell
-try { (Get-Process -Id <游戏pid>).MainModule.FileName } catch { '非管理员读不到' }
+```bash
+powershell.exe -NoProfile -Command "try { (Get-Process -Id <游戏pid>).MainModule.FileName } catch { '非管理员读不到' }"
 ```
 
 读得到 → 游戏不是管理员 → **非管理员 runtime 也能点进去**（UIPI 只拦「低权限进程→高权限窗口」），
 直接在自己 shell 起即可，不需要 UAC：
 
-```powershell
-Start-Process -FilePath .venv\Scripts\python.exe `
-  -ArgumentList '-m','ok','mcp','--config','src.config:config' `
-  -WorkingDirectory 'D:\workspace\ok-hacking' -WindowStyle Hidden `
-  -RedirectStandardOutput logs\mcp\runtime_stdout.log `
-  -RedirectStandardError  logs\mcp\runtime_stderr.log
+```bash
+powershell.exe -NoProfile -Command "Start-Process -FilePath '.venv\Scripts\python.exe' -ArgumentList '-m','ok','mcp','--config','src.config:config' -WorkingDirectory 'D:\workspace\ok-hacking' -WindowStyle Hidden -RedirectStandardOutput logs\mcp\runtime_stdout.log -RedirectStandardError logs\mcp\runtime_stderr.log"
 ```
 
 ⚠️ 派生子进程那条路走不通：从 runtime 里 `subprocess.Popen(powershell, DETACHED_PROCESS)`
@@ -168,13 +164,13 @@ Start-Process -FilePath .venv\Scripts\python.exe `
 
 ## 常用命令
 
-```powershell
+```bash
 # 识别层回归（不需要游戏/MCP）
-$env:PYTHONIOENCODING='utf-8'; .venv\Scripts\python.exe tools\check_handlers.py --cache
+PYTHONUTF8=1 PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe tools/check_handlers.py --cache
 
 # 起 MCP 开发服务器
-.venv\Scripts\python.exe -m ok mcp --config src.config:config
+PYTHONUTF8=1 .venv/Scripts/python.exe -m ok mcp --config src.config:config
 
 # 正常 GUI
-.venv\Scripts\python.exe main_debug.py
+PYTHONUTF8=1 .venv/Scripts/python.exe main_debug.py
 ```

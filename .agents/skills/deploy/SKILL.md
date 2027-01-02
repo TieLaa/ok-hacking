@@ -29,23 +29,23 @@ Use `scripts/next_tag.py` to calculate tags; it ignores tags outside these forma
    Run appropriate focused tests or the repository's documented verification. If verification fails, stop before committing or tagging unless the user explicitly accepts the failure.
 3. Read the most recent non-merge commit subject before composing the new message:
 
-   ```powershell
+   ```bash
    git log --no-merges -1 --format=%s
    ```
 
    Write a concise commit message describing the staged changes in the same natural language as that subject. For example, if the latest non-merge subject is Chinese, write the new subject in Chinese; if it is English, write it in English. Preserve a recognizable local style when practical.
 4. Calculate the tag before committing, selecting `release`, `beta`, or `alpha` from the user's command. Include the publishing remote when configured, typically `origin`, so local and published tag names are both considered without overwriting an existing local tag:
 
-   ```powershell
-   .\.venv\Scripts\python.exe .agent\skills\deploy\scripts\next_tag.py release --remote origin
-   .\.venv\Scripts\python.exe .agent\skills\deploy\scripts\next_tag.py beta --remote origin
-   .\.venv\Scripts\python.exe .agent\skills\deploy\scripts\next_tag.py alpha --remote origin
+   ```bash
+   .venv/Scripts/python.exe .agents/skills/deploy/scripts/next_tag.py release --remote origin
+   .venv/Scripts/python.exe .agents/skills/deploy/scripts/next_tag.py beta --remote origin
+   .venv/Scripts/python.exe .agents/skills/deploy/scripts/next_tag.py alpha --remote origin
    ```
 
    If no repository `.venv` exists, run the script with available Python. If remote tag lookup fails, stop before creating a version tag rather than guessing from stale local tags.
 5. Stage only the intended files, inspect `git diff --cached`, then create the commit:
 
-   ```powershell
+   ```bash
    git add -- <intended-files>
    git diff --cached --stat
    git diff --cached
@@ -56,14 +56,14 @@ Use `scripts/next_tag.py` to calculate tags; it ignores tags outside these forma
 6. Create an annotated tag on the newly created commit, matching this repository's existing tags.
    In this repository, complete the CHANGELOG step below **before** running `git tag`:
 
-   ```powershell
+   ```bash
    git tag -a "<calculated-tag>" -m "<calculated-tag>"
    git show --no-patch --decorate HEAD
    ```
 
 7. Push the commit and annotated tag to the publishing remote, typically `origin`, unless the user explicitly requested local-only operation:
 
-   ```powershell
+   ```bash
    git push origin HEAD "<calculated-tag>"
    ```
 
@@ -91,13 +91,13 @@ Use `scripts/next_tag.py` to calculate tags; it ignores tags outside these forma
 
 推完 tag **立即**执行，不要等构建：
 
-```powershell
+```bash
 gh workflow run sync.yml --repo TieLaa/ok-hacking-update -f tag=<tag>
 ```
 
 然后确认两个更新源都有这个 tag：
 
-```powershell
+```bash
 git ls-remote https://github.com/TieLaa/ok-hacking-update.git "refs/tags/<tag>"
 git ls-remote https://cnb.cool/TieLaa/ok-hacking-update.git "refs/tags/<tag>"
 ```
@@ -108,13 +108,13 @@ git ls-remote https://cnb.cool/TieLaa/ok-hacking-update.git "refs/tags/<tag>"
 
 `export-to-cnb.yml` 在 Build 成功后自动把 China 安装包上传成 `TieLaa/ok-hacking-dist` 的 Release 附件（GitHub Release 的 `*-China-setup.exe` → CNB Release）。发布完成前确认它成功：
 
-```powershell
+```bash
 gh run list --repo TieLaa/ok-hacking --workflow "Export release to cnb" --limit 3
 ```
 
 本次 tag 的 run 失败或找不到时手动补跑：
 
-```powershell
+```bash
 gh workflow run export-to-cnb.yml --repo TieLaa/ok-hacking -f tag=<tag>
 ```
 

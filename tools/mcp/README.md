@@ -29,9 +29,9 @@ class Task(BaseTask):
 
 ## 跑法
 
-```powershell
+```bash
 # 管理员终端；游戏窗口必须可见（Unity 遮挡时 WGC 零帧）
-.venv\Scripts\python.exe -m ok mcp --config src.config:config
+PYTHONUTF8=1 .venv/Scripts/python.exe -m ok mcp --config src.config:config
 ```
 
 连接信息读 `logs/mcp/connections/<pid>-<port>.json`（URL + bearer token），

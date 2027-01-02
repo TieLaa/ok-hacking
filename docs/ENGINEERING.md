@@ -83,10 +83,10 @@
 
 ## 5. 回归门禁
 
-```powershell
-.venv\Scripts\python.exe tools\check_handlers.py --cache            # 必须 exit 0（含结构断言 + 文案门禁）
-.venv\Scripts\python.exe tools\check_handlers.py --cache --all-hits # 查抢占（诊断，不强制）
-.venv\Scripts\python.exe -m unittest discover -s tests -p "test_training_rules.py"  # 决策逻辑
+```bash
+PYTHONUTF8=1 .venv/Scripts/python.exe tools/check_handlers.py --cache            # 必须 exit 0（含结构断言 + 文案门禁）
+PYTHONUTF8=1 .venv/Scripts/python.exe tools/check_handlers.py --cache --all-hits # 查抢占（诊断，不强制）
+PYTHONUTF8=1 .venv/Scripts/python.exe -m unittest discover -s tests -p "test_training_rules.py"  # 决策逻辑
 ```
 
 - `docs/shots/expected.json` 是断言表：截图 → 应该命中的 handler。

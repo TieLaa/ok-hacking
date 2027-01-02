@@ -849,6 +849,8 @@ runtime，reload_tasks 只刷新已注册任务模块。
 
 ### 跨边界不猜编码：shell 读写 / `print` 输出 / pipe / 重定向都会按 936 有损解码
 
+> 2027-01-02 更新：本机 OpenCode 的 `shell` 已从 PowerShell 7 切到 Git Bash（bash 5.3.15；PowerShell 7 已卸载，系统自带 5.1 仍在）。下面第 5/7 条是 PowerShell 7 时代的实测记录，保留作历史参照；当前 Git Bash 下 `|`/`>` 是字节透传（实测 `PYTHONUTF8=1 python ... | grep` 正常），但 Python 不加 `PYTHONUTF8=1` 时 stdout 仍默认 GBK 会乱码。读文件优先用 `read` 工具不变。
+
 - 现象：2026-11-01 复述「当前生效的规则」，全局 `~/.config/opencode/AGENTS.md` 里的
   「建新东西前」整节（先查官方文档 / GitHub / 开源生态、至少比较两个方案、五个评估维度）
   在复述里**整节消失**。用户问「似乎舍弃了那条要求先查官方文档的规则」。

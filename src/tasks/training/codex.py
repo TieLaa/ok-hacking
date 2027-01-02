@@ -3,8 +3,8 @@
 数据文件：`strategy/codex_catalog.json`（分类的唯一真相）。
 - 字段由会话识别后写进 catalog，不再在业务代码里另写一份分类表；
 - 运行时未命中的卡/商品走 `note_unknown_codex`（监控「最近事件」+ 截图存证）；
-- 官方新增商品/扭蛋时：先抓 TSV，`tools/codex_catalog_build.py` 做增量合并，
-  新条目进 `unassigned`，再由会话识别补 layer / styles / 等字段。
+- 官方新增商品/扭蛋时：往本表（冬季新条目走 `winter_catalog`）补条目，
+  再由会话识别补 layer / styles / 等字段。
 """
 
 import json

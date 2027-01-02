@@ -6119,7 +6119,7 @@ class PlaceModulesRules(unittest.TestCase):
     def test_shop_parse_detail_effect(self):
         """详情面板效果文本 → 类别（2026-11-12：不依赖图鉴点亮）。
 
-        文案取自 `logs/captures/codex/codex_items.tsv` 的真实效果行。
+        文案取自 2026-11 图鉴实抓的真实效果行（原始 TSV 已清理）。
         """
         task = FakeTask([])
         cases = {

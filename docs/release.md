@@ -17,12 +17,12 @@
 
 **换图流程**（不要在画图软件里手工裁，圆形遮罩和 ico 尺寸会不一致）：
 
-```powershell
+```bash
 # 1) 抓帧：游戏停在有立绘的页面（时装选择 / 卡面 / 图鉴），存成 jpg
-.venv\Scripts\python.exe tools\wgc_capture.py "$env:TEMP\opencode\icon_shots\icon_src_06.jpg"
+PYTHONUTF8=1 .venv/Scripts/python.exe tools/wgc_capture.py "$LOCALAPPDATA/Temp/opencode/icon_shots/icon_src_06.jpg"
 
 # 2) 拖框：左边整帧、右边实时预览 256/64/32px 成品
-.venv\Scripts\python.exe tools\pick_icon_box.py
+PYTHONUTF8=1 .venv/Scripts/python.exe tools/pick_icon_box.py
 #    默认读 %TEMP%\opencode\icon_shots\*.jpg|png，也可以把文件夹路径当第一个参数传进去
 #    左键拖动圆心 / 滚轮或 +/- 改大小 / WASD 大调 / 方向键微调 / n·p 换帧 / Enter 保存 / Esc 放弃
 #    无头自检：加 --check，只验证「读帧 → 裁剪 → 遮罩 → 预览」链路，不写文件
@@ -88,12 +88,12 @@
 
 `pyappify` 的 pip 包只是运行时更新器，**打包要用 GitHub Releases 里的那个 Rust 启动器**（最新 v1.2.4）：
 
-```powershell
+```bash
 # 1) 下载 pyappify.exe（https://github.com/ok-oldking/pyappify/releases/latest）
 # 2) 把 pyappify.yml 的 git_url 临时指向本地仓库，先验证链路
 #      git_url: "D:/workspace/ok-hacking"
 # 3) 无头构建指定 tag 的完整离线包
-.\pyappify.exe -c setup -p China --setup-version v0.1.1
+./pyappify.exe -c setup -p China --setup-version v0.1.1
 ```
 
 产物：`pyappify.exe` + `pyappify.yml` + `data/`（Python / venv / 依赖 / 该 tag 的代码）+ `logs/` + `cache/`。
@@ -142,7 +142,7 @@ Defender 提示的地方，CI 无桌面会话，验不了这些。
   `revparse_single("refs/tags/<tag>")`，更新仓库没这个 tag 就报
   `Setup failed: Tag 'vX.Y.Z' not found locally after fetch`（v0.1.18 实测）。
 - 第 1 步手动触发：
-  ```powershell
+  ```bash
   gh workflow run sync.yml --repo TieLaa/ok-hacking-update -f tag=v0.1.18
   gh run watch --repo TieLaa/ok-hacking-update   # 等它 success
   ```
@@ -214,7 +214,7 @@ https://cnb.cool/TieLaa/ok-hacking-dist/-/releases/download/<tag>/ok-hacking-win
 顺序不能反（v0.1.10 第一次就是这么挂的）：**pyappify 打包时要从更新仓库 checkout 同一个
 tag，更新仓库里没有这个 tag，构建就失败**。
 
-```powershell
+```bash
 git tag -a v0.1.11 -m "v0.1.11"
 git push origin v0.1.11     # 触发 Build
 ```
@@ -235,9 +235,9 @@ git push origin v0.1.11     # 触发 Build
 
 ## 依赖变更后重编锁定文件
 
-```powershell
-python -m piptools compile --extra qt --strip-extras --no-header --output-file requirements.txt pyproject.toml
-python -m piptools compile --extra docs --strip-extras --no-header --output-file requirements-docs.txt pyproject.toml
+```bash
+PYTHONUTF8=1 .venv/Scripts/python.exe -m piptools compile --extra qt --strip-extras --no-header --output-file requirements.txt pyproject.toml
+PYTHONUTF8=1 .venv/Scripts/python.exe -m piptools compile --extra docs --strip-extras --no-header --output-file requirements-docs.txt pyproject.toml
 ```
 
 Qt 锁定文件用 `--no-deps` 安装。`pyproject.toml` 直接声明 `pyside6-essentials`，
