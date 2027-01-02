@@ -162,6 +162,7 @@ SHOTS_PAGES = {
     "handle_story_arrow": "story_arrow",
     "handle_boost_training": "boost_training",
     "handle_construction": "construction",
+    "handle_play_game": "game_play",
     "handle_result": "result_page",
     "handle_training_hub": "training_hub",
     "handle_popup": "popup",

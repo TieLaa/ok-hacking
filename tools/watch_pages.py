@@ -83,6 +83,7 @@ PAGE_TO_HANDLER = {
     "boost_training": "handle_boost_training",
     "confirm_team": "handle_confirm_team",
     "construction": "handle_construction",
+    "game_play": "handle_play_game",
     "equipment": "handle_equipment",
     "event_choice": "handle_event_choice",
     "game_title": "handle_game_title",

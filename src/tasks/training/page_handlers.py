@@ -46,6 +46,7 @@ PAGE_HANDLERS = {
     "stock_pick": "handle_stock_pick",
     "fishing_result": "handle_fishing_result",
     "construction": "handle_construction",
+    "game_play": "handle_play_game",
     "event_choice": "handle_event_choice",
     "prepare": "handle_prepare",
     "lobby": "handle_lobby",

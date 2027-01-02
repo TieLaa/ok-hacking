@@ -55,6 +55,9 @@ PRIORITY = {
     "register_limit": 7,
     "game_title": 10,
     "construction": 20,
+    # 天赋事件「玩游戏」（降旗千红纱）弹窗同样盖着训练日主界面（背景有「训练」），
+    # 和工地同级排在 training_hub / event_choice 之前。
+    "game_play": 21,
     "register_player": 25,
     # 雪原「出行建材预选」盖在出行地图上：背景有地点名/零用钱，选中卡后还有黄按钮，
     # 必须排在 result(30)、match_result(65)、weekend_map(66) 之前，避免路由抢走。
@@ -487,6 +490,12 @@ def _is_game_title(task, texts):
 def _is_construction(task, texts):
     return (task.match_text(texts, labels.CONSTRUCTION_TITLE) is not None
             and task.exact_text(texts, (labels.CONSTRUCTION_START,)) is not None)
+
+
+def _is_game_play(task, texts):
+    """天赋事件「玩游戏」（降旗千红纱）：标题 + 说明同时出现（2027-01-02 主人口径）。"""
+    return (task.match_text(texts, labels.GAME_PLAY_TITLE) is not None
+            and task.match_text(texts, labels.GAME_PLAY_HINT) is not None)
 
 
 def _is_register_player(task, texts):
@@ -1113,6 +1122,7 @@ _ANCHORS = {
     "winter_outing_pick": _is_winter_outing_pick,
     "game_title": _is_game_title,
     "construction": _is_construction,
+    "game_play": _is_game_play,
     "register_player": _is_register_player,
     "training_subject": _is_training_subject,
     "event_choice": _is_event_choice,

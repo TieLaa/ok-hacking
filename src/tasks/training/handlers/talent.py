@@ -22,6 +22,10 @@
                                                （2026-11-07 实机触发 1 次，固定选第一个）
     handle_construction                        工地施工页「进行施工」，天赋「建设达人」
                                                （百目鬼剑；2026-11-13 实机触发 6 次）
+    handle_play_game                           天赋事件「玩游戏」弹窗（降旗千红纱；
+                                               2027-01-02 实拍，消耗游戏券换奖励）
+    handle_play_game_scene                     「玩游戏」点完后的过场（跳过/▼结算/
+                                               转场空帧；30 秒窗口内认领）
     handle_trpg_dice                           跑团丢骰子：投掷页「投掷」→ 结果页「确定」
                                                （羽濑川湊 / 近江奏；2026-12-10 实机触发）
 
@@ -905,6 +909,91 @@ class TalentHandlers:
         return True
 
     # ==================== 工地施工结束 ====================
+
+    # ==================== 天赋事件「玩游戏」（降旗千红纱） ====================
+
+    def handle_play_game(self, texts):
+        """降旗千红纱天赋事件的「玩游戏」弹窗：点下半部「玩游戏」按钮消耗游戏券换奖励。
+
+        2027-01-02 实拍（第2周 星期四，1600x900）：
+            弹窗标题「玩游戏」(176,160) + 说明「消耗 [券] 获得奖励 /
+            越多，越有可能获得高额奖励」(815,336) + 成本「-23」+ 黄色按钮
+            「玩游戏」(948,611)；背景仍露着右下「训练」。
+        没人认领时 `handle_training_day` 把它当加训页（没有「休息」）反复等
+        「出行」按钮 → 空转 1370+ 拍（2027-01-02 15:29~15:37）。
+        判据 = 标题 + 说明同时出现（主人口径）；按钮和标题同词，取 y 靠下的那个。
+        券 0 时按钮点了没反应（弹窗还停着）：2.5 秒内再次命中就点右上 ✕ 关掉，
+        不再空点（2027-01-02 17:02 连点 153 下触发看门狗停任务）。
+        """
+        if (self.match_text(texts, labels.GAME_PLAY_TITLE) is None
+                or self.match_text(texts, labels.GAME_PLAY_HINT) is None):
+            return False
+        hits = [t for t in texts if labels.GAME_PLAY_TITLE in t.name]
+        if not hits:
+            return False
+        # 刚点过「玩游戏」、弹窗还没翻（2.5 秒内又命中同一弹窗）→ 点了没反应：
+        # 顶栏游戏券 0 时按钮无效但仍停在弹窗（2027-01-02 17:00~17:02 连点 153 下
+        # 触发看门狗停任务）→ 点右上角 ✕ 关掉，回主界面继续。
+        # 有券时点完下一拍就是过场（实测 0.7~1.1 秒），不会走到这里。
+        clicked_at = getattr(self, "_play_game_click_at", 0.0)
+        if clicked_at and time.monotonic() - clicked_at < 2.5:
+            self._play_game_click_at = 0.0
+            self._play_game_at = 0.0
+            x = int(self.width * labels.GAME_PLAY_CLOSE[0])
+            y = int(self.height * labels.GAME_PLAY_CLOSE[1])
+            self.click(x, y, after_sleep=0.8)
+            self.log_info("玩游戏（降旗千红纱）：点了没反应（游戏券不足）→ 点 ✕ 关掉弹窗")
+            return True
+        button = max(hits, key=lambda t: t.y)
+        self.click_box(button, after_sleep=0.8)
+        self._play_game_click_at = time.monotonic()
+        self._play_game_at = self._play_game_click_at
+        self.log_info("玩游戏（降旗千红纱）：点「玩游戏」")
+        return True
+
+    GAME_SCENE_WINDOW = 30.0
+
+    def handle_play_game_scene(self, texts):
+        """「玩游戏」点完后的过场（剧情「跳过」→ 属性结算 → 回主界面）。
+
+        2027-01-02 三次实拍（第3/5/6周 星期四，点「玩游戏」→ 6~8 秒回主界面）：
+            剧情页（右上「跳过」+ 降旗台词，如「没起效果」）→ 结算页
+            （「弹跳+5，防守+5」/「…达到了新境界，上升了2」，右下 ▼）→
+            训练日主界面。
+        以前靠通用 handle_dialog_continue（点跳过）+ handle_story_arrow（点底部）
+        兜底；转场空帧（OCR 临时无字）会进 unknown 计数，连到 10 拍就触发冬季
+        未知挂起。这里只在「刚点过『玩游戏』的 30 秒窗口内」认领这段过场：
+          - 右上「跳过」→ 点它；
+          - 转场空帧（没有任何文字）→ 等一拍（不点击、不计 unknown）；
+          - 右下 ▼（has_story_arrow）→ 点底部中间（同 handle_story_arrow 的点击点）；
+          - 认出回到主界面（有「训练」+「休息」）→ 清窗口，交回正常流程。
+        窗口外一律 False，不抢别的页面。状态靠窗口自然过期 + 回主界面清零
+        （不挂 LEAVE_RESETS：跨 talent 两个 handler，挂上去会被另一拍清零）。
+        """
+        at = getattr(self, "_play_game_at", 0.0)
+        if not at or time.monotonic() - at > self.GAME_SCENE_WINDOW:
+            return False
+        if (self.match_text(texts, "训练") is not None
+                and self.match_text(texts, "休息") is not None):
+            self._play_game_at = 0.0
+            return False
+        skip = self.match_text(self.texts_in_region(texts, "top_right"),
+                               ("跳过", labels.TAP_TO_CONTINUE))
+        if skip is not None:
+            self.click_box(skip, after_sleep=0.35)
+            self.log_info("玩游戏过场（降旗千红纱）：点「跳过」")
+            return True
+        if not texts:
+            self.log_info("玩游戏过场（降旗千红纱）：转场空帧，等一拍")
+            return True
+        if self.has_story_arrow():
+            self.click(int(self.width * 0.5), int(self.height * 0.88),
+                       after_sleep=0.5)
+            self.log_info("玩游戏过场（降旗千红纱）：点底部中间推进")
+            return True
+        return False
+
+    # ==================== 玩游戏结束 ====================
 
     # ==================== 占卜（天赋「占卜」：卧云真昼） ====================
 

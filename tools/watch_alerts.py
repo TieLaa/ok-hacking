@@ -29,6 +29,7 @@ EXPECT = {
     "announcement": "handle_announcement", "captain": "handle_captain",
     "arcade": "handle_arcade", "boost_training": "handle_boost_training",
     "confirm_team": "handle_confirm_team", "construction": "handle_construction",
+    "game_play": "handle_play_game",
     "equipment": "handle_equipment", "event_choice": "handle_event_choice",
     "game_title": "handle_game_title", "go_out": "handle_go_out",
     "izumi_question": "handle_izumi_question", "lobby": "handle_lobby",

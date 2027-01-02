@@ -1118,6 +1118,7 @@
 | 人气主播 | 和泉香织 | `handle_live_stream` |
 | 占卜 | 卧云真昼 | `handle_divination` |
 | 建设达人 | 百目鬼剑 | `handle_construction` |
+| 玩游戏 | 降旗千红纱 | `handle_play_game` / `handle_play_game_scene`（2027-01-02 实拍） |
 | 潜水 | — | 未实现（占位） |
 | 跑团 | 羽濑川湊 / 近江奏 | `handle_trpg_dice`（2026-12-10 实跑） |
 | 异世界碎片 | 羽田朱志香 | 未实现 |

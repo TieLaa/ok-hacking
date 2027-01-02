@@ -3313,6 +3313,7 @@ class PageRegistry(unittest.TestCase):
             "handle_subject_select": "training_subject",
             "handle_register_player": "register_player",
             "handle_construction": "construction",
+            "handle_play_game": "game_play",
             # 同一张图可能由**不同** handler 处理（地点详情页是 activity_go，
             # 地点首页是 park/restaurant）。分类器认哪个都算对，这里只要求
             # 「认领的页面和 expected 的 handler 属于同一族」。
@@ -3640,6 +3641,18 @@ class PageRegistry(unittest.TestCase):
                           box(200, 200, "账号", 150, 40)])
         self.assertEqual(classify_page(task2, task2._texts)[0], "game_title")
 
+    def test_play_game_needs_title_and_hint(self):
+        from src.tasks.training.pages import classify_page
+        both = FakeTask([box(176, 160, "玩游戏", 142, 56),
+                         box(815, 336, "越多，越有可能获得高额奖励", 464, 41),
+                         box(948, 611, "玩游戏", 118, 44)])
+        self.assertEqual(classify_page(both, both._texts)[0], "game_play")
+        # 只有标题没有说明（或反过来）不算这一页（2027-01-02 主人口径）
+        task = FakeTask([box(176, 160, "玩游戏", 142, 56)])
+        self.assertNotEqual(classify_page(task, task._texts)[0], "game_play")
+        task2 = FakeTask([box(815, 336, "越多，越有可能获得高额奖励", 464, 41)])
+        self.assertNotEqual(classify_page(task2, task2._texts)[0], "game_play")
+
 
 class DivinationEvent(unittest.TestCase):
     """天赋「占卜」（先斗月绮）结果页：只有「确定」，必须点它，不能落到 unknown。"""
@@ -3937,6 +3950,135 @@ class ConstructionNoMaterial(unittest.TestCase):
         self.assertTrue(task.handle_construction(texts))
         self.assertEqual(task.actions[-1][0], "click_box")
         self.assertEqual(task.actions[-1][1], "进行施工")
+
+
+class PlayGamePopup(unittest.TestCase):
+    """天赋事件「玩游戏」（降旗千红纱；2027-01-02 实拍）：点下半部的「玩游戏」按钮，
+    不能点到上面同词的标题，也不能被 handle_training_day 当加训页空转。"""
+
+    def test_clicks_button_not_title(self):
+        texts = [box(176, 160, "玩游戏", 142, 56),
+                 box(874, 260, "消耗", 83, 47),
+                 box(1008, 260, "获得奖励", 148, 44),
+                 box(815, 336, "越多，越有可能获得高额奖励", 464, 41),
+                 box(1003, 543, "-23", 58, 42),
+                 box(948, 611, "玩游戏", 118, 44),
+                 box(1336, 729, "训练", 171, 92)]
+        task = FakeTask(texts)
+        self.assertTrue(task.handle_play_game(texts))
+        self.assertEqual(task.actions[-1][0], "click_box")
+        self.assertEqual(task.actions[-1][1], "玩游戏")
+        # 点的是下半部按钮（中心 y≈633），不是上面同词的标题（y≈188）
+        self.assertEqual(task.actions[-1][3], 611 + 44 // 2)
+
+    def test_no_hint_does_not_claim(self):
+        texts = [box(176, 160, "玩游戏", 142, 56),
+                 box(948, 611, "玩游戏", 118, 44)]
+        task = FakeTask(texts)
+        self.assertFalse(task.handle_play_game(texts))
+
+    def test_no_response_closes_popup(self):
+        """券 0 时点「玩游戏」没反应：下一拍还在同一弹窗 → 改点右上 ✕ 关闭。"""
+        from src.tasks.ui import labels
+        texts = [box(176, 160, "玩游戏", 142, 56),
+                 box(815, 336, "越多，越有可能获得高额奖励", 464, 41),
+                 box(948, 611, "玩游戏", 118, 44)]
+        task = FakeTask(texts)
+        self.assertTrue(task.handle_play_game(texts))
+        self.assertEqual(task.actions[-1][:2], ("click_box", "玩游戏"))
+        self.assertTrue(task._play_game_click_at)
+        # 下一拍还是同一弹窗（点了没反应）→ 点 ✕ 关闭，并清掉过场窗口
+        self.assertTrue(task.handle_play_game(texts))
+        self.assertEqual(task.actions[-1], (
+            "click",
+            int(task.width * labels.GAME_PLAY_CLOSE[0]),
+            int(task.height * labels.GAME_PLAY_CLOSE[1])))
+        self.assertFalse(task._play_game_at)
+        # 关掉后再遇到弹窗（新的一次）：照常先点按钮
+        self.assertTrue(task.handle_play_game(texts))
+        self.assertEqual(task.actions[-1][:2], ("click_box", "玩游戏"))
+
+    def test_no_response_window_expires(self):
+        texts = [box(176, 160, "玩游戏", 142, 56),
+                 box(815, 336, "越多，越有可能获得高额奖励", 464, 41),
+                 box(948, 611, "玩游戏", 118, 44)]
+        task = FakeTask(texts)
+        task.handle_play_game(texts)
+        task.actions.clear()
+        task._play_game_click_at = time.monotonic() - 3.0
+        self.assertTrue(task.handle_play_game(texts))
+        self.assertEqual(task.actions[-1][:2], ("click_box", "玩游戏"))
+
+
+class PlayGameScene(unittest.TestCase):
+    """「玩游戏」点完后的过场（2027-01-02 主人口径）：只在刚点过「玩游戏」的
+    30 秒窗口内认领「跳过 / ▼ 结算页 / 转场空帧」，不累计 unknown；回主界面清状态。"""
+
+    def _after_click(self):
+        texts = [box(176, 160, "玩游戏", 142, 56),
+                 box(815, 336, "越多，越有可能获得高额奖励", 464, 41),
+                 box(948, 611, "玩游戏", 118, 44)]
+        task = FakeTask(texts)
+        self.assertTrue(task.handle_play_game(texts))
+        self.assertTrue(task._play_game_at)
+        task.actions.clear()
+        return task
+
+    def test_skip_button_inside_window(self):
+        task = self._after_click()
+        # (1471,121)/1600x900 换算到 1920x1080，落在 top_right (0.6~1.0, 0~0.2)
+        self.assertTrue(task.handle_play_game_scene([box(1765, 145, "跳过", 60, 30)]))
+        self.assertEqual(task.actions[-1][:2], ("click_box", "跳过"))
+
+    def test_blank_transition_frame_is_claimed_without_click(self):
+        task = self._after_click()
+        self.assertTrue(task.handle_play_game_scene([]))
+        self.assertEqual(task.actions, [])
+
+    def test_result_page_with_arrow_presses_bottom(self):
+        from src.tasks.ui import Defs
+        task = self._after_click()
+        x1, y1, x2, y2 = Defs.region("story_arrow")
+        h, w = task.frame.shape[:2]
+        task.frame[int(h * y1):int(h * y2), int(w * x1):int(w * x2)] = 255
+        texts = [box(400, 300, "弹跳+5，防守+5", 300, 40)]
+        self.assertTrue(task.handle_play_game_scene(texts))
+        self.assertEqual(task.actions[-1],
+                         ("click", int(w * 0.5), int(h * 0.88)))
+
+    def test_outside_window_does_not_claim(self):
+        task = self._after_click()
+        task._play_game_at = time.monotonic() - task.GAME_SCENE_WINDOW - 1
+        self.assertFalse(task.handle_play_game_scene(
+            [box(1765, 145, "跳过", 60, 30)]))
+        self.assertEqual(task.actions, [])
+
+    def test_back_to_hub_clears_window(self):
+        task = self._after_click()
+        texts = [box(1300, 900, "训练", 150, 80),
+                 box(1380, 640, "休息", 110, 60)]
+        self.assertFalse(task.handle_play_game_scene(texts))
+        self.assertFalse(task._play_game_at)
+
+
+class SkipButtonUnknownExempt(unittest.TestCase):
+    """有「跳过」按钮的画面是剧情/过场：清 unknown 计数并点掉，不算未知页面。"""
+
+    def test_skip_button_resets_unknown_count(self):
+        task = FakeTask([])
+        task._unknown_count = 7
+        task._unknown_key = "旧锚点"
+        self.assertTrue(task._skip_button_exempt([box(1471, 121, "跳过", 60, 30)]))
+        self.assertEqual(task._unknown_count, 0)
+        self.assertIsNone(task._unknown_key)
+        self.assertEqual(task.actions[-1][:2], ("click_box", "跳过"))
+
+    def test_skip_inside_sentence_does_not_exempt(self):
+        task = FakeTask([])
+        task._unknown_count = 7
+        texts = [box(300, 500, "这里应该跳过这一步才对", 300, 40)]
+        self.assertFalse(task._skip_button_exempt(texts))
+        self.assertEqual(task._unknown_count, 7)
 
 
 class CaptainFilterFlow(unittest.TestCase):

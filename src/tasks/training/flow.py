@@ -539,6 +539,12 @@ class TrainingFlowMixin:
                 self.sleep(interval)
                 continue
 
+            # 2027-01-02 主人口径：带「跳过」按钮的画面是剧情/过场，不是未知页面 ——
+            # 不计 unknown（否则过场停留超过 10 拍会触发冬季未知拦截挂起）；
+            # 顺手把「跳过」点掉推进（整词，防误点正文）。
+            if self._skip_button_exempt(texts):
+                continue
+
             # ---- 兜底：不认识的界面（2026-12-08 用户口径）----
             # 不点屏幕中央、也不立刻写 unknown：
             #   ① 先点「最大的非按钮文字」（标题）试一下推进；
@@ -839,6 +845,19 @@ class TrainingFlowMixin:
     UNKNOWN_BUTTON_WORDS = ("下一步", "关闭", "确定", "继续", "领取", "返回",
                             "开始", "购买", "取消", "跳过", "前往", "进入",
                             "退出", "放弃", "领取奖励")
+
+    def _skip_button_exempt(self, texts):
+        """带「跳过」按钮的画面是剧情/过场：清 unknown 计数并点「跳过」。
+
+        只认整词「跳过」（exact_text），不按包含匹配——防正文里出现「跳过」误命中。
+        """
+        skip = self.exact_text(texts, ("跳过",))
+        if skip is None:
+            return False
+        self._unknown_key = None
+        self._unknown_count = 0
+        self.click_box(skip, after_sleep=0.35)
+        return True
 
     def _unknown_anchor(self, texts):
         """未知页面上用于「试一下推进」的文字：最大的非按钮文本。

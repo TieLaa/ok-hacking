@@ -141,6 +141,13 @@ HANDLERS = (
     # （右下角露着「训练」）反复点主按钮 → 空转 100 下 → 接管 3 次后任务自停。
     # 必须在 handle_training_hub / handle_event_choice 之前。
     TalentHandlers.handle_construction,
+    # 天赋事件「玩游戏」（降旗千红纱；2027-01-02 实跑空转 1370+ 拍）：
+    # 弹窗盖着训练日主界面（背景露着「训练」），和工地同样必须排在
+    # handle_training_hub / handle_training_day 之前。
+    TalentHandlers.handle_play_game,
+    # 点完「玩游戏」后的过场（剧情「跳过」/ 结算页 ▼ / 转场空帧）：只抓
+    # `_play_game_at` 之后 30 秒窗口，必须排在 handle_dialog_continue 之前。
+    TalentHandlers.handle_play_game_scene,
     MatchHandlers.handle_event_choice,
     MatchHandlers.handle_prepare,
     EntryHandlers.handle_dialog_continue,
